@@ -1,0 +1,391 @@
+#include <iostream>
+
+#include <QtEndian>
+#include <QDebug>
+#include <QString>
+#include <QJsonObject>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QQuickWindow>
+#include <QUrlQuery>
+#include <QNetworkDatagram>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QAuthenticator>
+
+#include "homeassistant.hpp"
+
+Q_DECLARE_LOGGING_CATEGORY(homeassistant)
+Q_LOGGING_CATEGORY(homeassistant, "homeassistant")
+
+HomeAssistant::HomeAssistant(QObject *parent): QObject{parent} {}
+
+HomeAssistant::~HomeAssistant() {}
+
+void HomeAssistant::watchdog() {}
+
+QUrl HomeAssistant::getUrl() {
+    m_settings.sync();
+
+    QUrl url;
+
+    url = m_settings.value(HAURLKey).toString();
+    if (url.isEmpty()) {
+        url = m_internal_url;
+    }
+
+    return url;
+}
+
+bool HomeAssistant::haEnabled() {
+    m_settings.sync();
+
+    return m_settings.value(HAEnabledKey, false).toBool();
+}
+
+bool HomeAssistant::mdnsEnabled() {
+    m_settings.sync();
+
+    return m_settings.value(HAMDNSKey, false).toBool();
+}
+
+QString HomeAssistant::getToken() {
+    m_settings.sync();
+
+    return m_settings.value(HATokenKey).toString();
+}
+
+void HomeAssistant::setup() {
+    m_websocket = new QWebSocket;
+
+    QObject::connect(m_websocket, &QWebSocket::connected, this, &HomeAssistant::onWSConnected);
+    QObject::connect(m_websocket, &QWebSocket::disconnected, this, &HomeAssistant::onWSClosed);
+    QObject::connect(m_websocket, &QWebSocket::textMessageReceived, this, &HomeAssistant::onWSTextMessageReceived);
+
+    if (haEnabled()) {
+        if (!mdnsEnabled()) {
+            qDebug(homeassistant) << "MDNS disabled, using manual Home Assistant connection";
+            reconnect();
+        }
+    }
+
+    m_watchdog = new QTimer;
+    m_watchdog->setSingleShot(false);
+    m_watchdog->start(1000);
+    QObject::connect(m_watchdog, &QTimer::timeout, this, &HomeAssistant::watchdog);
+}
+
+void HomeAssistant::reconnect() {
+    if (!haEnabled()) {
+        return;
+    }
+
+    qDebug(homeassistant) << "HA::reconnect()";
+
+    if (m_ha_connection_state != HAConnectionState::Disconnected) {
+        return;
+    }
+
+    qDebug(homeassistant) << "HA reconnecting";
+
+    QUrl url = getUrl();
+    if (!url.isEmpty()) {
+        url.setPath("/api/websocket");
+        url.setScheme("ws");
+
+        qDebug(homeassistant).nospace().noquote() << "connecting: " << url.host() << ":" << url.port();
+
+        m_websocket->open(url);
+    } else {
+        qDebug(homeassistant) << "no URL found";
+    }
+}
+
+void HomeAssistant::sendCommand(QVariantMap commandData) {
+    QJsonDocument data = QJsonDocument::fromVariant(commandData);
+    m_websocket->sendTextMessage(QString(data.toJson(QJsonDocument::Compact)));
+    m_last_ha_request++;    
+}
+
+void HomeAssistant::toggleLightState(QString entity_id) {
+    QVariantMap call_service;
+    call_service.insert("id", m_last_ha_request);
+    call_service.insert("type", "call_service");
+    call_service.insert("domain", "switch");
+    call_service.insert("service", "toggle");
+    
+    QVariantMap target;
+    target.insert("entity_id", entity_id);
+    
+    call_service.insert("target", target);
+
+    sendCommand(call_service);
+}
+
+void HomeAssistant::handleNewStateData(QString entity_id, QVariantMap state) {
+    QStringList entities;
+
+    SensorValue sensorValue;
+
+    sensorValue.sensor_type = SensorTypes::SensorType::None;
+
+    sensorValue.id = entity_id;
+
+    if (entities.indexOf(entity_id) < 0) {
+        entities.append(entity_id);
+    }
+
+    if (state.contains("last_updated")) {
+        sensorValue.last_update = state.value("last_updated").toDateTime();
+    }
+
+    if (state.contains("attributes")) {
+        auto attributes = state.value("attributes").toMap();
+
+        if (attributes.contains("device_class")) {
+            auto device_class = attributes.value("device_class").toString();
+
+            if (device_class == "humidity") {
+                sensorValue.sensor_type = SensorTypes::SensorType::Humidity;
+                if (state.contains("state")) {
+                    sensorValue.humidity = state.value("state").toDouble();
+                }
+            } else if (device_class == "temperature") {
+                sensorValue.sensor_type = SensorTypes::SensorType::Temperature;
+                if (state.contains("state")) {
+                    sensorValue.temperature = state.value("state").toDouble();
+                }
+            } else if (device_class == "switch" || device_class == "outlet") { 
+                sensorValue.sensor_type = SensorTypes::SensorType::Power;
+                if (state.contains("state")) {
+                    sensorValue.state = state.value("state").toString() == "on" ? true : false;
+                }
+            } else if (device_class == "power") { 
+                sensorValue.sensor_type = SensorTypes::SensorType::Power;
+                if (state.contains("state")) {
+                    sensorValue.current_power = state.value("state").toDouble();
+                }
+            } else {
+                #if defined(QT_DEBUG)
+                //qDebug(homeassistant) << "Unknown device class:" << state;
+                #endif
+            }
+
+        } else {
+            if (sensorValue.id == "input_select.tortoise_message") {
+                sensorValue.sensor_type = SensorTypes::SensorType::TextSelection;
+                if (state.contains("state")) {
+                    sensorValue.current_message = state.value("state").toString();
+                }
+                if (attributes.contains("options")) {
+                    sensorValue.message_options = attributes.value("options").toStringList();
+                }
+            }
+            else if (sensorValue.id == "input_boolean.tortoise_humidifier_low") {
+                sensorValue.sensor_type = SensorTypes::SensorType::Humidifier;
+                if (state.contains("state")) {
+                    sensorValue.state = state.value("state").toString() == "on" ? true : false;
+                }
+            }
+            else {
+                #if defined(QT_DEBUG)
+                //qDebug(homeassistant) << "No device class in state:" << state;
+                #endif
+            }
+        }
+    }
+
+    if (sensorValue.sensor_type != SensorTypes::SensorType::None) {
+        // don't emit a signal at all unless the type is known
+        Q_EMIT sensorDataReceived(sensorValue);
+    }
+
+    entities.sort();
+    //Q_EMIT entitiesChanged(entities);
+}
+
+/*
+ * Avahi/MDNS slots
+ *
+ */
+
+void HomeAssistant::discoveredService(QVariantMap txt) { 
+    bool haEnabled = m_settings.value(HAEnabledKey, false).toBool();
+
+    if (!haEnabled) {
+        return;
+    }
+    
+    if (txt.contains("external_url")) {
+        m_external_url = txt.value("external_url").toUrl();
+        #if defined(QT_DEBUG)
+        qDebug(homeassistant) << "external HA url:" << m_external_url;
+        #endif
+    }
+    if (txt.contains("internal_url")) {
+        m_internal_url = txt.value("internal_url").toUrl();
+        #if defined(QT_DEBUG)
+        qDebug(homeassistant) << "internal HA url:" << m_internal_url;
+        #endif
+    }
+    if (txt.contains("requires_api_password")) {
+        m_requires_api_password = txt.value("requires_api_password").toString() == "True" ? true : false;
+    }
+    if (txt.contains("version")) {
+        m_version = txt.value("version").toString();
+    }
+    if (txt.contains("uuid")) {
+        m_uuid = txt.value("uuid").toUuid();
+    }
+    if (txt.contains("location_name")) {
+        m_location_name = txt.value("location_name").toString();
+    }
+
+    QTimer::singleShot(100, this, &HomeAssistant::reconnect);
+}
+
+/*
+ * QWebSocket slots
+ *
+ */
+void HomeAssistant::onWSConnected() {
+    qDebug(homeassistant) << "HA connected";
+}
+
+void HomeAssistant::onWSClosed() {    
+    m_ha_connection_state = HAConnectionState::Disconnected;
+    
+    qDebug(homeassistant) << "HA disconnected";
+
+    QTimer::singleShot(5000, this, &HomeAssistant::reconnect);
+}
+
+/* 
+ * This is a state machine that handles websocket responses
+ * from the Home Assistant instance.
+ * 
+ * Because websockets are a bidirectional stream rather than a request
+ * response pattern, matching commands to responses must be in-band, 
+ * which Home Assistant allows for using an "id" field.
+ * 
+ * todo: store any sent commands and match them with responses,
+ * rather than hardcoding the first few id numbers
+ */
+void HomeAssistant::onWSTextMessageReceived(QString message) {    
+    QJsonParseError parseError;
+
+    QJsonDocument jsonResponse = QJsonDocument::fromJson(message.toUtf8(), &parseError);
+    
+    if (parseError.error != QJsonParseError::NoError) {
+        qDebug(homeassistant) << "invalid response: " << parseError.errorString();
+        return;
+    }
+
+    auto m = jsonResponse.toVariant().toMap();
+
+    auto resp_type = m.value("type").toString();
+    auto id = m.value("id").toInt();
+
+    switch (m_ha_connection_state) {
+        case HAConnectionState::Disconnected: {
+            m_last_ha_request = 0;
+
+            if (resp_type == "auth_required") {
+                QVariantMap auth;
+                auth.insert("type", "auth");
+                
+                QString token = getToken();
+                if (m_requires_api_password && token.isEmpty()) {
+                    qCritical(homeassistant) << "HomeAssistant requires a token, set token in:" << m_settings.fileName();
+                    return;
+                }
+
+                auth.insert("access_token", token);
+
+                sendCommand(auth);
+
+                m_ha_connection_state = HAConnectionState::Authentication;
+            }
+            break;
+        }
+        case HAConnectionState::Authentication: {
+            if (resp_type == "auth_ok") {
+                QVariantMap subscribe_events;
+                subscribe_events.insert("id", m_last_ha_request);
+                subscribe_events.insert("type", "subscribe_events");
+                subscribe_events.insert("event_type", "state_changed");
+                sendCommand(subscribe_events);
+
+                QVariantMap get_states;
+                get_states.insert("id", m_last_ha_request);
+                get_states.insert("type", "get_states");
+                sendCommand(get_states);
+
+                m_ha_connection_state = HAConnectionState::Connected;
+                return;
+            }
+
+            if (resp_type == "auth_invalid") {
+                auto message = m.value("message").toString();
+                qCritical(homeassistant).noquote() << "HomeAssistant auth failed:" << message;
+                m_ha_connection_state = HAConnectionState::Disconnected;
+                m_websocket->disconnect();
+                return;
+            }
+
+            break;
+        }
+        case HAConnectionState::Connected: {
+            /*
+             * Home Assistant uses "result" for responses to commands, while
+             * "event" is used for messages that are the result of entity
+             * values changing.
+             * 
+             * Responses to commands (result) also have an "id" field that matches
+             * them to the command that was sent. There is a better way to handle
+             * these, see documentation on this method for details.
+             */
+            if (resp_type == "result") {
+                switch (id) {
+                    case 0: {
+                        // response to auth command, if it were to reach this state
+                        break;
+                    }
+                    case 1: {
+                        // response to subscribe_events command
+                        break;
+                    }
+                    case 2: {
+                        // response to get_states command
+                        auto result = m.value("result").toList();
+                        for (auto item : result) {
+                            QString entity_id = item.toMap().value("entity_id").toString();
+                            handleNewStateData(entity_id, item.toMap());
+                        }
+                        break;
+                    }
+                    default: {
+                        // these are going to be websocket command responses,
+                        // which don't need to be logged or processed further
+                        // at the moment
+                        break;
+                    }
+                }
+
+                return;
+            }
+
+            if (resp_type == "event") {
+                QVariantMap event =  m.value("event").toMap();
+                QVariantMap data = event.value("data").toMap();
+                QString entity_id = data.value("entity_id").toString();
+                QVariantMap new_state = data.value("new_state").toMap();
+
+                handleNewStateData(entity_id, new_state);
+
+                return;
+            }
+            break;
+        }
+    }
+}

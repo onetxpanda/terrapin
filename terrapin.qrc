@@ -1,0 +1,24 @@
+<RCC>
+    <qresource prefix="/">
+        <file>qml/EnvironmentalOverlay.qml</file>
+        <file>qml/NewsOverlay.qml</file>
+        <file>qml/StatsOverlay.qml</file>
+        <file>qml/TimeOverlay.qml</file>
+        <file>qml/WarningOverlay.qml</file>
+        <file>qml/BLESettings.qml</file>
+        <file>qml/CameraSettings.qml</file>
+        <file>qml/ComboBoxRow.qml</file>
+        <file>qml/HomeAssistantSettings.qml</file>
+        <file>qml/SettingsPanel.qml</file>
+        <file>qml/SettingsWindow.qml</file>
+        <file>qml/SliderRow.qml</file>
+        <file>qml/SwitchRow.qml</file>
+        <file>qml/TextRow.qml</file>
+        <file>qml/SystemSettings.qml</file>
+        <file>qml/main.qml</file>
+
+    </qresource>
+    <qresource prefix="/">
+        <file>images/breaking-news.png</file>
+    </qresource>
+</RCC>

@@ -1,0 +1,77 @@
+#ifndef SENSORTYPES_H
+#define SENSORTYPES_H
+
+#include <QObject>
+#include <QQmlEngine>
+#include <QDateTime>
+#include <QList>
+#include <QString>
+
+#include <optional>
+
+class SensorTypes: public QObject {
+    Q_OBJECT
+
+public:
+    enum class ControlType {
+        None,
+        HomeAssistant,
+        BLE
+    };
+    Q_ENUM(ControlType)
+
+    enum class SensorType {
+        None,
+        Temperature,
+        Humidity,
+        Humidifier,
+        Power,
+        Bot,
+        ThermalImage,
+        TextSelection
+    };
+    Q_ENUM(SensorType)
+
+    enum class State {
+        Unknown,
+        Missing,
+        Normal,
+        Low,
+        High
+    };
+    Q_ENUM(State)
+
+    enum class Connection {
+        Unknown,
+        Disconnected,
+        Connected,
+    };
+    Q_ENUM(Connection)
+
+    static void declareQML() {
+        qmlRegisterType<SensorTypes>("SensorTypes", 1, 0, "SensorTypes");
+        qRegisterMetaType<ControlType>();
+        qRegisterMetaType<SensorType>();
+        qRegisterMetaType<State>();
+        qRegisterMetaType<Connection>();
+    }
+};
+
+struct SensorValue {
+public:
+    SensorTypes::SensorType sensor_type;
+    QString id;
+    QDateTime last_update;
+    std::optional<int> bluetooth_rssi;
+    std::optional<int> wifi_rssi;
+    std::optional<int> battery;
+    std::optional<bool> state;
+    std::optional<bool> overload;
+    std::optional<double> temperature;
+    std::optional<double> humidity;
+    std::optional<double> current_power;
+    std::optional<QString> current_message;
+    std::optional<QList<QString> > message_options;
+};
+
+#endif // SENSORTYPES_H

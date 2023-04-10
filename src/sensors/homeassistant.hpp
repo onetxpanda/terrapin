@@ -1,0 +1,89 @@
+#ifndef HOMEASSISTANT_H
+#define HOMEASSISTANT_H
+
+#include <QObject>
+#include <QUuid>
+#include <QUrl>
+#include <QThread>
+#include <QTimer>
+#include <QSettings>
+#include <QStringList>
+#include <QtWebSockets/QtWebSockets>
+
+#include "sensortypes.hpp"
+
+class QNetworkReply;
+class QAuthenticator;
+
+class HomeAssistant : public QObject
+{
+    Q_OBJECT
+
+public:
+    enum class HAConnectionState {
+        Disconnected,
+        Authentication,
+        Connected
+    };
+    Q_ENUM(HAConnectionState)
+
+    explicit HomeAssistant(QObject *parent = nullptr);
+    ~HomeAssistant();
+
+public Q_SLOTS:
+    void toggleLightState(QString entity_id);
+
+    // QtWebsockets
+    void onWSConnected();
+    void onWSClosed();
+    void onWSTextMessageReceived(QString message);
+
+    // avahi
+    void discoveredService(QVariantMap txt);
+
+    void setup();
+
+private Q_SLOTS:
+    void handleNewStateData(QString entity_id, QVariantMap state);
+    void watchdog();
+
+Q_SIGNALS:
+    void sensorDataReceived(SensorValue sensorValue);
+    void entitiesChanged(QStringList entities);
+
+    // internal
+    void newStateData(QString entity_id, QVariantMap state);
+
+private:
+    Q_DISABLE_COPY(HomeAssistant)
+
+    QTimer* m_watchdog;
+
+    QUrl getUrl();
+    QString getToken();
+    bool haEnabled();
+    bool mdnsEnabled();
+    
+    void reconnect();
+
+    void sendCommand(QVariantMap commandData);
+
+
+    QWebSocket *m_websocket;
+    //QThread m_websocket_thread;
+
+    long long m_last_ha_request = 0;
+
+    HAConnectionState m_ha_connection_state = HAConnectionState::Disconnected;
+
+    QUrl m_internal_url;
+    QUrl m_external_url;
+    bool m_requires_api_password = true;
+    QString m_version;
+    QUuid m_uuid;
+    QString m_location_name;
+
+    QSettings m_settings;
+};
+
+#endif // HOMEASSISTANT_H

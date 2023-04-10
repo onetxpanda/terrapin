@@ -1,0 +1,14 @@
+[Unit]
+Description=TerraPi(n)
+After=network.target auditd.service switchbot-bridge.service
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/local/bin/terrapin
+Restart=always
+RestartSec=3
+Type=simple
+AmbientCapabilities=CAP_NET_ADMIN
+
+[Install]
+WantedBy=multi-user.target

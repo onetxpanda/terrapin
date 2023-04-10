@@ -1,0 +1,406 @@
+/*
+ * This class acts as a layer between the UI+notification systesm, and the
+ * BLE and Home Assistant layers. It accounts for minor differences in the
+ * way Home Assistant uses separate "entities" for information coming from
+ * each device. For example, a smart plug might have an entity for the plug
+ * on/off state, and an entity for the power usage (generally measured in
+ * watts).
+ * 
+ * Bluetooth devices generally will either advertise all relevant values
+ * as part of the service or manufacturer data, or respond to specific
+ * commands
+ *
+ *
+ */
+#include <iostream>
+
+#include <QDebug>
+#include <QString>
+
+#include "sensors.hpp"
+
+Q_DECLARE_LOGGING_CATEGORY(sensors)
+Q_LOGGING_CATEGORY(sensors, "sensors")
+
+Sensors::Sensors(QQuickItem* parent): QQuickItem{parent} {}
+
+Sensors::~Sensors() {}
+
+void Sensors::run() {
+    #if defined(USE_BLE_BRIDGE)
+    m_ble_bridge = new BLEBridge;
+    m_ble_bridge_thread.setObjectName(m_ble_bridge->metaObject()->className());
+    m_ble_bridge->moveToThread(&m_ble_bridge_thread);
+    QObject::connect(m_ble_bridge, &BLEBridge::ble_address_discovered, this, &Sensors::bleAddressDiscovered);
+    QObject::connect(m_ble_bridge, &BLEBridge::sensor_data_received, this, &Sensors::process);
+    QObject::connect(&m_ble_bridge_thread, &QThread::started, m_ble_bridge, &BLEBridge::event_loop);
+    #endif
+
+    m_home_assistant = new HomeAssistant;
+    m_home_assistant_thread.setObjectName(m_home_assistant->metaObject()->className());
+    m_home_assistant->moveToThread(&m_home_assistant_thread);
+    QObject::connect(m_home_assistant, &HomeAssistant::entitiesChanged, this, &Sensors::entitiesChanged);
+    QObject::connect(m_home_assistant, &HomeAssistant::sensorDataReceived, this, &Sensors::process);
+    QObject::connect(&m_home_assistant_thread, &QThread::started, m_home_assistant, &HomeAssistant::setup);
+
+    m_avahi = new Avahi(HAMDNSService);
+    m_avahi_thread.setObjectName(m_avahi->metaObject()->className());
+    m_avahi->moveToThread(&m_avahi_thread);
+    QObject::connect(&m_avahi_thread, &QThread::started, m_avahi, &Avahi::event_loop);
+    QObject::connect(m_avahi, &Avahi::discoveredService, m_home_assistant, &HomeAssistant::discoveredService);
+
+#if defined(USE_BLE_BRIDGE)
+    m_ble_bridge_thread.start();
+#endif
+
+    m_home_assistant_thread.start();
+    m_avahi_thread.start();
+
+    m_state_check_timer.setSingleShot(false);
+    m_state_check_timer.start(1000);
+    QObject::connect(&m_state_check_timer, &QTimer::timeout, this, &Sensors::stateCheck);
+
+    m_watchdog.setSingleShot(false);
+    m_watchdog.start(1000);
+    QObject::connect(&m_watchdog, &QTimer::timeout, this, &Sensors::watchdog);
+
+    m_elapsedTimer.start();
+}
+
+void Sensors::stateCheck() {
+    QDateTime _date;
+
+    // todo: this should be a setting rather than a constant, it depends heavily on where the sensor
+    // value is coming from and the type of connection involved (local/remote networking, zigbee/zwave/thread)
+    int tenSeconds = 10000;
+    int twentySeconds = 20000;
+    int oneMinute = 60000;
+    int fiveMinutes = 300000;
+
+    if (_date.toMSecsSinceEpoch() - m_boot_time.toMSecsSinceEpoch() >= oneMinute) {        
+        if (_date.toMSecsSinceEpoch() - m_lastLightPowerUpdate.toMSecsSinceEpoch() >= twentySeconds) {
+            m_lightPowerState = SensorTypes::State::Missing;
+            Q_EMIT lightPowerStateChanged();
+        }
+        
+        if (_date.toMSecsSinceEpoch() - m_lastHeaterPowerUpdate.toMSecsSinceEpoch() >= twentySeconds) {
+            m_heaterPowerState = SensorTypes::State::Missing;
+            Q_EMIT heaterPowerStateChanged();
+        }
+
+        if (_date.toMSecsSinceEpoch() - m_lastTemperatureUpdate.toMSecsSinceEpoch() >= oneMinute) {
+            m_temperatureState = SensorTypes::State::Missing;
+            Q_EMIT temperatureStateChanged();
+        }
+
+        if (_date.toMSecsSinceEpoch() - m_lastHumidityUpdate.toMSecsSinceEpoch() >= oneMinute) {
+            m_humidityState = SensorTypes::State::Missing;
+            Q_EMIT humidityStateChanged();
+        }
+
+        if (_date.toMSecsSinceEpoch() - m_lastHumidifierUpdate.toMSecsSinceEpoch() >= oneMinute) {
+            m_humidifierState = SensorTypes::State::Missing;
+            Q_EMIT humidifierStateChanged();
+        }
+    }
+}
+
+/*
+ * Allow the light to be controlled directly, either via Home Assistant or directly 
+ * to a Bluetooth LE device.
+ * 
+ * QMetaObject::invokeMethod() is used here because the HA and BLE controllers live
+ * in their own thread, so it's necessary to schedule the method call on their own
+ * event loop rather than calling them directly.
+ */
+void Sensors::toggleLightState(SensorTypes::ControlType controlType, QString id) {
+    switch (controlType) {
+        case SensorTypes::ControlType::None: {
+            break;
+        }
+        case SensorTypes::ControlType::HomeAssistant: {
+            QMetaObject::invokeMethod(m_home_assistant, [&]() { 
+                m_home_assistant->toggleLightState(id);
+            }, Qt::QueuedConnection);
+            break;
+        }
+        case SensorTypes::ControlType::BLE: {
+            #if defined(USE_BLE_BRIDGE)
+            QMetaObject::invokeMethod(m_ble_bridge, [&]() { 
+                m_ble_bridge->toggleLightState(id);
+            }, Qt::QueuedConnection);
+            #else
+            qDebug() << "BLE control requested, but module disabled";
+            #endif
+            break;
+        }
+    }
+}
+
+void Sensors::entitiesChanged(QStringList entities) {
+    m_home_assistant_entities = entities;
+    Q_EMIT homeAssistantEntitiesChanged(m_home_assistant_entities);
+}
+
+void Sensors::bleAddressDiscovered(QString address) {
+    if (m_ble_addresses.indexOf(address) < 0) {
+        m_ble_addresses.append(address);
+    }
+
+    m_ble_addresses.sort();
+    Q_EMIT bleAddressesChanged(m_ble_addresses);
+}
+
+void Sensors::process(SensorValue sensorValue) {
+    bool bleEnabled = m_settings.value(BLEEnabledKey, false).toBool();
+    bool haEnabled = m_settings.value(HAEnabledKey, false).toBool();
+
+    m_elapsedTimer.start();
+    
+    m_connectionState = SensorTypes::Connection::Connected;
+    Q_EMIT connectionStateChanged();
+
+    switch (sensorValue.sensor_type) {
+        case SensorTypes::SensorType::None: {
+            break;
+        }
+        case SensorTypes::SensorType::Temperature: {
+            if ((bleEnabled && sensorValue.id.toLower() == m_settings.value(BLETemperatureAddressKey, "").toString().toLower()) ||
+                (haEnabled && sensorValue.id.toLower() == m_settings.value(HATemperatureEntityKey, "").toString().toLower())) {
+
+                if (sensorValue.temperature) {
+                    m_temperature = sensorValue.temperature.value();
+                    Q_EMIT temperatureChanged();
+
+                    #if defined(QT_DEBUG)
+                    //qDebug(sensors) << "temperature: " << m_temperature;
+                    #endif
+
+                    m_lastTemperatureUpdate = sensorValue.last_update;
+
+                    if (!m_lastTemperatureUpdate.isValid()) {
+                        m_lastTemperatureUpdate = QDateTime::currentDateTime();
+                    }
+
+                    if (m_temperature >= m_temperature_max) {
+                        m_temperatureState = SensorTypes::State::High;
+                    } else if (m_temperature >= m_temperature_min) {
+                        m_temperatureState = SensorTypes::State::Normal;
+                    } else {
+                        m_temperatureState = SensorTypes::State::Low;
+                    }
+
+                    Q_EMIT temperatureStateChanged();
+                }
+            }
+
+            break;
+        }
+        case SensorTypes::SensorType::Humidity: {
+            if ((bleEnabled && sensorValue.id.toLower() == m_settings.value(BLEHumidityAddressKey, "").toString().toLower()) ||
+                (haEnabled && sensorValue.id.toLower() == m_settings.value(HAHumidityEntityKey, "").toString().toLower())) {
+                if (sensorValue.humidity) {
+                    m_humidity = sensorValue.humidity.value();
+                    Q_EMIT humidityChanged();
+
+                    #if defined(QT_DEBUG)
+                    //qDebug(sensors) << "humidity: " << m_humidity;
+                    #endif
+
+                    m_lastHumidityUpdate = sensorValue.last_update;
+
+                    if (!m_lastHumidityUpdate.isValid()) {
+                        m_lastHumidityUpdate = QDateTime::currentDateTime();
+                    }
+
+                    if (m_humidity >= m_humidity_max) {
+                        m_humidityState = SensorTypes::State::High;
+                    } else if (m_humidity >= m_humidity_min) {
+                        m_humidityState = SensorTypes::State::Normal;
+                    } else {
+                        m_humidityState = SensorTypes::State::Low;
+                    }
+
+                    Q_EMIT humidityStateChanged();
+                }
+            }
+
+            break;
+        }
+        case SensorTypes::SensorType::Power: {
+            if ((bleEnabled && sensorValue.id.toLower() == m_settings.value(BLELightPowerAddressKey, "").toString().toLower()) ||
+                (haEnabled && sensorValue.id.toLower() == m_settings.value(HALightPowerEntityKey, "").toString().toLower()) ||
+                (haEnabled && sensorValue.id.toLower() == m_settings.value(HALightSwitchEntityKey, "").toString().toLower())) {
+
+                if (sensorValue.state) {
+                    m_light_switch = sensorValue.state.value();
+                    Q_EMIT lightSwitchChanged();
+
+                    #if defined(QT_DEBUG)
+                    //qDebug(sensors) << "light switch state: " << m_light_switch;
+                    #endif
+                }
+
+                if (sensorValue.current_power) {
+                    m_light_power = sensorValue.current_power.value();
+                    Q_EMIT lightPowerChanged();
+
+                    #if defined(QT_DEBUG)
+                    //qDebug(sensors) << "light power level: " << m_light_power;
+                    #endif
+
+                    m_lastLightPowerUpdate = sensorValue.last_update;
+
+                    if (!m_lastLightPowerUpdate.isValid()) {
+                        m_lastLightPowerUpdate = QDateTime::currentDateTime();
+                    }
+
+                    if (m_light_switch == true) {
+                        if (m_light_power >= m_light_power_max) {
+                            m_lightPowerState = SensorTypes::State::High;
+                        } else if (m_light_power >= m_light_power_min) {
+                            m_lightPowerState = SensorTypes::State::Normal;
+                        } else {
+                            m_lightPowerState = SensorTypes::State::Low;
+                        }
+                    } else {
+                        // light not turned on, ignore power
+                        m_lightPowerState = SensorTypes::State::Normal;
+                    }
+
+                    Q_EMIT lightPowerStateChanged();
+                }
+            } else if ((bleEnabled && sensorValue.id.toLower() == m_settings.value(BLEHeaterPowerAddressKey, "").toString().toLower()) ||
+                       (haEnabled && sensorValue.id.toLower() == m_settings.value(HAHeaterPowerEntityKey, "").toString().toLower()) ||
+                       (haEnabled && sensorValue.id.toLower() == m_settings.value(HAHeaterSwitchEntityKey, "").toString().toLower())) {
+
+                if (sensorValue.state) {
+                    m_heater_switch = sensorValue.state.value();
+                    Q_EMIT heaterSwitchChanged();
+
+                    #if defined(QT_DEBUG)
+                    //qDebug(sensors) << "heater switch state: " << m_heater_switch;
+                    #endif
+                }
+
+                if (sensorValue.current_power) {
+                    m_heater_power = sensorValue.current_power.value();
+                    Q_EMIT heaterPowerChanged();
+
+                    #if defined(QT_DEBUG)
+                    //qDebug(sensors) << "heater power level: " << m_heater_power;
+                    #endif
+
+                    m_lastHeaterPowerUpdate = sensorValue.last_update;
+
+                    if (!m_lastHeaterPowerUpdate.isValid()) {
+                        m_lastHeaterPowerUpdate = QDateTime::currentDateTime();
+                    }
+
+                    if (m_heater_switch == true) {
+                        if (m_heater_power >= m_heater_power_max) {
+                            m_heaterPowerState = SensorTypes::State::High;
+                        } else if (m_heater_power >= m_heater_power_min) {
+                            m_heaterPowerState = SensorTypes::State::Normal;
+                        } else {
+                            m_heaterPowerState = SensorTypes::State::Low;
+                        }
+                    } else {
+                        // heater not turned on, ignore power
+                        m_heaterPowerState = SensorTypes::State::Normal;
+                    }
+
+                    Q_EMIT heaterPowerStateChanged();
+                }
+            } else {
+                #if defined(QT_DEBUG)
+                // disable by default, BLE and HomeAssistant both produce a flood of
+                // messages if there are many devices
+                //qDebug(sensors) << "device not assigned:" << sensorValue.id;
+                #endif
+            }
+            break;
+        }
+        case SensorTypes::SensorType::Bot: {
+            break;
+        }
+        case SensorTypes::SensorType::Humidifier: {
+            if (haEnabled /*&& sensorValue.id.toLower() == m_settings.value(HAMessageEntityKey, "").toString().toLower()*/) {
+                if (sensorValue.state) {
+                    if (sensorValue.state.value() == true) {
+                        m_humidifierState = SensorTypes::State::Low;
+                    }
+                    else {
+                        m_humidifierState = SensorTypes::State::Normal;
+                    }
+
+                    #if defined(QT_DEBUG)
+                    //qDebug(sensors) << "humidifier state: " << m_humidifierState;
+                    #endif
+                }
+
+                m_lastHumidifierUpdate = sensorValue.last_update;
+
+                if (!m_lastHumidifierUpdate.isValid()) {
+                    m_lastHumidifierUpdate = QDateTime::currentDateTime();
+                }
+
+                Q_EMIT humidifierStateChanged();
+            }
+            break;
+        }
+        case SensorTypes::SensorType::TextSelection: {
+            if (haEnabled /*&& sensorValue.id.toLower() == m_settings.value(HAMessageEntityKey, "").toString().toLower()*/) {
+                if (sensorValue.current_message) {
+                    m_current_message = sensorValue.current_message.value();
+                    Q_EMIT currentMessageChanged();
+
+                    #if defined(QT_DEBUG)
+                    //qDebug(sensors) << "current message: " << m_current_message;
+                    #endif
+                }
+
+                if (sensorValue.message_options) {
+                    m_message_options = sensorValue.message_options.value();
+                    Q_EMIT messageOptionsChanged();
+
+                    #if defined(QT_DEBUG)
+                    //qDebug(sensors) << "message options: " << m_message_options;
+                    #endif
+                }
+
+                m_lastMessageUpdate = sensorValue.last_update;
+
+                if (!m_lastMessageUpdate.isValid()) {
+                    m_lastMessageUpdate = QDateTime::currentDateTime();
+                }
+
+                m_messageState = SensorTypes::State::Normal;
+
+                Q_EMIT messageStateChanged();
+            }
+            break;
+        }
+        default: {
+            #if defined(QT_DEBUG)
+            // disable by default, BLE and HomeAssistant both produce a flood of
+            // messages if there are many devices
+            //qDebug(sensors) << "unknown sensor type:" << sensorValue.sensor_type;
+            #endif
+            break;
+        }
+    }
+}
+
+void Sensors::watchdog() {
+    bool bleEnabled = m_settings.value(BLEEnabledKey, false).toBool();
+    bool haEnabled = m_settings.value(HAEnabledKey, false).toBool();
+
+    if (bleEnabled || haEnabled) {
+        if (m_elapsedTimer.elapsed() >= SENSORS_WATCHDOG_TIMEOUT_SEC * 1000) {
+            qCritical(sensors) << Q_FUNC_INFO << "no sensor values received within watchdog timeout";
+            m_connectionState = SensorTypes::Connection::Disconnected;
+            Q_EMIT connectionStateChanged();
+        }
+    }
+}
