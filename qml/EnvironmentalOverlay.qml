@@ -131,7 +131,7 @@ Row {
     }
 
     Item {
-        width: 2
+        width: 0
         height: parent.height
     }
 
