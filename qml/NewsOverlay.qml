@@ -14,7 +14,7 @@ Image {
         running: true
         repeat: true
         onTriggered: function updateTime() {
-            _time.text = Qt.formatTime(new Date(), "h:mm AP").slice(0, -2);
+            _time.text = Qt.formatTime(new Date(), "h:mm:ss AP").slice(0, -2);
         }
     }
 
@@ -36,7 +36,7 @@ Image {
         id: _headline
         anchors.verticalCenter: _time.verticalCenter
         anchors.left:  parent.left
-        anchors.leftMargin: 224
+        anchors.leftMargin: 312
         color: "black"
         font.family: "Helvetica"
         font.bold: true
