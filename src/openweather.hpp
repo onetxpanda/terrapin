@@ -7,6 +7,7 @@
 #include <QThread>
 #include <QTimer>
 #include <QVariantMap>
+#include <QNetworkAccessManager>
 
 #include "sensors/sensortypes.hpp"
 
@@ -60,7 +61,9 @@ private:
 
     QSettings m_settings;
 
-    int m_temperature = 0;
+    QNetworkAccessManager *m_networkManager;
+
+        int m_temperature = 0;
     int m_temperature_min = 0;
     int m_temperature_max = 0;
 

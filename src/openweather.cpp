@@ -18,26 +18,32 @@
 Q_DECLARE_LOGGING_CATEGORY(openweather)
 Q_LOGGING_CATEGORY(openweather, "openweather")
 
-OpenWeather::OpenWeather(QQuickItem* parent): QQuickItem{parent} {}
+OpenWeather::OpenWeather(QQuickItem* parent): QQuickItem{parent} {
+    m_networkManager = new QNetworkAccessManager(this);
+}
 
 OpenWeather::~OpenWeather() {}
 
 void OpenWeather::run() {
     m_updateTimer.setSingleShot(false);
-    m_updateTimer.start(1000);
+    m_updateTimer.start(30000);
     QObject::connect(&m_updateTimer, &QTimer::timeout, this, &OpenWeather::update);
 
-    m_elapsedTimer.start();
-}
-
-void OpenWeather::update() {
-    QNetworkAccessManager* networkManager = new QNetworkAccessManager(this);
-    QNetworkRequest request(QUrl("https://api.openweathermap.org/data/2.5/weather?zip=00000,us&units=imperial&appid=REDACTED"));
-
-    QObject::connect(networkManager, &QNetworkAccessManager::finished, this, [this](QNetworkReply* reply) {
+    QObject::connect(m_networkManager, &QNetworkAccessManager::finished, this, [this](QNetworkReply* reply) {
         if (reply->error() == QNetworkReply::NoError) {
-            QString response = reply->readAll();
-            process(response);
+            int httpStatusCode = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+            if (httpStatusCode >= 200 && httpStatusCode < 300) {
+                QString response = reply->readAll();
+                process(response);
+            } else {
+                m_temperatureState = SensorTypes::State::Missing;
+                Q_EMIT temperatureStateChanged();
+                m_humidityState = SensorTypes::State::Missing;
+                Q_EMIT humidityStateChanged();
+                qCWarning(openweather) << "HTTP Request failed with status code:" << httpStatusCode;
+                QString response = reply->readAll();
+                qCWarning(openweather) << "HTTP Response" << response;
+            }
         } else {
             m_temperatureState = SensorTypes::State::Missing;
             Q_EMIT temperatureStateChanged();
@@ -48,7 +54,16 @@ void OpenWeather::update() {
         reply->deleteLater();
     });
 
-    networkManager->get(request);
+    m_elapsedTimer.start();
+
+    update();
+}
+
+void OpenWeather::update() {
+    
+    QNetworkRequest request(QUrl("https://api.openweathermap.org/data/2.5/weather?zip=00000,us&units=imperial&appid=REDACTED"));
+
+    m_networkManager->get(request);
 }
 
 
@@ -109,7 +124,7 @@ void OpenWeather::process(QString response) {
 
     QJsonDocument jsonResponse = QJsonDocument::fromJson(response.toUtf8());
     if (!jsonResponse.isObject()) {
-        qCWarning(openweather) << "Invalid JSON response";
+        qCWarning(openweather) << "Invalid JSON response:" << response;
         m_temperatureState = SensorTypes::State::Missing;
         Q_EMIT temperatureStateChanged();
         m_humidityState = SensorTypes::State::Missing;
