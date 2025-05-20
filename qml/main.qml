@@ -355,8 +355,8 @@ ApplicationWindow {
         RenderStream {
             id: renderStream
 
-            width: Screen.width < Screen.height ? window.height : window.width
-            height: Screen.width < Screen.height ? window.width : window.height
+            width: 1920
+            height: 1080
 
             layer.enabled: true
 
