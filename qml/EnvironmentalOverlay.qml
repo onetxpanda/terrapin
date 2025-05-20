@@ -63,19 +63,25 @@ Row {
         return "green";
     }
 
+    FontLoader {
+        id: phosphorFont
+        source: "qrc:/fonts/Phosphor.ttf" // Or "fonts/Phosphor.ttf" if not using Qt resources
+    }
+
     Text {
         id: lightOverlay
         color: symbolColorForState(lightPowerState)
         font.bold: true
         font.pixelSize: symbolFontSize
-        font.family: "Symbola"
+        font.family: phosphorFont.name
         style: Text.Outline
         styleColor: color
         height: parent.height
         horizontalAlignment: Text.AlignHCenter
         verticalAlignment: Text.AlignVCenter
-        text: "💡"
+        text: "\uEE2E"
         visible: showLight
+        y: (parent.height - height) / 2 + 6
     }
 
     Text {
