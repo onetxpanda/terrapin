@@ -19,6 +19,7 @@
  * linux platforms without a window manager.
  *
  */
+import QtMultimedia 5.15
 import QtQuick 2.15
 import QtQuick.Controls 2.15
 import QtQuick.Layouts 1.15
@@ -26,13 +27,14 @@ import QtQuick.Window 2.15
 
 import Qt.labs.settings 1.0
 
-import ReTerminal 1.0
-import Sensors 1.0
-import SensorTypes 1.0
-import CameraManager 1.0
 import CameraItem 1.0
+import CameraManager 1.0
 import Notify 1.0
+import ReTerminal 1.0
 import RenderStream 1.0
+import SensorTypes 1.0
+import Sensors 1.0
+import OpenWeather 1.0
 
 ApplicationWindow {
     id: window
@@ -41,9 +43,19 @@ ApplicationWindow {
     property var breaking_news_states: [
         "",
         "breaking-news",
-    ];      
+    ];
 
-    
+    function execLater(contextObject, delay, callback, args) {
+        var timer = Qt.createQmlObject("import QtQml 2.15; Timer { }", contextObject);
+        timer.interval = delay === undefined ? 100 : delay
+        timer.repeat = false
+        timer.triggered.connect(() => {
+                                    callback(args)
+                                    timer.destroy()
+                                })
+        timer.start()
+    }
+
     Settings {
         id: homeAssistantSettings
 
@@ -107,6 +119,8 @@ ApplicationWindow {
         cameraManager.run()
         renderStream.run()
         sensors.run()
+        video.restartVideo()
+        openWeather.run()
     }
 
     Timer {
@@ -141,6 +155,10 @@ ApplicationWindow {
         id: notify
     }
 
+    OpenWeather {
+        id: openWeather
+    }
+
     Sensors {
         id: sensors
 
@@ -164,6 +182,19 @@ ApplicationWindow {
                 renderStream.state = window.breaking_news_states[1];
             }
             newsOverlay.headline = sensors.currentMessage
+        }
+
+        onCurrentCameraChanged: function(currentCamera) {
+            console.log(`Current camera changed: ${currentCamera}`)
+            if (sensors.currentCamera == "Kitchen") {
+                cameraSwitcher.currentIndex = 0
+            }
+            else if (sensors.currentCamera == "Inside Box") {
+                cameraSwitcher.currentIndex = 1
+            }
+            else {
+                cameraSwitcher.currentIndex = 2
+            }
         }
 
         onConnectionStateChanged: function(connectionState) {
@@ -245,7 +276,8 @@ ApplicationWindow {
         sequence: "D" // F3
         context: Qt.ApplicationShortcut
         onActivated: {
-            settings.showStatsOverlay = !settings.showStatsOverlay;
+            cameraSwitcher.currentIndex = 2 
+            //settings.showStatsOverlay = !settings.showStatsOverlay;
         }
     }
 
@@ -369,7 +401,7 @@ ApplicationWindow {
                     framerate: 30
                     aemode: CameraItem.ExposureMode.Normal
                     afmode: CameraItem.AutoFocusMode.Continuous
-                    orientation: CameraItem.Orientation.Rotate0
+                    orientation: CameraItem.Orientation.Rotate180
 
                     StatsOverlay {
                         anchors.bottom: parent.bottom
@@ -389,8 +421,8 @@ ApplicationWindow {
 
                     framerate: 25
 
-                    orientation: CameraItem.Orientation.Rotate180
-                    forceRotate: true
+                    orientation: CameraItem.Orientation.Rotate0
+                    forceRotate: false
 
                     StatsOverlay {
                         anchors.bottom: parent.bottom
@@ -399,6 +431,63 @@ ApplicationWindow {
                         anchors.leftMargin: 6
                         visible: settings.showStatsOverlay
                         measuredCameraFramerate: parent.measuredFramerate
+                    }
+                }
+
+                Video {
+                    id: video
+                    //property string rtsp: "rtsp://localhost:8554/camera"
+                    property string rtsp: "gst-pipeline: rtspsrc location=\"rtsp://localhost:8554/camera\" ! rtph264depay ! avdec_h264 ! autovideosink"
+                    autoPlay: false
+                    function restartVideo() {
+                        video.source = ``;
+                        video.source = `${rtsp}`;
+                        video.seek(0)
+                        video.play()
+                    }
+                    onStatusChanged: {
+                        switch (status) {
+                            case MediaPlayer.NoMedia:
+                                console.log(`Video.onNoMedia()`)
+                                break;
+                            case MediaPlayer.Loading:
+                                console.log(`Video.onLoading()`)
+                                break;
+                            case MediaPlayer.Buffered:
+                                console.log(`Video.onBuffered()`)
+                                break;
+                            case MediaPlayer.UnknownStatus:
+                                console.log(`Video.onUnknownStatus()`)
+                                break;
+                            case MediaPlayer.Loaded:
+                                console.log(`Video.onLoaded()`)
+                                break;
+                            case MediaPlayer.Buffering:
+                                console.log(`Video.onBuffering()`)
+                                break;
+                            case MediaPlayer.Stalled:
+                                console.log(`Video.onStalled()`)
+                                break;
+                            case MediaPlayer.EndOfMedia:
+                                console.log(`Video.onEndOfMedia()`)
+                                break;
+                            case MediaPlayer.InvalidMedia:
+                                console.log(`Video.onInvalidMedia()`)
+                                break;
+                            default:
+                                console.log(`Video.onStatusChanged: ${status}`)
+                                break;  
+                        }
+                    }
+                    onPlaying: {
+                        console.log(`Video.onPlaying()`)
+                    }
+                    onStopped: {
+                        console.log(`Video.onStopped()`)
+                        execLater(video, 5000, function() {
+                            console.log(`Restarting video stream`);
+                            video.restartVideo();
+                        });
                     }
                 }
             }
@@ -458,14 +547,55 @@ ApplicationWindow {
 
                     environmentalFontSize: 36
 
-                    temperature: sensors.temperature.toFixed(0)
-                    humidity: sensors.humidity.toFixed(0)
+                    showHeater: cameraSwitcher.currentIndex == 1
+                    showLight: cameraSwitcher.currentIndex == 0
 
-                    temperatureState: sensors.temperatureState
-                    humidityState: sensors.humidityState
-                    heaterPowerState: sensors.heaterPowerState
-                    lightPowerState: sensors.lightPowerState
-                    humidifierState: sensors.humidifierState
+                    temperature: {
+                        if (cameraSwitcher.currentIndex == 0 ||
+                            cameraSwitcher.currentIndex == 1) {
+                            return sensors.temperature.toFixed(0)
+                        }
+                        else {
+                            return openWeather.temperature.toFixed(0)
+                        }
+                    }
+                    humidity: {
+                        if (cameraSwitcher.currentIndex == 0 ||
+                            cameraSwitcher.currentIndex == 1) {
+                            return sensors.humidity.toFixed(0)
+                        }
+                        else {
+                            return openWeather.humidity.toFixed(0)
+                        }
+                    }
+
+                    temperatureState: {
+                        if (cameraSwitcher.currentIndex == 0 ||
+                            cameraSwitcher.currentIndex == 1) {
+                            return sensors.temperatureState
+                        }
+                        else {
+                            return openWeather.temperatureState
+                        }
+                    }
+                    humidityState: {
+                        if (cameraSwitcher.currentIndex == 0 ||
+                            cameraSwitcher.currentIndex == 1) {
+                            return sensors.humidityState
+                        }
+                        else {
+                            return openWeather.humidityState
+                        }
+                    }
+                    heaterPowerState: {
+                        sensors.heaterPowerState
+                    }
+                    lightPowerState: {
+                        sensors.lightPowerState
+                    }
+                    humidifierState: {
+                        sensors.humidifierState
+                    }
                     //uvState: sensors.uvState
                 }
             }

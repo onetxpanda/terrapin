@@ -32,9 +32,10 @@
 
 #include <QElapsedTimer>
 
-#include "h264_stream_output.hpp"
-#include "h264_ws_output.hpp"
+#include "gst_stream_output.hpp"
+#include "ws_stream_output.hpp"
 #include "v4l2_capture.hpp"
+#include "v4l2_m2m_h264_encoder.hpp"
 
 class QThread;
 class QQuickItem;
@@ -69,55 +70,20 @@ private Q_SLOTS:
 private:
     Q_DISABLE_COPY(RenderStream)
 
-    QElapsedTimer m_elapsed_timer;
-
-    QTimer m_watchdog;
-
     void init_gl();
-
-    int find_v4l2_m2m_device(enum v4l2_buf_type type, uint32_t fourcc);
-    
     void init_v4l2();
-    void init_v4l2_output_format();
-    void init_v4l2_capture_format();
-    void init_v4l2_framerate();
-    void init_v4l2_h264_ctrls();
-    void init_v4l2_output_buffers();
-    void init_v4l2_capture_buffers();
 
+    QElapsedTimer m_elapsed_timer;
+    QTimer m_watchdog;
     QThread *m_v4l2_capture_thread = nullptr;
+
     V4L2Capture *m_v4l2_capture;
+    V4l2m2mh264 *m_v4l2_m2m_h264_encoder;
 
-    QThread *m_h264_ws_output_thread = nullptr;
-    QThread *m_h264_stream_output_rtmp_thread = nullptr;
-    QThread *m_h264_stream_output_homekit_thread = nullptr;
-
-    H264StreamOutput *m_h264_stream_output_rtmp;
-    H264StreamOutput *m_h264_stream_output_homekit;
-    H264WSOutput *m_h264_ws_output;
+    std::map<StreamDestination, std::pair<QThread *, StreamOutput*>> m_streams;
 
     int m_frame_width = 0;
     int m_frame_height = 0;
-    int m_v4l2_h264_encoder = -1;
-
-    /*
-     * 4 buffers here because that's the limit for GL color attachments an FBO
-     * can support on the Raspberry Pi 4 V3D driver. We're using MRT to write
-     * to different textures in the fragment shader so the limit matters. It's
-     * likely not necessary to use MRT but it works well and the buffer limit
-     * isn't an issue in practice.
-     */
-    uint8_t m_v4l2_output_buffer_count = 10;
-    uint8_t m_v4l2_capture_buffer_count = 10;
-
-    std::vector<V4L2Capture::MMAPBuffer> m_v4l2_capture_buffers;
-
-    int32_t m_plane_pitch = 0;
-
-    int m_dmabuf[10] = { 0 };
-    void *m_offsets[10] = { nullptr };
-
-    uint64_t m_sequence = 0;
 
     /*
      * GL handling
@@ -126,13 +92,11 @@ private:
     QOpenGLDebugLogger *m_gl_logger;
     #endif
 
-
     PFNGLDISCARDFRAMEBUFFEREXTPROC m_glDiscardFramebufferEXT;
 
     PFNEGLCREATEIMAGEPROC m_eglCreateImage;
     PFNEGLDESTROYIMAGEPROC m_eglDestroyImage;
     PFNGLEGLIMAGETARGETTEXTURE2DOESPROC m_glEGLImageTargetTexture2DOES;
-
 
     unsigned int m_vertex_shader = 0;
     unsigned int m_fragment_shader = 0;

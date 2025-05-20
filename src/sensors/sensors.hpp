@@ -64,6 +64,9 @@ public:
     Q_PROPERTY(QString currentMessage MEMBER m_current_message NOTIFY currentMessageChanged)
     Q_PROPERTY(QStringList messageOptions MEMBER m_message_options NOTIFY messageOptionsChanged)
 
+    Q_PROPERTY(QString currentCamera MEMBER m_current_camera NOTIFY currentCameraChanged)
+    Q_PROPERTY(QStringList cameraOptions MEMBER m_camera_options NOTIFY cameraOptionsChanged)
+
     Q_PROPERTY(SensorTypes::Connection connectionState MEMBER m_connectionState NOTIFY connectionStateChanged)
 
     Q_PROPERTY(SensorTypes::State heaterPowerState MEMBER m_heaterPowerState NOTIFY heaterPowerStateChanged)
@@ -112,9 +115,14 @@ Q_SIGNALS:
     void humidityStateChanged();
     void messageStateChanged();
     void humidifierStateChanged();
+    void cameraStateChanged();
 
     void currentMessageChanged();
     void messageOptionsChanged();
+
+    void currentCameraChanged();
+    void cameraOptionsChanged();
+
 
 private:
     Q_DISABLE_COPY(Sensors)
@@ -162,6 +170,9 @@ private:
     int m_heater_power_min = 0;
     int m_heater_power_max = 0;
 
+    QString m_current_camera;
+    QStringList m_camera_options;
+
     QString m_current_message;
     QStringList m_message_options;
 
@@ -171,6 +182,7 @@ private:
     QDateTime m_lastHumidityUpdate;
     QDateTime m_lastMessageUpdate;
     QDateTime m_lastHumidifierUpdate;
+    QDateTime m_lastCameraUpdate;
 
     SensorTypes::Connection m_connectionState = SensorTypes::Connection::Unknown;
 
@@ -180,6 +192,7 @@ private:
     SensorTypes::State m_humidityState = SensorTypes::State::Unknown;
     SensorTypes::State m_messageState = SensorTypes::State::Unknown;
     SensorTypes::State m_humidifierState = SensorTypes::State::Unknown;
+    SensorTypes::State m_cameraState = SensorTypes::State::Unknown;
 };
 
 #endif // SENSORS_H

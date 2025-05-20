@@ -55,6 +55,8 @@ set(SRC_LIST
     src/main.cpp
     src/notify.cpp
     src/notify.hpp
+    src/openweather.hpp
+    src/openweather.cpp
     src/util.cpp
     src/util.hpp
     src/platform/reterminal.cpp
@@ -78,10 +80,17 @@ set(SRC_LIST
     src/camera/dma_heaps.cpp
     src/camera/libcameraglrendernode.hpp
     src/camera/libcameraglrendernode.cpp
-    src/streaming/h264_stream_output.hpp
-    src/streaming/h264_stream_output.cpp
-    src/streaming/h264_ws_output.hpp
-    src/streaming/h264_ws_output.cpp
+    src/streaming/dmabuf_buffer.hpp
+    src/streaming/mmap_buffer.hpp
+    src/streaming/stream_destination.hpp
+    src/streaming/stream_output.hpp
+    src/streaming/stream_output.cpp
+    src/streaming/gst_stream_output.hpp
+    src/streaming/gst_stream_output.cpp
+    src/streaming/ws_stream_output.hpp
+    src/streaming/ws_stream_output.cpp
+    src/streaming/v4l2_m2m_h264_encoder.hpp
+    src/streaming/v4l2_m2m_h264_encoder.cpp
     src/streaming/v4l2_capture.hpp
     src/streaming/v4l2_capture.cpp
     src/streaming/renderstream.hpp

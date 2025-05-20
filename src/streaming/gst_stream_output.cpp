@@ -1,4 +1,4 @@
-#include "h264_stream_output.hpp"
+#include "gst_stream_output.hpp"
 
 #include <gst/app/gstappsrc.h>
 
@@ -6,13 +6,14 @@
 
 #include "util.hpp"
 
-Q_DECLARE_LOGGING_CATEGORY(h264streamoutput)
-Q_LOGGING_CATEGORY(h264streamoutput, "h264streamoutput")
+Q_DECLARE_LOGGING_CATEGORY(gststreamoutput)
+Q_LOGGING_CATEGORY(gststreamoutput, "gststreamoutput")
 
-static GstBusSyncReply gst_bus_callback(GstBus *bus, GstMessage *msg, gpointer data) {
+static GstBusSyncReply gst_bus_callback(GstBus *bus, GstMessage *msg, gpointer data)
+{
     Q_UNUSED(bus);
 
-    H264StreamOutput* that = static_cast<H264StreamOutput*>(data);
+    GstStreamOutput* that = static_cast<GstStreamOutput*>(data);
 
     auto t = GST_MESSAGE_TYPE(msg);
 
@@ -35,7 +36,7 @@ static GstBusSyncReply gst_bus_callback(GstBus *bus, GstMessage *msg, gpointer d
              * gstreamer (queue element parameters don't seem to help).
              */
             if (src == "rtmpsink") {
-                //qCritical(h264streamoutput) << "Restarting RTMP connection";
+                //qCritical(gststreamoutput) << "Restarting RTMP connection";
                 Q_ASSERT(that->m_rtmpsink);
                 Q_EMIT that->restart();
             }
@@ -59,29 +60,37 @@ static GstBusSyncReply gst_bus_callback(GstBus *bus, GstMessage *msg, gpointer d
 }
 
 
-H264StreamOutput::H264StreamOutput(StreamDestination destination): QObject{nullptr}, m_destination(destination) {}
+GstStreamOutput::GstStreamOutput(StreamDestination destination): StreamOutput{destination} {}
 
-H264StreamOutput::~H264StreamOutput() {}
+GstStreamOutput::~GstStreamOutput() {
+    delete m_settings;
+    delete m_elapsed_timer;
+    m_watchdog->stop();
+    delete m_watchdog;
+}
 
-void H264StreamOutput::run() {
-    QObject::connect(this, &H264StreamOutput::start, this, &H264StreamOutput::handleStart);
-    QObject::connect(this, &H264StreamOutput::stop, this, &H264StreamOutput::handleStop);
-    QObject::connect(this, &H264StreamOutput::restart, this, &H264StreamOutput::handleRestart);
-
+void GstStreamOutput::run()
+{
+    QObject::connect(this, &GstStreamOutput::start, this, &GstStreamOutput::handleStart);
+    QObject::connect(this, &GstStreamOutput::stop, this, &GstStreamOutput::handleStop);
+    QObject::connect(this, &GstStreamOutput::restart, this, &GstStreamOutput::handleRestart);
+    
     m_settings = new QSettings;
+
     m_elapsed_timer = new QElapsedTimer;
     m_elapsed_timer->start();
 
     m_watchdog = new QTimer;
     m_watchdog->setSingleShot(false);
     m_watchdog->start(1000);
-    QObject::connect(m_watchdog, &QTimer::timeout, this, &H264StreamOutput::watchdog);
+    QObject::connect(m_watchdog, &QTimer::timeout, this, &GstStreamOutput::watchdog);
 
     GError* error = nullptr;
-    if (!gst_init_check(NULL, NULL, &error)) {
-        qCritical(h264streamoutput) << error->message;
+    if (!gst_init_check(NULL, NULL, &error))
+    {
+        qCritical(gststreamoutput) << error->message;
         g_error_free(error);
-        throw std::runtime_error("H264StreamOutput::H264StreamOutput(): gst_init_check() failed");
+        throw std::runtime_error("GstStreamOutput::GstStreamOutput(): gst_init_check() failed");
     }
 
     QString render_pipeline;
@@ -91,13 +100,15 @@ void H264StreamOutput::run() {
     render_s << "video/x-h264,stream-format=(string)byte-stream,alignment=(string)au ! ";
     render_s << "h264parse ! ";
 
-    switch (m_destination) {
-        case StreamDestination::RTMP: {
+    switch (m_destination)
+    {
+        case StreamDestination::RTMP:
+        {
             QString rtmpURL = m_settings->value("rtmp/url").toString();
             QString rtmpKey = m_settings->value("rtmp/key").toString();
 
             if (rtmpKey.isEmpty()) {
-                qCritical(h264streamoutput) << "RTMP stream requires a key, set key in:" << m_settings->fileName();
+                qCritical(gststreamoutput) << "RTMP stream requires a key, set key in:" << m_settings->fileName();
                 return;
             }
 
@@ -112,11 +123,12 @@ void H264StreamOutput::run() {
             
             break;
         }
-        case StreamDestination::UDPRTP: {
+        case StreamDestination::UDPRTP:
+        {
             QString rtpDestination = m_settings->value("rtp/destination").toString();
 
             if (rtpDestination.isEmpty()) {
-                qCritical(h264streamoutput) << "RTP stream requires a destination, set URL in:" << m_settings->fileName();
+                qCritical(gststreamoutput) << "RTP stream requires a destination, set URL in:" << m_settings->fileName();
                 return;
             }
 
@@ -135,14 +147,16 @@ void H264StreamOutput::run() {
             
             break;
         }
-        default: {
+        default:
+        {
             throw std::runtime_error("H264StreamOutput::H264StreamOutput(): no stream destination set");
         }
     }
 
     m_pipeline = gst_parse_launch(render_pipeline.toUtf8(), &error);
-    if (error) {
-        qCritical(h264streamoutput) << error->message;
+    if (error)
+    {
+        qCritical(gststreamoutput) << error->message;
         throw std::runtime_error("H264StreamOutput::H264StreamOutput(): failed to parse gstreamer pipeline");
     }
 
@@ -171,61 +185,50 @@ void H264StreamOutput::run() {
     Q_EMIT start();
 }
 
-void H264StreamOutput::watchdog() {    
-    if (m_elapsed_timer->elapsed() >= H264_STREAM_OUTPUT_WATCHDOG_TIMEOUT_SEC * 1000) {
-        qCritical(h264streamoutput) << "no h264 data received within watchdog timeout";
+void GstStreamOutput::watchdog()
+{
+    if (m_elapsed_timer->elapsed() >= STREAM_OUTPUT_WATCHDOG_TIMEOUT_SEC * 1000)
+    {
+        qCritical(gststreamoutput) << "no h264 data received within watchdog timeout";
     }
 }
 
-void H264StreamOutput::handleStart() {
+void GstStreamOutput::handleStart()
+{
     gst_element_set_state(m_pipeline, GST_STATE_PLAYING);
 }
 
-void H264StreamOutput::handleStop() {
+void GstStreamOutput::handleStop()
+{
     gst_element_set_state(m_pipeline, GST_STATE_NULL);
 }
 
-void H264StreamOutput::handleRestart() {
+void GstStreamOutput::handleRestart()
+{
     handleStop();
     handleStart();
 }
 
-QString H264StreamOutput::destination() { 
-    QString _s;
-    QTextStream __s(&_s);
-    switch (m_destination) {
-        case StreamDestination::RTMP: {
-            __s << "StreamDestination::RTMP";
-            break;
-        }
-        case StreamDestination::UDPRTP: {
-            __s << "StreamDestination::UDPRTP";
-            break;
-        }
-        default: {
-            __s << "StreamDestination::None";
-            break;
-        }
-    }
-    return _s;
-}  
-
-void H264StreamOutput::h264DataReceived(QByteArray data, struct timeval timestamp) {
+void GstStreamOutput::h264DataReceived(QByteArray data, struct timeval timestamp)
+{
     m_elapsed_timer->start();
 
-    if (!m_appsrc || !m_pipeline) {
+    if (!m_appsrc || !m_pipeline)
+    {
         //qCritical(h264streamoutput) << "H264StreamOutput::h264DataReceived(): gstreamer pipeline not running, dropping buffer";
         return;
     }
 
     GstBuffer *buf = gst_buffer_new_allocate(NULL, data.size(), NULL);
-    if (!buf) {
+    if (!buf)
+    {
         throw std::runtime_error("H264StreamOutput::h264DataReceived(): failed to allocate GstBuffer in capture handler");
     }
 
     GstMapInfo map;
     gboolean success = gst_buffer_map(buf, &map, GST_MAP_WRITE);
-    if (!success) {
+    if (!success)
+    {
         /*
          * Memory was allocated but could not be mapped. We will free it, even
          * though the process is likely to exit when the exception below is
@@ -266,7 +269,8 @@ void H264StreamOutput::h264DataReceived(QByteArray data, struct timeval timestam
     int ret;
 
     ret = gst_app_src_push_buffer(GST_APP_SRC(m_appsrc), buf);
-    if (ret != GST_FLOW_OK) {
+    if (ret != GST_FLOW_OK)
+    {
         throw std::runtime_error("H264StreamOutput::h264DataReceived(): failed to push buffer to appsrc");
     }
 }

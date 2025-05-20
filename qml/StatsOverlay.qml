@@ -4,29 +4,24 @@ import QtQuick.Layouts 1.15
 
 Item {
     width: 192
-    height: 240
+    height: childrenRect.height
 
     property int measuredCameraFramerate: 0
 
     property int textFontSize: 24
 
-    Column {
-        id: _col
-        anchors.fill: parent
+    Text {
+        id: measuredCameraFramerateOverlay
+        color: "white"
+        font.family: "Helvetica"
+        font.bold: true
+        font.pixelSize: textFontSize
+        style: Text.Raised
+        styleColor: color
+        width: parent.width
+        horizontalAlignment: Text.AlignLeft
 
-        Text {
-            id: measuredCameraFramerateOverlay
-            color: "white"
-            font.family: "Helvetica"
-            font.bold: true
-            font.pixelSize: textFontSize
-            style: Text.Raised
-            styleColor: color
-            width: parent.width
-            horizontalAlignment: Text.AlignLeft
-
-            text: `${measuredCameraFramerate}fps`
-        }
+         text: `${measuredCameraFramerate}fps`
     }
 }
 

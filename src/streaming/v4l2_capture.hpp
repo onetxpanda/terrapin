@@ -31,6 +31,7 @@
 #include <QTimer>
 
 #include "util.hpp"
+#include "mmap_buffer.hpp"
 
 Q_DECLARE_METATYPE(struct timeval)
 
@@ -40,11 +41,6 @@ class V4L2Capture : public QObject {
     Q_OBJECT
     
 public:
-    struct MMAPBuffer {
-        void* start = nullptr;
-        int length;
-    };
-
     explicit V4L2Capture();
 
     ~V4L2Capture();

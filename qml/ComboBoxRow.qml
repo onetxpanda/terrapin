@@ -32,8 +32,6 @@ Item {
             popup.contentItem.implicitHeight = Qt.binding(function () {
                 return Math.min(maxComboBoxPopupHeight, popup.contentItem.contentHeight);
             });
-
-            console.log(`Combobox received model: ${model}`)
             
             var i = indexOfValue(selectionTargetValue);
                             

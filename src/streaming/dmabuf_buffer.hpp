@@ -1,0 +1,28 @@
+#ifndef _DMABUF_BUFFER_H_
+#define _DMABUF_BUFFER_H_
+
+#include <linux/videodev2.h>
+
+struct DMABufBuffer {
+    v4l2_buffer buf;
+    v4l2_plane planes[VIDEO_MAX_PLANES] = {};
+
+    int fd = -1;
+    int plane_pitch = -1;
+    int offset = 0;
+
+    int index;
+
+    void debug_info() {
+        std::cerr << "DMABufBuffer::debug_info(): " << std::endl;
+        std::cerr << "{ fd: " << fd << std::endl;
+        std::cerr << "  plane_pitch: " << plane_pitch << std::endl;
+        std::cerr << "  offset: " << offset << std::endl;
+        std::cerr << "  index: " << index << std::endl;
+        std::cerr << "  buf: " << buf.flags << std::endl;
+        std::cerr << "}" << std::endl;
+        std::cerr << std::endl;
+    }
+};
+
+#endif

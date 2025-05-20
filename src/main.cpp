@@ -13,6 +13,7 @@
 #include "util.hpp"
 #include "uiwatchdog.h"
 #include "web/web.hpp"
+#include "openweather.hpp"
 
 #include <QApplication>
 #include <QQmlApplicationEngine>
@@ -74,6 +75,7 @@ int main(int argc, char *argv[]) {
     SensorTypes::declareQML();
     Sensors::declareQML();
     Notify::declareQML();
+    OpenWeather::declareQML();
 
     QQmlApplicationEngine engine;
 

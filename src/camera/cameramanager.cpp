@@ -48,10 +48,9 @@ void CameraManager::run() {
 CameraManager::~CameraManager() {}
 
 std::shared_ptr<libcamera::Camera> CameraManager::getCamera(int cameraIndex) {
-    std::string cameraId = m_cm->cameras()[cameraIndex]->id();
-
-    auto camera = m_cm->get(cameraId);
-    if (camera->acquire() < 0) {
+    auto camera = m_cm->cameras().at(cameraIndex);
+    
+    if (!camera || camera->acquire() < 0) {
         throw std::runtime_error("failed to acquire camera");
     }
     return camera;
@@ -59,18 +58,18 @@ std::shared_ptr<libcamera::Camera> CameraManager::getCamera(int cameraIndex) {
 
 std::shared_ptr<libcamera::Camera> CameraManager::getCamera(std::string id) {
     auto camera = m_cm->get(id);
-    if (camera->acquire() < 0) {
+    if (!camera || camera->acquire() < 0) {
         throw std::runtime_error("failed to acquire camera");
     }
     return camera;
 }
 
 void CameraManager::cameraAdded(std::shared_ptr<libcamera::Camera> camera) {
-    qDebug(cameramanager) << Q_FUNC_INFO;
+    //qDebug(cameramanager) << Q_FUNC_INFO;
     Q_EMIT cameraAdded(camera);
 }
 
 void CameraManager::cameraRemoved(std::shared_ptr<libcamera::Camera> camera) {
-    qDebug(cameramanager) << Q_FUNC_INFO;
+    //qDebug(cameramanager) << Q_FUNC_INFO;
     Q_EMIT cameraRemoved(camera);
 }

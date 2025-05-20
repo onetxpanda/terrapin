@@ -356,7 +356,7 @@ void Sensors::process(SensorValue sensorValue) {
                     Q_EMIT currentMessageChanged();
 
                     #if defined(QT_DEBUG)
-                    //qDebug(sensors) << "current message: " << m_current_message;
+                    qDebug(sensors) << "current message: " << m_current_message;
                     #endif
                 }
 
@@ -365,7 +365,7 @@ void Sensors::process(SensorValue sensorValue) {
                     Q_EMIT messageOptionsChanged();
 
                     #if defined(QT_DEBUG)
-                    //qDebug(sensors) << "message options: " << m_message_options;
+                    qDebug(sensors) << "message options: " << m_message_options;
                     #endif
                 }
 
@@ -378,6 +378,38 @@ void Sensors::process(SensorValue sensorValue) {
                 m_messageState = SensorTypes::State::Normal;
 
                 Q_EMIT messageStateChanged();
+            }
+            break;
+        }
+        case SensorTypes::SensorType::CameraSwitcher: {
+            if (haEnabled /*&& sensorValue.id.toLower() == m_settings.value(HAMessageEntityKey, "").toString().toLower()*/) {
+                if (sensorValue.current_camera) {
+                    m_current_camera = sensorValue.current_camera.value();
+                    Q_EMIT currentCameraChanged();
+
+                    #if defined(QT_DEBUG)
+                    qDebug(sensors) << "current camera: " << m_current_camera;
+                    #endif
+                }
+
+                if (sensorValue.camera_options) {
+                    m_camera_options = sensorValue.camera_options.value();
+                    Q_EMIT cameraOptionsChanged();
+
+                    #if defined(QT_DEBUG)
+                    qDebug(sensors) << "camera options: " << m_camera_options;
+                    #endif
+                }
+
+                m_lastCameraUpdate = sensorValue.last_update;
+
+                if (!m_lastCameraUpdate.isValid()) {
+                    m_lastCameraUpdate = QDateTime::currentDateTime();
+                }
+
+                m_cameraState = SensorTypes::State::Normal;
+
+                Q_EMIT cameraStateChanged();
             }
             break;
         }
@@ -401,6 +433,7 @@ void Sensors::watchdog() {
             qCritical(sensors) << Q_FUNC_INFO << "no sensor values received within watchdog timeout";
             m_connectionState = SensorTypes::Connection::Disconnected;
             Q_EMIT connectionStateChanged();
+            Q_EMIT m_home_assistant->shouldReconnect();
         }
     }
 }

@@ -61,6 +61,7 @@ void HomeAssistant::setup() {
     QObject::connect(m_websocket, &QWebSocket::connected, this, &HomeAssistant::onWSConnected);
     QObject::connect(m_websocket, &QWebSocket::disconnected, this, &HomeAssistant::onWSClosed);
     QObject::connect(m_websocket, &QWebSocket::textMessageReceived, this, &HomeAssistant::onWSTextMessageReceived);
+    QObject::connect(this, &HomeAssistant::shouldReconnect, this, &HomeAssistant::onShouldReconnect);
 
     if (haEnabled()) {
         if (!mdnsEnabled()) {
@@ -73,6 +74,11 @@ void HomeAssistant::setup() {
     m_watchdog->setSingleShot(false);
     m_watchdog->start(1000);
     QObject::connect(m_watchdog, &QTimer::timeout, this, &HomeAssistant::watchdog);
+}
+
+void HomeAssistant::onShouldReconnect() {
+    m_ha_connection_state = HAConnectionState::Disconnected;
+    m_websocket->close();
 }
 
 void HomeAssistant::reconnect() {
@@ -96,6 +102,7 @@ void HomeAssistant::reconnect() {
         qDebug(homeassistant).nospace().noquote() << "connecting: " << url.host() << ":" << url.port();
 
         m_websocket->open(url);
+        qDebug(homeassistant).nospace().noquote() << "connection in progress";
     } else {
         qDebug(homeassistant) << "no URL found";
     }
@@ -172,7 +179,16 @@ void HomeAssistant::handleNewStateData(QString entity_id, QVariantMap state) {
             }
 
         } else {
-            if (sensorValue.id == "input_select.tortoise_message") {
+            if (sensorValue.id == "input_select.tortoise_camera_view") {
+                sensorValue.sensor_type = SensorTypes::SensorType::CameraSwitcher;
+                if (state.contains("state")) {
+                    sensorValue.current_camera = state.value("state").toString();
+                }
+                if (attributes.contains("options")) {
+                    sensorValue.camera_options = attributes.value("options").toStringList();
+                }
+            }
+            else if (sensorValue.id == "input_select.tortoise_message") {
                 sensorValue.sensor_type = SensorTypes::SensorType::TextSelection;
                 if (state.contains("state")) {
                     sensorValue.current_message = state.value("state").toString();
@@ -275,7 +291,7 @@ void HomeAssistant::onWSTextMessageReceived(QString message) {
     QJsonParseError parseError;
 
     QJsonDocument jsonResponse = QJsonDocument::fromJson(message.toUtf8(), &parseError);
-    
+
     if (parseError.error != QJsonParseError::NoError) {
         qDebug(homeassistant) << "invalid response: " << parseError.errorString();
         return;
@@ -288,12 +304,14 @@ void HomeAssistant::onWSTextMessageReceived(QString message) {
 
     switch (m_ha_connection_state) {
         case HAConnectionState::Disconnected: {
+            qDebug() << "State disconnected, authenticating";
+
             m_last_ha_request = 0;
 
             if (resp_type == "auth_required") {
                 QVariantMap auth;
                 auth.insert("type", "auth");
-                
+
                 QString token = getToken();
                 if (m_requires_api_password && token.isEmpty()) {
                     qCritical(homeassistant) << "HomeAssistant requires a token, set token in:" << m_settings.fileName();
@@ -301,7 +319,7 @@ void HomeAssistant::onWSTextMessageReceived(QString message) {
                 }
 
                 auth.insert("access_token", token);
-
+                qDebug() << "Sending auth token";
                 sendCommand(auth);
 
                 m_ha_connection_state = HAConnectionState::Authentication;
@@ -310,6 +328,8 @@ void HomeAssistant::onWSTextMessageReceived(QString message) {
         }
         case HAConnectionState::Authentication: {
             if (resp_type == "auth_ok") {
+                qDebug() << "Auth ok";
+
                 QVariantMap subscribe_events;
                 subscribe_events.insert("id", m_last_ha_request);
                 subscribe_events.insert("type", "subscribe_events");
@@ -324,15 +344,16 @@ void HomeAssistant::onWSTextMessageReceived(QString message) {
                 m_ha_connection_state = HAConnectionState::Connected;
                 return;
             }
-
-            if (resp_type == "auth_invalid") {
+            else if (resp_type == "auth_invalid") {
                 auto message = m.value("message").toString();
                 qCritical(homeassistant).noquote() << "HomeAssistant auth failed:" << message;
                 m_ha_connection_state = HAConnectionState::Disconnected;
                 m_websocket->disconnect();
                 return;
             }
-
+            else {
+                qDebug() << "Unknown auth message:" << resp_type;
+            }
             break;
         }
         case HAConnectionState::Connected: {

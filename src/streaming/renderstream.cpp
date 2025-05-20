@@ -1,80 +1,80 @@
 /*
- * This set of related classes are effectively a compatibility layer between
- * QML/OpenGL and the V4L2 m2m h264 video encoder hardware on an embedded
- * linux device.
+ * This class allows us to encode and stream part of a QML scene in realtime
+ * using hardware video encoding on an embedded linux device, while still
+ * allowing parts of the same QML scene to be visible on-screen only.
  * 
- * Why this class exists:
+ * For example:
  * 
- * This class allows us to use the full flexibility of QML and OpenGL to render 
- * realtime video/camera sources, overlay it with static or animated graphics,
- * text, and 3D scenes, and send the composited video frame to the hardware
- * h264 encoder for recording or streaming, while having total control over
- * which parts of the QML scene appear in the video, and keeping CPU use low
- * (less than 15%).
+ * ==================================================================
+ * |  <time display>                                                |
+ * |                       <background video>                       |
+ * |    ______________________              ___________________     |
+ * |    |                    |              |                 |     |
+ * |    | Overlay element    |              | Settings popup  |     |
+ * |    | with text/graphics |              |                 |     |
+ * |    |____________________|              | Option A:   On  |     |
+ * |                                        | Option B:   Off |     |
+ * |                                        |_________________|     |
+ * |                                                                |
+ * |  <rendering stats>                                             |
+ * ==================================================================
  * 
- * For example, it allows for elements like settings panels or on-screen
- * indicators to overlap the main QML scene, but without those elements being
- * "burned-in" to a recorded/streamed video of the scene.
+ * The video in the background, the time display, the rendering stats,
+ * the overlay, and the settings popup are all part of the same QML scene,
+ * they can even bind to each other if necessary. However, only those elements
+ * that are children of the RenderScene element will be included in the video
+ * stream when it is encoded. Other parts of the scene will appear on-screen
+ * only.
  * 
- * What it does (technical description):
+ * Technical description:
  * 
- * Renders a specific QML element and any child QML elements intended to be
- * overlaying it, directly into a V4L2 memory buffer in the correct
- * (linear) memory format, ready for the h264 video encoder hardware to process.
+ * This class renders a QML subtree in realtime directly into a V4L2 buffer, in a
+ * memory format that the h264 video encoder hardware can accept.
  * 
- * (For those familiar with Qt APIs: this is basically like ShaderEffectSource,
- * but with output connected to the hardware h264 encoder instead of the screen).
+ * For those familiar with Qt APIs: this is similar to ShaderEffectSource,
+ * but with the output connected to the hardware h264 encoder instead of the
+ * screen.
  * 
- * Requirements:
+ * This code could be simpler (and probably faster) if it becomes possible to pass
+ * the QQuickItem layer texture directly to the V4L2 encoder, however at the moment
+ * the texture will often be in a tiled memory format and there is no obvious way to
+ * tell the V4L2 encoder hardware that a buffer is in that format rather than linea.
  * 
- * 1) Realtime rendering with full use of QML and OpenGL
+ * It also appears to be difficult or impossible (at least without changing Qt internal
+ * classes) to force the QQuickItem to render into a texture in linear memory format. Even if
+ * that is possible, it may present timing issues as Qt is not expecting the hardware encoder
+ * to be using the texture long after it has finished rendering to it and swapping the front and
+ * back buffers.
  * 
- * 2) Output sent to the hardware h264 encoder without CPU copying/conversions
+ * As a workaround, we:
  * 
- * 3) Total system CPU use must remain below 10-15% when video framerate is 30fps.
- * 
- * This class currently meets those goals, though there may still be jitter
- * in the render timing here or in the cameraitem.cpp class.
- * 
- * Alternatives like full screen capture, capturing a particular rectangular
- * area of the screen, or rendering to separate DRM planes are not equivalent
- * solutions and are less flexible.
- * 
- * This class is flexible in that QML can be used normally to compose the
- * scene, and it is high performance (30fps with low CPU use), but still
- * relatively simple given the problem being addressed (zero-copy memory format
- * compatibility between hardware blocks in an embedded linux system).
- * 
- * Ideally we would skip all of this and simply send the originally rendered GL
- * texture directly to the V4L2 h264 encoder. However, according to various
- * comments around the web, while the hardware encoder itself may support the
- * Broadcom UIF tiled memory format, the V4L2 API does not provide any way to
- * communicate that to the encoder. As a result, it ends up encoding the tiles
- * rather than the raster order image.
+ * 1) Pre-allocate buffers in linear memory format
+ * 2) Export them as dmabufs
+ * 3) Create EGLImages with them
+ * 4) Set them as color attachments in an FBO
+ * 5) Re-render this QQuickItem into the new FBO (a 2nd rendering pass of the QQuickItem texture with a different target)
+ * 6) Signal the V4L2 encoder to start processing the buffer for that texture
  * 
  * How it works:
  * 
- * This class ia a QQuickItem, allowing it to be used directly in QML and for
- * it to have child elements. The "layer.enabled" propery has also been set to
- * true in qml. This causes the Qt scene graph to render this element, along with any
- * overlaying child elements, and ONLY those elements, into an OpenGL framebuffer
- * object rather than directly to the screen.
+ * This class ia a QQuickItem, which allows it to be used directly in QML and for
+ * it to have child elements. The "layer.enabled" propery for this element has been
+ * set to true in QML. When the Qt scene graph renders this element, it will draw it
+ * into an OpenGL framebuffer object rather than directly to the screen framebuffer.
  * 
- * Qt then allows us to retrieve the OpenGL texture (ref: QQuickItem::textureProvider())
- * where this part of the scene graph was rendered, and then we provide that texture
- * to the hardware h264 encoder, without requiring the CPU to deal with copying
- * it back and forth in memory 30x per second.
+ * If we could then take that texture, export it as a DMABuf and send it to the hardware
+ * h264 encoder, this would be (relatively) simple.
  * 
- * This would be relatively simple, but on a device where the GPU uses a "tiling"
- * memory architecture, the memory storing that texture will not be in linear/raster
- * order, it will be in an optimized tiled format (on Pi 4: Broadcom UIF), so
- * if we send that texture memory directly to the hardware h264 encoder as-is,
- * the result will be unrecognizable video containing blocks and lines.
+ * However, on a device such as the Pi4 the texture will be in an optimized tiled
+ * format (on Pi 4: Broadcom UIF), rather than linear format as it appears on screen.
+ * 
+ * If we send that texture directly to the hardware h264 encoder, the video stream will
+ * be full of blocks and lines.
  * 
  * This is because V4L2 has no knowledge of the tiled memory format the GPU
  * uses for texture memory. The h264 encoder *hardware* itself may understand that 
- * tiled memory format (Broadcom UIF), however the V4L2 API does not (ref: DRM
- * modifiers).
+ * tiled memory format, however the V4L2 API currently does not provide a way to
+ * pass along that information (ref: DRM modifiers).
  * 
  * As a workaround, this class uses OpenGL to take the rendered texture (in tiled
  * memory format), and render it a 2nd time into an OpenGL framebuffer object,
@@ -97,13 +97,13 @@
  * 4. EGLImage/dmabuf
  * 5. V4L2 buffer 
  * 
- * The end result is that the GPU does the work of un-tiling the frames for us, so we
+ * The end result is that (hopefully) the GPU does the work of un-tiling the frames for us, so we
  * don't have to do it with the CPU.
  * 
  * An alternative would be to convince the Qt scene graph to render into a GL texture in
- * linear format in the first place rather than do a 2nd rendering pass into an FBO, however
- * this appears to be impossible at the OpenGL API level, and may be difficult at the Qt API level
- * without modifying Qt libraries.
+ * linear format rather than to do a 2nd rendering pass into an FBO, however this appears to
+ * be impossible at the OpenGL API level, and may be difficult at the Qt API level without
+ * modifying the Qt libraries.
  */
 
 #include <chrono>
@@ -138,6 +138,7 @@
 
 #include "renderstream.hpp"
 #include "util.hpp"
+#include "dmabuf_buffer.hpp"
 
 #include <GL/gl.h>
 #include <EGL/egl.h>
@@ -147,24 +148,29 @@ Q_DECLARE_LOGGING_CATEGORY(renderstream)
 Q_LOGGING_CATEGORY(renderstream, "renderstream")
 
 
-RenderStream::RenderStream(QQuickItem *parent): QQuickItem{parent} {
+RenderStream::RenderStream(QQuickItem *parent): QQuickItem{parent}
+{
     m_elapsed_timer.start();
 }
 
 RenderStream::~RenderStream() {}
 
-void RenderStream::watchdog() {
+void RenderStream::watchdog()
+{
     if (m_elapsed_timer.elapsed() >= RENDERSTREAM_WATCHDOG_TIMEOUT_SEC * 1000) {
         qCritical(renderstream) << "no frame to render within watchdog timeout";
     }
 }
 
-void RenderStream::run() {
+void RenderStream::run()
+{
     Q_ASSERT(window());
-
     Q_ASSERT(window()->width() > 0);
     Q_ASSERT(window()->height() > 0);
 
+    // This is an attempt to automatically enable the texture/layer without
+    // requiring it to be set in QML. It isn't strictly necessary, and it
+    // requires private APIs, so it is behind a flag.
     #if defined(_TERRAPIN_QT_PRIVATE)
     QQuickItemPrivate *priv = static_cast<QQuickItemPrivate*>(QObjectPrivate::get(this));
     QQuickItemLayer *layer = priv->layer();
@@ -174,18 +180,9 @@ void RenderStream::run() {
     Q_ASSERT(isTextureProvider());
 
     /* 
-     * 1:1 screen pixels to rendered video pixels keeps things simple.
-     *
-     * On a Seeed reTerminal this works out ok because the screen itself is
-     * 1280x720 (it's actually a native portrait screen, so it's really
-     * 720x1280 but main.qml handles the rotation in realtime using OpenGL).
-     *
-     * However if you were displaying on the 7" Pi touchscreen (800x480) it may
-     * become an issue as the resolution would be poor compared to the camera
-     * video frames. One option would be to force this element to render into
-     * a texture larger than the screen and then let Qt scale it, this would
-     * produce a normal video stream but the on-screen elements would not
-     * be as readable.
+     * 1:1 screen pixels to rendered video pixels keeps things simple,
+     * but may require reconsideration. There are ways to render at a
+     * different resolution than the element size.
      */
     m_frame_width = width();
     m_frame_height = height();
@@ -195,11 +192,24 @@ void RenderStream::run() {
 
     init_v4l2();
 
-    m_v4l2_capture = new V4L2Capture;
-    m_v4l2_capture->setH264Encoder(m_v4l2_h264_encoder);
+    QObject::connect(window(), &QQuickWindow::beforeRendering, this, &RenderStream::prepare, Qt::DirectConnection);
+    QObject::connect(window(), &QQuickWindow::afterRendering, this, &RenderStream::render, Qt::DirectConnection);
 
-    Q_ASSERT(m_v4l2_capture_buffers.size() > 0);
-    m_v4l2_capture->setMMAPBuffers(m_v4l2_capture_buffers);
+    m_watchdog.setSingleShot(false);
+    m_watchdog.start(1000);
+    QObject::connect(&m_watchdog, &QTimer::timeout, this, &RenderStream::watchdog);
+}
+
+void RenderStream::init_v4l2()
+{
+    m_v4l2_m2m_h264_encoder = new V4l2m2mh264(m_frame_width,
+                                              m_frame_height,
+                                              30,
+                                              4000000);
+
+    m_v4l2_capture = new V4L2Capture;
+    m_v4l2_capture->setH264Encoder(m_v4l2_m2m_h264_encoder->get_encoder_fd());
+    m_v4l2_capture->setMMAPBuffers(m_v4l2_m2m_h264_encoder->getMMAPBuffers());
 
     /*
      * Move V4L2Capture to it's own thread since V4L2CaptureRun has a blocking loop
@@ -212,468 +222,44 @@ void RenderStream::run() {
     /*
      * Move WebSocket output to it's own thread
      */
-    m_h264_ws_output = new H264WSOutput();
-    m_h264_ws_output_thread = new QThread();
-    m_h264_ws_output_thread->setObjectName(m_h264_ws_output->metaObject()->className());
-    m_h264_ws_output->moveToThread(m_h264_ws_output_thread);
-    QObject::connect(m_h264_ws_output_thread, &QThread::started, m_h264_ws_output, &H264WSOutput::run);
-    QObject::connect(m_v4l2_capture, &V4L2Capture::h264DataReady, m_h264_ws_output, &H264WSOutput::h264DataReceived);
+    WSStreamOutput *m_ws_stream_output = new WSStreamOutput(StreamDestination::WS);
+    QThread *m_ws_stream_output_thread = new QThread();
+    m_ws_stream_output_thread->setObjectName(m_ws_stream_output->metaObject()->className());
+    m_ws_stream_output->moveToThread(m_ws_stream_output_thread);
+    QObject::connect(m_ws_stream_output_thread, &QThread::started, m_ws_stream_output, &StreamOutput::run);
+    QObject::connect(m_v4l2_capture, &V4L2Capture::h264DataReady, m_ws_stream_output, &StreamOutput::h264DataReceived);
+    m_ws_stream_output_thread->start();
+    m_streams[StreamDestination::WS] = std::pair(m_ws_stream_output_thread, m_ws_stream_output);
 
     /*
      * Move YouTube stream output to it's own thread
      */
-    m_h264_stream_output_rtmp = new H264StreamOutput(H264StreamOutput::StreamDestination::RTMP);
-    m_h264_stream_output_rtmp_thread = new QThread();
-    m_h264_stream_output_rtmp_thread->setObjectName(m_h264_stream_output_rtmp->metaObject()->className());
-    m_h264_stream_output_rtmp->moveToThread(m_h264_stream_output_rtmp_thread);
-    QObject::connect(m_h264_stream_output_rtmp_thread, &QThread::started, m_h264_stream_output_rtmp, &H264StreamOutput::run);
-    QObject::connect(m_v4l2_capture, &V4L2Capture::h264DataReady, m_h264_stream_output_rtmp, &H264StreamOutput::h264DataReceived);
-    
+    GstStreamOutput *m_gst_stream_output_rtmp = new GstStreamOutput(StreamDestination::RTMP);
+    QThread *m_gst_stream_output_rtmp_thread = new QThread();
+    m_gst_stream_output_rtmp_thread->setObjectName(m_gst_stream_output_rtmp->metaObject()->className());
+    m_gst_stream_output_rtmp->moveToThread(m_gst_stream_output_rtmp_thread);
+    QObject::connect(m_gst_stream_output_rtmp_thread, &QThread::started, m_gst_stream_output_rtmp, &StreamOutput::run);
+    QObject::connect(m_v4l2_capture, &V4L2Capture::h264DataReady, m_gst_stream_output_rtmp, &StreamOutput::h264DataReceived);
+    m_gst_stream_output_rtmp_thread->start();
+    m_streams[StreamDestination::RTMP] = std::pair(m_gst_stream_output_rtmp_thread, m_gst_stream_output_rtmp);
+
     /*
      * Move HomeKit stream output to it's own thread
      */
-    m_h264_stream_output_homekit = new H264StreamOutput(H264StreamOutput::StreamDestination::UDPRTP);
-    m_h264_stream_output_homekit_thread = new QThread();
-    m_h264_stream_output_homekit_thread->setObjectName(m_h264_stream_output_rtmp->metaObject()->className());
-    m_h264_stream_output_homekit->moveToThread(m_h264_stream_output_homekit_thread);
-    QObject::connect(m_h264_stream_output_homekit_thread, &QThread::started, m_h264_stream_output_homekit, &H264StreamOutput::run);
-    QObject::connect(m_v4l2_capture, &V4L2Capture::h264DataReady, m_h264_stream_output_homekit, &H264StreamOutput::h264DataReceived);
-    
+    GstStreamOutput *m_gst_stream_output_homekit = new GstStreamOutput(StreamDestination::UDPRTP);
+    QThread *m_gst_stream_output_homekit_thread = new QThread();
+    m_gst_stream_output_homekit_thread->setObjectName(m_gst_stream_output_homekit->metaObject()->className());
+    m_gst_stream_output_homekit_thread->moveToThread(m_gst_stream_output_homekit_thread);
+    QObject::connect(m_gst_stream_output_homekit_thread, &QThread::started, m_gst_stream_output_homekit, &StreamOutput::run);
+    QObject::connect(m_v4l2_capture, &V4L2Capture::h264DataReady, m_gst_stream_output_homekit, &StreamOutput::h264DataReceived);
+    m_gst_stream_output_homekit_thread->start();
+    m_streams[StreamDestination::UDPRTP] = std::pair(m_gst_stream_output_homekit_thread, m_gst_stream_output_homekit);
+
     m_v4l2_capture_thread->start();
-    m_h264_ws_output_thread->start();
-
-    m_h264_stream_output_rtmp_thread->start();
-    m_h264_stream_output_homekit_thread->start();
-
-    QObject::connect(window(), &QQuickWindow::beforeRendering, this, &RenderStream::prepare, Qt::DirectConnection);
-    QObject::connect(window(), &QQuickWindow::afterRendering, this, &RenderStream::render, Qt::DirectConnection);
-
-    m_watchdog.setSingleShot(false);
-    m_watchdog.start(1000);
-    QObject::connect(&m_watchdog, &QTimer::timeout, this, &RenderStream::watchdog);
 }
 
-/*
- * Find, open, and return a matching m2m device if available on the system.
- *
- * V4L2 port names are reversed from the conventional usage, for historical reasons.
- *
- * To find an m2m h264 encoder:
- *     type:   V4L2_BUF_TYPE_VIDEO_CAPTURE
- *     fourcc: V4L2_PIX_FMT_H264
- * 
- * For an m2m h264 decoder:
- *     type:   V4L2_BUF_TYPE_VIDEO_OUTPUT
- *     fourcc: V4L2_PIX_FMT_H264
- * 
- */
-int RenderStream::find_v4l2_m2m_device(enum v4l2_buf_type type, uint32_t fourcc) {
-    int ret;
-
-    std::string path = "/sys/class/video4linux/";
-
-    for (const auto & entry : std::filesystem::directory_iterator(path)) {
-        auto device_file = std::filesystem::path("/dev") / entry.path().filename();
-                
-        int fd = open(device_file.c_str(), O_RDWR);
-        if (!fd) {
-            continue;
-        }
-
-        struct v4l2_capability cap = {};
-
-        ret = ioctl(fd, VIDIOC_QUERYCAP, &cap);
-        if (ret == -1) {
-            close(fd);
-            continue;
-        }
-
-        if (!((cap.capabilities & (V4L2_CAP_VIDEO_M2M_MPLANE)) && 
-              (cap.capabilities & (V4L2_CAP_STREAMING))) ) {
-            close(fd);
-            continue;
-        }
-
-        for (int i = 0;; ++i) {
-            struct v4l2_fmtdesc format_desc;
-            
-            memset(&format_desc, 0, sizeof(format_desc));
-
-            format_desc.type = type;
-            format_desc.index = i;
-            
-            ret = ioctl(fd, VIDIOC_ENUM_FMT, &format_desc);
-            if (ret == -1) {
-                break;
-            }
-
-            if (format_desc.pixelformat == fourcc) {
-                return fd;
-            }
-        }
-    }
-
-    return -1;
-}
-
-void RenderStream::init_v4l2() {
-    int ret;
-
-    m_v4l2_h264_encoder = find_v4l2_m2m_device(V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE, V4L2_PIX_FMT_H264);
-    if (!m_v4l2_h264_encoder) {
-        throw std::runtime_error("RenderStream::init_v4l2(): h264 m2m encoder not found");
-    }
-
-    init_v4l2_output_format();
-    init_v4l2_capture_format();
-    init_v4l2_framerate();
-    init_v4l2_h264_ctrls();
-    init_v4l2_output_buffers();
-    init_v4l2_capture_buffers();
-
-    int type;
-
-    /*
-     * Enable both ports on the encoder device
-     */
-    type = V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE;
-    ret = ioctl(m_v4l2_h264_encoder, VIDIOC_STREAMON, &type);
-    if (ret == -1) {
-        throw std::system_error(errno,
-                                std::generic_category(),
-                                "RenderStream::init_v4l2(): start output stream failed");
-    }
-
-    type = V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE;
-    ret = ioctl(m_v4l2_h264_encoder, VIDIOC_STREAMON, &type);
-    if (ret == -1) {
-        throw std::system_error(errno,
-                                std::generic_category(),
-                                "RenderStream::init_v4l2(): start capture stream failed");
-    }
-}
-
-/* 
- * Set up V4L2 capture format (the output side of the encoder, according to historical V4L2 naming convention)
- *
- */
-void RenderStream::init_v4l2_capture_format() {
-    int ret;
-
-    struct v4l2_format capture_format;
-    memset(&capture_format, 0, sizeof(struct v4l2_format));
-
-    capture_format.type = V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE;
-
-    ret = ioctl(m_v4l2_h264_encoder, VIDIOC_G_FMT, &capture_format);
-    if (ret == -1) {
-        throw std::system_error(errno,
-                                std::generic_category(),
-                                "RenderStream::init_v4l2_capture_format(): failed to get format");
-    }
-
-    struct v4l2_pix_format_mplane *mp_capture = &capture_format.fmt.pix_mp;
-    mp_capture->width = m_frame_width;
-    mp_capture->height = m_frame_height;
-    mp_capture->num_planes = 1;
-    mp_capture->field = V4L2_FIELD_ANY;
-    mp_capture->colorspace = V4L2_COLORSPACE_DEFAULT;
-    /*
-     * Provide a fairly large capture (h264 encoded output) buffer to account for
-     * variable bitrate with large (1080p) frame sizes
-     */
-    mp_capture->plane_fmt[0].sizeimage = (1024 + 512) << 10;
-    mp_capture->pixelformat = V4L2_PIX_FMT_H264;
-
-    ret = ioctl(m_v4l2_h264_encoder, VIDIOC_S_FMT, &capture_format);
-    if (ret == -1) {
-        throw std::system_error(errno,
-                                std::generic_category(),
-                                "RenderStream::init_v4l2_capture_format(): failed to set format");
-    }
-}
-
-/*
- * Set up V4L2 output format (the input side of the encoder, according to historical V4L2 naming convention)
- *
- */
-void RenderStream::init_v4l2_output_format() {
-    int ret;
-    
-    struct v4l2_format output_format;
-    memset(&output_format, 0, sizeof(struct v4l2_format));
-    output_format.type = V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE;
-
-    ret = ioctl(m_v4l2_h264_encoder, VIDIOC_G_FMT, &output_format);
-    if (ret == -1) {
-        throw std::system_error(errno,
-                                std::generic_category(),
-                                "RenderStream::init_v4l2_output_format(): failed to get format");
-    }
-
-    struct v4l2_pix_format_mplane *mp_output = &output_format.fmt.pix_mp;
-    mp_output->width = m_frame_width;
-    mp_output->height = m_frame_height;
-    mp_output->pixelformat = V4L2_PIX_FMT_RGBA32;
-    mp_output->num_planes = 1;
-
-    ret = ioctl(m_v4l2_h264_encoder, VIDIOC_S_FMT, &output_format);
-    if (ret == -1) {
-        throw std::system_error(errno,
-                                std::generic_category(),
-                                "RenderStream::init_v4l2_output_format(): failed to set format");
-    }
-
-    m_plane_pitch = mp_output->plane_fmt[0].bytesperline;
-}
-
-/*
- * Configure the framerate on v4l2 output port
- */
-void RenderStream::init_v4l2_framerate() {
-    int ret;
-
-    struct v4l2_streamparm stream;
-    memset(&stream, 0, sizeof(struct v4l2_streamparm));
-    stream.parm.output.timeperframe.numerator = 1;
-    stream.parm.output.timeperframe.denominator = 30;
-
-    stream.type = V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE;
-    ret = ioctl(m_v4l2_h264_encoder, VIDIOC_S_PARM, &stream);
-    if (ret == -1) {
-        throw std::system_error(errno,
-                                std::generic_category(),
-                                "RenderStream::init_v4l2_framerate(): failed to set stream params");
-    }
-}
-
-/*
- * Configure h264 encoder settings
- */
-void RenderStream::init_v4l2_h264_ctrls() {
-    int ret;
-
-    static std::map<uint, int> h264_encoder_map = {
-        {V4L2_CID_MPEG_VIDEO_REPEAT_SEQ_HEADER, 1},
-        {V4L2_CID_MPEG_VIDEO_HEADER_MODE, V4L2_MPEG_VIDEO_HEADER_MODE_JOINED_WITH_1ST_FRAME},
-        {V4L2_CID_MPEG_VIDEO_H264_PROFILE, V4L2_MPEG_VIDEO_H264_PROFILE_HIGH},
-        {V4L2_CID_MPEG_VIDEO_H264_LEVEL, V4L2_MPEG_VIDEO_H264_LEVEL_4_2},
-        {V4L2_CID_MPEG_VIDEO_BITRATE, 4000000},
-        {V4L2_CID_MPEG_VIDEO_H264_I_PERIOD, 30},
-        {V4L2_CID_MPEG_VIDEO_H264_MIN_QP, 16},
-        {V4L2_CID_MPEG_VIDEO_H264_MAX_QP, 32}
-    };
-
-    for (auto const& [key, val] : h264_encoder_map) {
-        struct v4l2_control ctl = {}; 
-        ctl.id = key;
-        ctl.value = val;
-
-        ret = ioctl(m_v4l2_h264_encoder, VIDIOC_S_CTRL, &ctl);
-
-        if (ret == -1) {
-            throw std::system_error(errno,
-                                    std::generic_category(),
-                                    "RenderStream::init_v4l2_h264_ctrls(): failed to set v4l2 ctl");
-        }
-
-        struct v4l2_control g_ctl = {};
-        g_ctl.id = key;
-
-        ret = ioctl(m_v4l2_h264_encoder, VIDIOC_G_CTRL, &g_ctl);
-
-        if (ret == -1) {
-            throw std::system_error(errno,
-                                    std::generic_category(),
-                                    "RenderStream::init_v4l2_h264_ctrls(): failed to get v4l2 ctl");
-        }
-
-        if (g_ctl.value != val) {
-            qDebug(renderstream) << "RenderStream::init_v4l2_h264_ctrls(): ctl did not match after setting <" << key << ">: " << val;
-        }
-    }
-}
-
-/* 
- * Ask the V4L2 driver to allocate buffers for the "capture" (h264) side of the
- * encoder.
- */
-void RenderStream::init_v4l2_capture_buffers() {
-    int ret;
-
-    struct v4l2_requestbuffers capture_buf = {};
-    capture_buf.type = V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE;
-    capture_buf.memory = V4L2_MEMORY_MMAP;
-    capture_buf.count = m_v4l2_capture_buffer_count;
-
-    ret = ioctl(m_v4l2_h264_encoder, VIDIOC_REQBUFS, &capture_buf);
-    if (ret == -1) {
-        throw std::system_error(errno, 
-                                std::generic_category(), 
-                                "RenderStream::init_v4l2_capture_buffers(): buffer request failed");
-    }
-
-    /* 
-     * We asked for a specific number of "capture" buffers, but the driver may require more
-     * or provide less.
-     */
-    m_v4l2_capture_buffer_count = capture_buf.count;
-
-    /* 
-     * MMAP the "capture" buffers allocated by the v4l2 driver, then queue all of them
-     * in the driver for use.
-     */
-    for (uint32_t i = 0; i < m_v4l2_capture_buffer_count; i++) {
-        /* 
-         * The only thing the rest of the system actually needs is the buffer index,
-         * the address where the mmap'd buffer starts in memory, and the length of the
-         * buffer.
-         */
-        V4L2Capture::MMAPBuffer mmap_buf;
-        struct v4l2_buffer buf;
-        struct v4l2_plane planes[VIDEO_MAX_PLANES] = {};
-
-        memset(&buf, 0, sizeof(buf));
-            
-        buf.type = V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE;
-        buf.memory = V4L2_MEMORY_MMAP;
-        buf.index = i;
-        buf.length = VIDEO_MAX_PLANES;
-        buf.m.planes = planes;
-
-        ret = ioctl(m_v4l2_h264_encoder, VIDIOC_QUERYBUF, &buf);
-        if (ret == -1) {
-            throw std::system_error(errno,
-                                    std::generic_category(),
-                                    "RenderStream::init_v4l2_capture_buffers(): query failed");
-        }
-
-        mmap_buf.length = buf.m.planes[0].length;
-        mmap_buf.start = mmap(NULL,
-                               mmap_buf.length,
-                               PROT_READ | PROT_WRITE,
-                               MAP_SHARED,
-                               m_v4l2_h264_encoder,
-                               buf.m.planes[0].m.mem_offset);
-
-        if (mmap_buf.start == MAP_FAILED) {
-            throw std::system_error(errno,
-                                    std::generic_category(),
-                                    "RenderStream::init_v4l2_capture_buffers(): MMAP failed");
-        }
-        
-        ret = ioctl(m_v4l2_h264_encoder, VIDIOC_QBUF, &buf);
-        if (ret == -1) {
-            throw std::system_error(errno,
-                                    std::generic_category(),
-                                    "RenderStream::init_v4l2_capture_buffers(): queue failed");
-        }
-
-        m_v4l2_capture_buffers.push_back(mmap_buf);
-    }
-}
-
-/* 
- * Ask the V4L2 driver to allocate buffers for the "output" (raw) side of the
- * encoder.
- */
-void RenderStream::init_v4l2_output_buffers() {
-    int ret;
-
-    struct v4l2_requestbuffers output_buf = {};
-    output_buf.type = V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE;
-    output_buf.memory = V4L2_MEMORY_MMAP;
-    output_buf.count = m_v4l2_output_buffer_count;
-
-    ret = ioctl(m_v4l2_h264_encoder, VIDIOC_REQBUFS, &output_buf);
-    if (ret == -1) {
-        throw std::system_error(errno,
-                                std::generic_category(),
-                                "RenderStream::init_v4l2_output_buffers(): buffer request failed");
-    }
-
-    /* 
-     * We asked for a specific number of "output" buffers, but the driver may require more
-     * or provide less.
-     */
-    m_v4l2_output_buffer_count = output_buf.count;
-
-    /* 
-     * DMABuf export the "output" buffers allocated by the v4l2 driver.
-     * 
-     * It is also possible to import dmabufs from another driver, including OpenGL,
-     * however that generally leads to the memory being in a tiled format and it is
-     * not clear how to ensure that works correctly in V4L2, as there is no way to 
-     * tell V4L2 that the dmabuf is in a tiled format.
-     */
-    for (uint32_t i = 0; i < m_v4l2_output_buffer_count; i++) {
-        struct v4l2_buffer buf;
-        struct v4l2_plane planes[VIDEO_MAX_PLANES] = {};
-
-        memset(&buf, 0, sizeof(buf));
-
-        buf.type = V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE;
-
-        /* 
-         * For dmabuf export we request mmap buffers first and then export them afterward.
-         *
-         * There is another memory type, V4L2_MEMORY_DMABUF, but it is for dmabuf import
-         * and intended to be used with the VIDIOC_QBUF ioctl
-         */
-        buf.memory = V4L2_MEMORY_MMAP;
-        buf.index = i;
-        buf.length = VIDEO_MAX_PLANES;
-        buf.m.planes = planes;
-        buf.field = V4L2_FIELD_NONE;
-
-        ret = ioctl(m_v4l2_h264_encoder, VIDIOC_QUERYBUF, &buf);
-        if (ret == -1) {
-            throw std::system_error(errno,
-                                    std::generic_category(),
-                                    "RenderStream::init_v4l2_output_buffers(): query failed");
-        }
-
-        m_offsets[buf.index] = mmap(NULL,
-                                     buf.m.planes[0].length,
-                                     PROT_READ | PROT_WRITE,
-                                     MAP_SHARED,
-                                     m_v4l2_h264_encoder,
-                                     buf.m.planes[0].m.mem_offset);
-
-        if (m_offsets[buf.index] == MAP_FAILED) {
-            throw std::system_error(errno,
-                                    std::generic_category(),
-                                    "RenderStream::init_v4l2_output_buffers(): mmap failed");
-        }
-
-        struct v4l2_exportbuffer expbuf = {};
-        memset(&expbuf, 0, sizeof(expbuf));
-
-        expbuf.type = V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE;
-        expbuf.index = buf.index;
-        expbuf.plane = 0;
-        expbuf.flags = O_CLOEXEC | O_RDWR;
-
-        ret = ioctl(m_v4l2_h264_encoder, VIDIOC_EXPBUF, &expbuf);
-        if (ret == -1) {
-            throw std::system_error(errno,
-                                    std::generic_category(),
-                                    "RenderStream::init_v4l2_output_buffers(): dmabuf export failed");
-        }
-
-        buf.m.planes[0].m.fd = expbuf.fd;
-        m_dmabuf[buf.index] = expbuf.fd;
-
-        ret = ioctl(m_v4l2_h264_encoder, VIDIOC_QBUF, &buf);
-        if (ret == -1) {
-            throw std::system_error(errno,
-                                    std::generic_category(),
-                                    "RenderStream::init_v4l2_output_buffers(): queue failed");
-        }
-    }
-}
-
-void RenderStream::init_gl() {
+void RenderStream::init_gl()
+{
     QOpenGLContext *ctx = QOpenGLContext::currentContext();
     
     m_glDiscardFramebufferEXT = reinterpret_cast<PFNGLDISCARDFRAMEBUFFEREXTPROC>(eglGetProcAddress("glDiscardFramebufferEXT"));
@@ -703,11 +289,13 @@ void RenderStream::init_gl() {
     // clear the internal message log, any new messages logged since startLogging()
     // was called will arrive via the messageLogged() signal instead.
     const QList<QOpenGLDebugMessage> messages = m_gl_logger->loggedMessages();
-    for (const QOpenGLDebugMessage &debugMessage : messages) {
+    for (const QOpenGLDebugMessage &debugMessage : messages)
+    {
         qDebug(renderstream) << "GL:" << debugMessage;
     }
     #endif
 
+#warning TODO: these can probably be shared with the camera classes
     const char* rgba_vertex_shader_source = R"glsl(
         #version 300 es
         layout(location = 0) in vec4 in_position;
@@ -732,7 +320,8 @@ void RenderStream::init_gl() {
 
     /* 
      * todo: convert this to use QOpenGLShaderProgram like the camera side does
-     *       in LibcameraGLRenderNode
+     *       in LibcameraGLRenderNode, and fix the vertex (the shader above does not
+     *       need to invert the coordinates)
      */
     m_vertex_shader = glCreateShader(GL_VERTEX_SHADER);
     glCheck("glCreateShader");
@@ -748,7 +337,8 @@ void RenderStream::init_gl() {
 
     GLint isCompiled = 0;
     glGetShaderiv(m_vertex_shader, GL_COMPILE_STATUS, &isCompiled);
-    if (isCompiled == GL_FALSE) {
+    if (isCompiled == GL_FALSE)
+    {
         GLint maxLength = 0;
         glGetShaderiv(m_vertex_shader, GL_INFO_LOG_LENGTH, &maxLength);
 
@@ -761,7 +351,7 @@ void RenderStream::init_gl() {
         qCritical(renderstream) << estr.c_str();
 
         glDeleteShader(m_vertex_shader);
-        throw std::runtime_error("RenderStream::init_gl(): vertex shader compile failed");;
+        throw std::runtime_error("vertex shader compile failed");;
     }
 
     m_fragment_shader = glCreateShader(GL_FRAGMENT_SHADER);
@@ -774,7 +364,8 @@ void RenderStream::init_gl() {
     glCheck("glCompileShader");
 
     glGetShaderiv(m_fragment_shader, GL_COMPILE_STATUS, &isCompiled);
-    if (isCompiled == GL_FALSE) {
+    if (isCompiled == GL_FALSE)
+    {
         GLint maxLength = 0;
         glGetShaderiv(m_fragment_shader, GL_INFO_LOG_LENGTH, &maxLength);
 
@@ -786,7 +377,7 @@ void RenderStream::init_gl() {
         qCritical(renderstream) << estr.c_str();
 
         glDeleteShader(m_fragment_shader);
-        throw std::runtime_error("RenderStream::init_gl(): fragment shader compile failed");;
+        throw std::runtime_error("fragment shader compile failed");;
     }
 
     m_capture_program = glCreateProgram();
@@ -802,17 +393,35 @@ void RenderStream::init_gl() {
     glCheck("glLinkProgram");
 }
 
-void RenderStream::prepare() {
+void RenderStream::prepare() 
+{
     #if defined(_TERRAPIN_QT_PRIVATE)
     QQuickItemPrivate *priv = static_cast<QQuickItemPrivate*>(QObjectPrivate::get(this));
     QQuickItemLayer *layer = priv->layer();
     #endif
 }
 
-void RenderStream::render() {
+/*
+ * This method is connected to QWindow::afterRendering and will use the texture
+ * for this QQuickItem's layer to re-render the item again into another OpenGL
+ * FrameBufferObject. In that FBO we will take buffers allocated by V4L2 in
+ * linear memory layout, and attach them as color attachments. When we then
+ * draw a quad using the QQuickItem texture, it will write directly into
+ * the buffer we will pass to the h264 encoder hardware. We intend this to be
+ * efficient and hopelly zero-copy, but it remains to be seen if this is really
+ * the case given that we are forcing the GPU to render to a linear texture rather
+ * than one of the tiled formats it likely prefers. There is also a glFinish() call
+ * here, which will reduce performance but may not be an issue in practice if everything
+ * runs around 30fps.
+ */
+void RenderStream::render()
+{
+    Q_ASSERT(m_v4l2_m2m_h264_encoder != nullptr);
+
     m_elapsed_timer.start();
 
-    if (!m_init_gl) {
+    if (!m_init_gl)
+    {
         m_init_gl = true;
         init_gl();
     }
@@ -822,22 +431,7 @@ void RenderStream::render() {
 
     int ret;
 
-    v4l2_buffer buf;
-    v4l2_plane planes[VIDEO_MAX_PLANES] = {};
-    memset(&buf, 0, sizeof(buf));
-
-    buf.type = V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE;
-    buf.memory = V4L2_MEMORY_MMAP;
-    buf.field = V4L2_FIELD_NONE;
-    buf.length = 1;
-    buf.m.planes = planes;
-
-    ret = ioctl(m_v4l2_h264_encoder, VIDIOC_DQBUF, &buf);
-    if (ret < 0) {
-        throw std::runtime_error("RenderStream::render(): dequeue failed");
-    }
-
-    buf.m.planes[0].bytesused = m_frame_width * m_frame_height * 4;
+    DMABufBuffer dmabuf_buffer = m_v4l2_m2m_h264_encoder->get_render_buffer();
 
     QPlatformNativeInterface *nativeInterface = QGuiApplication::platformNativeInterface();
 
@@ -847,12 +441,13 @@ void RenderStream::render() {
     EGLContext eglContext = nativeInterface->nativeResourceForContext("eglcontext", QOpenGLContext::currentContext());
     Q_ASSERT(eglContext);
 
-    if (m_cap_framebuffer[buf.index] == 0) {
-        glGenFramebuffers(1, &m_cap_framebuffer[buf.index]);
+    if (m_cap_framebuffer[dmabuf_buffer.index] == 0)
+    {
+        glGenFramebuffers(1, &m_cap_framebuffer[dmabuf_buffer.index]);
         glCheck("glGenFramebuffers");
     }
 
-    glBindFramebuffer(GL_FRAMEBUFFER, m_cap_framebuffer[buf.index]);
+    glBindFramebuffer(GL_FRAMEBUFFER, m_cap_framebuffer[dmabuf_buffer.index]);
     glCheck("glBindFramebuffer");
 
     glActiveTexture(GL_TEXTURE0);
@@ -863,18 +458,17 @@ void RenderStream::render() {
     glInvalidateFramebuffer(GL_FRAMEBUFFER, 4, discard_att);
     glCheck("glInvalidateFramebuffer");
 
-    if (m_cap_tex[buf.index] == 0) {
+    if (m_cap_tex[dmabuf_buffer.index] == 0)
+    {
         EGLImage m_dmabuf_image = EGL_NO_IMAGE;
-
-        Q_ASSERT(m_dmabuf[buf.index]);
 
         EGLAttrib const attribute_list_capture[] = {
             EGL_WIDTH, m_frame_width,
             EGL_HEIGHT, m_frame_height,
             EGL_LINUX_DRM_FOURCC_EXT, DRM_FORMAT_ARGB8888,
-            EGL_DMA_BUF_PLANE0_FD_EXT, m_dmabuf[buf.index],
-            EGL_DMA_BUF_PLANE0_OFFSET_EXT, (int)0,
-            EGL_DMA_BUF_PLANE0_PITCH_EXT, (int)m_plane_pitch,
+            EGL_DMA_BUF_PLANE0_FD_EXT, dmabuf_buffer.fd,
+            EGL_DMA_BUF_PLANE0_OFFSET_EXT, dmabuf_buffer.offset,
+            EGL_DMA_BUF_PLANE0_PITCH_EXT, dmabuf_buffer.plane_pitch,
             EGL_DMA_BUF_PLANE0_MODIFIER_LO_EXT, DRM_FORMAT_MOD_LINEAR & 0xFFFFFFFF,
             EGL_DMA_BUF_PLANE0_MODIFIER_HI_EXT, DRM_FORMAT_MOD_LINEAR >> 32,
             EGL_NONE
@@ -887,16 +481,17 @@ void RenderStream::render() {
                                           attribute_list_capture);    
         eglCheck("eglCreateImage");
 
-        if (m_dmabuf_image == EGL_NO_IMAGE) {
+        if (m_dmabuf_image == EGL_NO_IMAGE)
+        {
             qCritical(renderstream) << "eglCreateImage failed";
             window()->resetOpenGLState();
             return;
         }    
 
-        glGenTextures(1, &m_cap_tex[buf.index]);
+        glGenTextures(1, &m_cap_tex[dmabuf_buffer.index]);
         glCheck("glGenTextures(m_cap_tex)");
 
-        glBindTexture(GL_TEXTURE_2D, m_cap_tex[buf.index]);
+        glBindTexture(GL_TEXTURE_2D, m_cap_tex[dmabuf_buffer.index]);
         glCheck("glBindTexture");
 
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
@@ -927,12 +522,13 @@ void RenderStream::render() {
         glFramebufferTexture2D(GL_FRAMEBUFFER,
                                GL_COLOR_ATTACHMENT0,
                                GL_TEXTURE_2D,
-                               m_cap_tex[buf.index],
+                               m_cap_tex[dmabuf_buffer.index],
                                0);
         glCheck("glFramebufferTexture2D");
 
         auto fbstat = glCheckFramebufferStatus(GL_FRAMEBUFFER);
-        if (fbstat != GL_FRAMEBUFFER_COMPLETE) {
+        if (fbstat != GL_FRAMEBUFFER_COMPLETE)
+        {
             qCritical(renderstream) << "framebuffer failed to bind: " << fbstat;
             window()->resetOpenGLState();
             return;
@@ -1001,25 +597,11 @@ void RenderStream::render() {
     glInvalidateFramebuffer(GL_FRAMEBUFFER, 4, discard_att);
     glCheck("glInvalidateFramebuffer");
 
+#warning TODO: this is bad practice, there should be a way to ensure the render is done before the encoder accesses this buffer
     glFinish();
     glCheck("glFinish");
 
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC_RAW, &ts);
-    auto now = (uint64_t)(ts.tv_nsec / 1000) + (uint64_t)ts.tv_sec * 1000000;
-
-    struct timeval tv;
-    tv.tv_sec = now / 1000000;
-    tv.tv_usec = now % 1000000;
-
-    buf.timestamp = tv;
-    buf.sequence = m_sequence;
-    m_sequence++;
-
-    ret = ioctl(m_v4l2_h264_encoder, VIDIOC_QBUF, &buf);
-    if (ret == -1) {
-        throw std::runtime_error("RenderStream::render(): queue failed");
-    }
+    m_v4l2_m2m_h264_encoder->queue_render_buffer(dmabuf_buffer);
 
     window()->resetOpenGLState();
 }

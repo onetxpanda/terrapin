@@ -20,78 +20,47 @@
  * 
  */
 
-#ifndef _H264STREAMOUTPUT_H_
-#define _H264STREAMOUTPUT_H_
+#ifndef _GSTSTREAMOUTPUT_H_
+#define _GSTSTREAMOUTPUT_H_
 
 #include <gst/gst.h>
 
-#include <QObject>
-#include <QThread>
-#include <QSettings>
-#include <QElapsedTimer>
-#include <QTimer>
+#include "stream_output.hpp"
 
-#define H264_STREAM_OUTPUT_WATCHDOG_TIMEOUT_SEC 30
-
-class H264StreamOutput : public QObject {
+class GstStreamOutput : public StreamOutput {
     Q_OBJECT
 
 public:
-    enum class StreamDestination {
-        None,
-        RTMP,
-        UDPRTP,        
-    };
+    explicit GstStreamOutput(StreamDestination destination);
 
-    explicit H264StreamOutput(StreamDestination destination);
-
-    ~H264StreamOutput();
-
-    QString destination();
+    ~GstStreamOutput();
 
     // todo: this should not be exposed, it's here because a static callback from
     //       gstreamer needs access to it at the moment
     GstElement *m_rtmpsink= nullptr;
 
-Q_SIGNALS:
-    void start();
-
-    void stop();
-
-    void restart();
-
 public Q_SLOTS:
     /*
      * This slot expects the h264 buffers to be in byte-stream form with AU alignment
      */
-    void h264DataReceived(QByteArray data, struct timeval timestamp);
+    void h264DataReceived(QByteArray data, struct timeval timestamp) override;
 
-    void run();
+    void run() override;
 
 private Q_SLOTS:
-    void watchdog();
+    void watchdog() override;
 
-    void handleStart();
+    void handleStart() override;
 
-    void handleStop();
+    void handleStop() override;
 
-    void handleRestart();
+    void handleRestart() override;
 
 private:
-    Q_DISABLE_COPY(H264StreamOutput)
-
-    StreamDestination m_destination;
-
-    QTimer *m_watchdog;
-
-    QSettings *m_settings;
+    Q_DISABLE_COPY(GstStreamOutput)
 
     GstElement *m_pipeline = nullptr;
     GstElement *m_appsrc = nullptr;
-
-    bool m_run = true;
-
-    QElapsedTimer *m_elapsed_timer;
 };
 
-#endif // _H264STREAMOUTPUT_H_
+#endif // _GSTSTREAMOUTPUT_H_

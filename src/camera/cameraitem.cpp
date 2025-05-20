@@ -25,6 +25,7 @@ Q_LOGGING_CATEGORY(cameraitem, "cameraitem")
 *
 *
 */
+//Rec709/Rec709/Rec601/Limited
 
 static void getColorSpaceInfo(std::optional<libcamera::ColorSpace> const &cs, EGLint &encoding, EGLint &range) {
 
@@ -32,6 +33,14 @@ static void getColorSpaceInfo(std::optional<libcamera::ColorSpace> const &cs, EG
         cs.value().transferFunction == libcamera::ColorSpace::TransferFunction::Srgb &&
         cs.value().ycbcrEncoding == libcamera::ColorSpace::YcbcrEncoding::Rec601 &&
         cs.value().range == libcamera::ColorSpace::Range::Limited) {
+        encoding = EGL_ITU_REC601_EXT;
+        range = EGL_YUV_NARROW_RANGE_EXT;
+    }
+    else if (cs.value().primaries == libcamera::ColorSpace::Primaries::Rec709 &&
+             cs.value().transferFunction == libcamera::ColorSpace::TransferFunction::Rec709 &&
+             cs.value().ycbcrEncoding == libcamera::ColorSpace::YcbcrEncoding::Rec601 &&
+             cs.value().range == libcamera::ColorSpace::Range::Limited)
+    {
         encoding = EGL_ITU_REC601_EXT;
         range = EGL_YUV_NARROW_RANGE_EXT;
     }
@@ -87,9 +96,11 @@ CameraItem::~CameraItem() {
 
 void CameraItem::watchdog() {
     if (m_elapsedTimer.elapsed() >= LIBCAMERA_WATCHDOG_TIMEOUT_SEC * 1000) {
-        qCritical(cameraitem) << Q_FUNC_INFO << "no camera frames received within watchdog timeout camera index" << m_camera_index;
-        m_online = false;
-        Q_EMIT onlineChanged();
+        if (m_online) {
+            qCritical(cameraitem) << Q_FUNC_INFO << "no camera frames received within watchdog timeout camera index" << m_camera_index;
+            m_online = false;
+            Q_EMIT onlineChanged();
+        }
     }
 }
 
@@ -108,13 +119,13 @@ CameraManager* CameraItem::cameraManager() {
 
 void CameraItem::cameraAdded(std::shared_ptr<libcamera::Camera> camera) {
     if (camera->id() == m_camera->id()) {
-        qDebug(cameraitem) << Q_FUNC_INFO << "camera re-added!";
+        //qDebug(cameraitem) << Q_FUNC_INFO << "camera re-added!";
     }
 }
 
 void CameraItem::cameraRemoved(std::shared_ptr<libcamera::Camera> camera) {
     if (camera->id() == m_camera->id()) {
-        qDebug(cameraitem) << Q_FUNC_INFO << "camera removed!";
+        //qDebug(cameraitem) << Q_FUNC_INFO << "camera removed!";
     }
 }
 
@@ -144,7 +155,7 @@ void CameraItem::run() {
          * need to be able to render it, so 1080p is a good compomise.
          */
         libcamera::StreamConfiguration &mainStreamConfig = m_configuration->at(0);
-        mainStreamConfig.pixelFormat = libcamera::formats::YUV420;
+        mainStreamConfig.pixelFormat = libcamera::formats::YUYV;
         libcamera::Size mainStreamSize(LIBCAMERA_RESOLUTION_WIDTH, LIBCAMERA_RESOLUTION_HEIGHT);
         mainStreamConfig.size = mainStreamSize;
         mainStreamConfig.bufferCount = LIBCAMERA_BUFFER_COUNT;
@@ -326,7 +337,7 @@ void CameraItem::stop() {
 
 void CameraItem::setHDR(bool enabled) {    
     m_settings.setValue(CameraHDRKey, enabled);
-    qDebug() << Q_FUNC_INFO << enabled;
+    //qDebug() << Q_FUNC_INFO << enabled;
 
     m_controls.set(libcamera::controls::HdrMode, enabled ? libcamera::controls::HdrModeSingleExposure : libcamera::controls::HdrModeOff);
 }
@@ -345,7 +356,7 @@ void CameraItem::setFramerate(int framerate) {
     }
     // value is in microseconds
     int64_t frame_time = 1e6 / framerate;
-    qDebug(cameraitem) << Q_FUNC_INFO << framerate << ", interval:" << frame_time;
+    //qDebug(cameraitem) << Q_FUNC_INFO << framerate << ", interval:" << frame_time;
     m_settings.setValue(CameraFramerateKey, framerate);
     m_controls.set(libcamera::controls::FrameDurationLimits, libcamera::Span<const int64_t, 2>({frame_time, frame_time}));
     m_controls.set(libcamera::controls::ExposureTime, frame_time);
@@ -357,7 +368,7 @@ int CameraItem::framerate() const {
 }
 
 void CameraItem::setBrightness(float brightness) {
-    qDebug(cameraitem) << Q_FUNC_INFO << brightness;
+    //qDebug(cameraitem) << Q_FUNC_INFO << brightness;
 
     if (brightness < 0.0) {
         brightness = 0.0;
@@ -374,7 +385,7 @@ float CameraItem::brightness() const {
 }
 
 void CameraItem::setAEMode(CameraItem::ExposureMode mode) {
-    qDebug(cameraitem) << Q_FUNC_INFO << mode;
+    //qDebug(cameraitem) << Q_FUNC_INFO << mode;
 
     auto _mode = static_cast<std::underlying_type<ExposureMode>::type>(mode);
     m_settings.setValue(CameraAEModeKey, _mode);
@@ -388,7 +399,7 @@ CameraItem::ExposureMode CameraItem::aemode() const {
 }
 
 void CameraItem::setAFMode(CameraItem::AutoFocusMode mode) {    
-    qDebug(cameraitem) << Q_FUNC_INFO << mode;
+    //qDebug(cameraitem) << Q_FUNC_INFO << mode;
 
     auto _mode = static_cast<std::underlying_type<AutoFocusMode>::type>(mode);
     m_settings.setValue(CameraAFModeKey, _mode);
@@ -402,7 +413,7 @@ CameraItem::AutoFocusMode CameraItem::afmode() const {
 }
 
 void CameraItem::setOrientation(CameraItem::Orientation orientation) {    
-    qDebug(cameraitem) << Q_FUNC_INFO << orientation;
+    //qDebug(cameraitem) << Q_FUNC_INFO << orientation;
     m_orientation = orientation;
 
     auto _orientation = static_cast<int>(m_orientation);

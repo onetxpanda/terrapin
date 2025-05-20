@@ -38,6 +38,8 @@ public Q_SLOTS:
     void onWSClosed();
     void onWSTextMessageReceived(QString message);
 
+    void onShouldReconnect();
+
     // avahi
     void discoveredService(QVariantMap txt);
 
@@ -50,6 +52,8 @@ private Q_SLOTS:
 Q_SIGNALS:
     void sensorDataReceived(SensorValue sensorValue);
     void entitiesChanged(QStringList entities);
+
+    void shouldReconnect();
 
     // internal
     void newStateData(QString entity_id, QVariantMap state);

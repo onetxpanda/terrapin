@@ -10,6 +10,8 @@ Row {
     anchors.rightMargin: 32
 
     property bool valid: true
+    property bool showHeater: true
+    property bool showLight: true
 
     property int temperature: 0
     property int humidity: 0
@@ -73,6 +75,7 @@ Row {
         horizontalAlignment: Text.AlignHCenter
         verticalAlignment: Text.AlignVCenter
         text: "💡"
+        visible: showLight
     }
 
     Text {
@@ -87,6 +90,7 @@ Row {
         horizontalAlignment: Text.AlignHCenter
         verticalAlignment: Text.AlignVCenter
         text: "♨️"
+        visible: showHeater
     }
 
     Text {
@@ -117,6 +121,7 @@ Row {
         horizontalAlignment: Text.AlignHCenter
         verticalAlignment: Text.AlignVCenter
         text: "UV"
+        visible: false
     }
 
     Item {
