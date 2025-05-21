@@ -446,6 +446,29 @@ ApplicationWindow {
                         video.seek(0)
                         video.play()
                     }
+                    onErrorChanged: {
+                        if (error == MediaPlayer.NoError) {
+                            console.log(`Video.onNoError()`)
+                        }
+                        else if (error == MediaPlayer.ResourceError) {
+                            console.log(`Video.onResourceError()`)
+                        }
+                        else if (error == MediaPlayer.FormatError) {
+                            console.log(`Video.onFormatError()`)
+                        }
+                        else if (error == MediaPlayer.NetworkError) {
+                            console.log(`Video.onNetworkError()`)
+                        }
+                        else if (error == MediaPlayer.AccessDenied) {
+                            console.log(`Video.onAccessDenied()`)
+                        }
+                        else if (error == MediaPlayer.ServiceMissing) {
+                            console.log(`Video.onServiceMissing()`)
+                        }
+                        else {
+                            console.log(`Video.onErrorChanged: ${error}${errorString}`)
+                        }
+                    }
                     onStatusChanged: {
                         switch (status) {
                             case MediaPlayer.NoMedia:
