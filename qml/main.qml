@@ -186,7 +186,7 @@ ApplicationWindow {
         }
 
         onCurrentCameraChanged: function(currentCamera) {
-            console.log(`Current camera changed: ${currentCamera}`)
+            console.log(`Current camera changed: ${sensors.currentCamera}`)
             if (sensors.currentCamera == "Kitchen") {
                 cameraSwitcher.currentIndex = 0
             }
