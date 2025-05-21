@@ -24,6 +24,7 @@ import QtQuick 2.15
 import QtQuick.Controls 2.15
 import QtQuick.Layouts 1.15
 import QtQuick.Window 2.15
+import QtQuick.Shapes 1.15
 
 import Qt.labs.settings 1.0
 
@@ -488,6 +489,54 @@ ApplicationWindow {
                             console.log(`Restarting video stream`);
                             video.restartVideo();
                         });
+                    }
+
+                    Shape {
+                        id: leftBlock
+                        anchors.fill: video
+                        
+                        ShapePath {
+                            fillColor: "black"
+                            strokeColor: "black"
+                            strokeWidth: 0
+                            
+                            // Starting from top-left corner and going clockwise
+                            startX: 0
+                            startY: 0
+
+                            // Top right corner
+                            PathLine { x: video.width; y: 0 }
+
+                            // Bottom right corner
+                            PathLine { x: video.width; y: video.height }
+
+                            // Right side of bottom fence
+                            PathLine { x: video.width - 500; y: video.height }
+
+                            // Bend of right canopy leg
+                            PathLine { x: video.width - 636; y: video.height / 2 }
+
+                            // Top right of right canopy leg
+                            PathLine { x: video.width - 672; y: (video.height / 4) - 12 }
+                            
+                            // Middle of canopy peak
+                            PathLine { x: (video.width / 2) - 24 ; y: 112 }
+
+                            // Top left of left canopy leg
+                            PathLine { x: 664; y: (video.height / 4) - 12 }
+
+                             // Bend of left canopy leg
+                            PathLine { x: 636; y: video.height / 2 }
+                            
+                            // Left side of bottom fence
+                            PathLine { x: 380; y: video.height }
+                            
+                            // Bottom left corner
+                            PathLine { x: 0; y: video.height }
+                            
+                            // Back to start to close the shape
+                            PathLine { x: 0; y: 0 }
+                        }
                     }
                 }
             }

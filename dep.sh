@@ -13,6 +13,7 @@ libqt5quick5-gles \
 libqt5concurrent5 \ 
 libqt5gui5-gles  \ 
 qtdeclarative5-dev \
+qml-module-qtquick-shapes \
 qtquickcontrols2-5-dev \
 qtbase5-gles-dev qt5-qmake qtbase5-dev-tools \
 qtbase5-private-gles-dev \
