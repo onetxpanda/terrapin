@@ -14,6 +14,10 @@ libqt5concurrent5 \
 libqt5gui5-gles  \ 
 qtdeclarative5-dev \
 qml-module-qtquick-shapes \
+qml-module-qt-labs-settings \
+qml-module-qtgraphicaleffects \
+qml-module-qtquick-controls2 \
+qml-module-qtmultimedia \
 qtquickcontrols2-5-dev \
 qtbase5-gles-dev qt5-qmake qtbase5-dev-tools \
 qtbase5-private-gles-dev \
