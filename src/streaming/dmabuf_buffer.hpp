@@ -1,6 +1,7 @@
 #ifndef _DMABUF_BUFFER_H_
 #define _DMABUF_BUFFER_H_
 
+#include <iostream>
 #include <linux/videodev2.h>
 
 struct DMABufBuffer {

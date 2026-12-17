@@ -4,6 +4,7 @@
 #include <QDirIterator>
 #include <QLoggingCategory>
 
+#if defined(TERRAPIN_HAS_LIBCAMERA)
 // commonly used fix to avoid conflict between libcamera and Qt
 #undef signals
 #undef slots
@@ -11,6 +12,8 @@
 #undef foreach
 
 #include <libcamera/libcamera.h>
+#include <libcamera/version.h>
+#endif
 
 //#define USE_CV_STREAM
 //#define USE_BLE_BRIDGE

@@ -24,7 +24,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libegl1-mesa-dev \
     libgles2-mesa-dev \
     libgl-dev \
-    libcamera-dev \
   && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /src
@@ -37,7 +36,7 @@ RUN if [ -f /ctx/CMakeLists.txt ]; then \
       cp -a /ctx/run.sh /src/addon/run.sh; \
     fi
 
-RUN cmake -G Ninja -B /build -S /src -DCMAKE_BUILD_TYPE=Release && \
+RUN cmake -G Ninja -B /build -S /src -DCMAKE_BUILD_TYPE=Release -DTERRAPIN_ENABLE_LIBCAMERA=OFF && \
     cmake --build /build --parallel "$(nproc)"
 
 FROM debian:trixie-slim
@@ -84,7 +83,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libqt6websockets6 \
     libqt6opengl6 \
     libavahi-client3 \
-    libcamera-tools \
     libgbm1 \
     libdrm2 \
     libegl-mesa0 \

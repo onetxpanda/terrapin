@@ -11,7 +11,6 @@
 #include "streaming/go2rtc_client.hpp"
 #include "streaming/maskmanager.hpp"
 #include "camera/cameraitem.hpp"
-#include "camera/cameraitem.hpp"
 #include "camera/gstcameraitem.hpp"
 #include "camera/cameramanager.hpp"
 #include "util.hpp"

@@ -9,6 +9,8 @@ Q_LOGGING_CATEGORY(cameramanager, "cameramanager")
 
 CameraManager::CameraManager(QQuickItem *parent): QQuickItem(parent) {}
 
+#if defined(TERRAPIN_HAS_LIBCAMERA)
+
 void CameraManager::run() {
     /*
      * Hide log messages from libcamera itself, except those from the error
@@ -109,3 +111,14 @@ void CameraManager::cameraRemoved(std::shared_ptr<libcamera::Camera> camera) {
     QMetaObject::invokeMethod(this, [this]() { refreshAvailableCameras(); }, Qt::QueuedConnection);
     Q_EMIT removed(camera);
 }
+
+#else
+
+CameraManager::~CameraManager() = default;
+
+void CameraManager::run() {
+    qInfo(cameramanager) << Q_FUNC_INFO << "libcamera support disabled in this build";
+    Q_EMIT ready();
+}
+
+#endif

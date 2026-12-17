@@ -17,7 +17,9 @@
 
 #include <QElapsedTimer>
 
+#if defined(TERRAPIN_HAS_LIBCAMERA)
 #include "dma_heaps.hpp"
+#endif
 
 #define LIBCAMERA_BUFFER_COUNT 6
 #define LIBCAMERA_RESOLUTION_WIDTH 1920
@@ -30,10 +32,12 @@
 
 #define LIBCAMERA_WATCHDOG_TIMEOUT_SEC 30
 
+#if defined(TERRAPIN_HAS_LIBCAMERA)
 Q_DECLARE_METATYPE(libcamera::Request*)
 Q_DECLARE_METATYPE(libcamera::controls::AeExposureModeEnum)
 Q_DECLARE_METATYPE(libcamera::controls::AfModeEnum)
 Q_DECLARE_METATYPE(libcamera::Orientation)
+#endif
 
 #include "camera_buffer.hpp"
 #include "cameramanager.hpp"
@@ -44,33 +48,71 @@ class CameraItem : public QQuickItem {
     QML_ELEMENT
 
 public:
+#if defined(TERRAPIN_HAS_LIBCAMERA)
     enum class ExposureMode {
+#if (LIBCAMERA_VERSION_MAJOR > 0) || (LIBCAMERA_VERSION_MINOR >= 5)
         Normal = libcamera::controls::AeExposureModeEnum::AeExposureModeNormal,
         Short = libcamera::controls::AeExposureModeEnum::AeExposureModeShort,
         Long = libcamera::controls::AeExposureModeEnum::AeExposureModeLong,
         Custom = libcamera::controls::AeExposureModeEnum::AeExposureModeCustom
+#else
+        Normal = libcamera::controls::AeExposureModeEnum::ExposureNormal,
+        Short = libcamera::controls::AeExposureModeEnum::ExposureShort,
+        Long = libcamera::controls::AeExposureModeEnum::ExposureLong,
+        Custom = libcamera::controls::AeExposureModeEnum::ExposureCustom
+#endif
     };
+#else
+    enum class ExposureMode {
+        Normal = 0,
+        Short = 1,
+        Long = 2,
+        Custom = 3
+    };
+#endif
 
     Q_ENUM(ExposureMode)
 
+#if defined(TERRAPIN_HAS_LIBCAMERA)
     enum class AutoFocusMode {
         Manual = libcamera::controls::AfModeEnum::AfModeManual,
         Auto = libcamera::controls::AfModeEnum::AfModeAuto,
         Continuous = libcamera::controls::AfModeEnum::AfModeContinuous
     };
+#else
+    enum class AutoFocusMode {
+        Manual = 0,
+        Auto = 1,
+        Continuous = 2
+    };
+#endif
 
     Q_ENUM(AutoFocusMode)
 
+#if defined(TERRAPIN_HAS_LIBCAMERA)
     enum class Orientation {
         Rotate0 = static_cast<int>(libcamera::Orientation::Rotate0),
         Rotate180 = static_cast<int>(libcamera::Orientation::Rotate180),
     };
+#else
+    enum class Orientation {
+        Rotate0 = 1,
+        Rotate180 = 3,
+    };
+#endif
     Q_ENUM(Orientation)
 
+#if defined(TERRAPIN_HAS_LIBCAMERA)
     enum class NoiseReductionMode {
         Fast = libcamera::controls::draft::NoiseReductionModeEnum::NoiseReductionModeFast,
         HighQuality = libcamera::controls::draft::NoiseReductionModeEnum::NoiseReductionModeHighQuality
     };
+#else
+    enum class NoiseReductionMode {
+        Fast = 1,
+        HighQuality = 2
+    };
+#endif
 
     Q_ENUM(NoiseReductionMode)
 
@@ -82,9 +124,11 @@ public:
 
     static void declareQML() {
         qmlRegisterType<CameraItem>("CameraItem", 1, 0, "CameraItem");
+#if defined(TERRAPIN_HAS_LIBCAMERA)
         qRegisterMetaType<libcamera::controls::AeExposureModeEnum>();
         qRegisterMetaType<libcamera::controls::AfModeEnum>();
         qRegisterMetaType<libcamera::Orientation>();
+#endif
     }
 
     Q_PROPERTY(int measuredFramerate MEMBER m_measured_render_framerate NOTIFY measuredFramerateChanged)
@@ -145,12 +189,16 @@ public:
 
     Q_INVOKABLE CameraManager* cameraManager();
 
+#if defined(TERRAPIN_HAS_LIBCAMERA)
     libcamera::Stream * GetStream(std::string const &name) const;
 
     std::vector<std::span<uint8_t>> Mmap(libcamera::FrameBuffer *buffer) const;
+#endif
 
 Q_SIGNALS:
+#if defined(TERRAPIN_HAS_LIBCAMERA)
     void completedRequest(libcamera::Request *request);
+#endif
     void doUpdate();
 
     #if defined(USE_CV_STREAM)
@@ -175,15 +223,19 @@ Q_SIGNALS:
     void lensPositionChanged();
 
 public Q_SLOTS:
+#if defined(TERRAPIN_HAS_LIBCAMERA)
     void handleCompletedRequest(libcamera::Request *request);
     void handleUpdate();
     
     // libcamera manager signal handlers.
     void cameraAdded(std::shared_ptr<libcamera::Camera> camera);
     void cameraRemoved(std::shared_ptr<libcamera::Camera> camera);
+#endif
     
 private Q_SLOTS:
+#if defined(TERRAPIN_HAS_LIBCAMERA)
     void watchdog();
+#endif
 
 private:
     QElapsedTimer m_elapsedTimer;
@@ -196,6 +248,7 @@ private:
     CVDetection m_cvDetection;
 #endif
 
+#if defined(TERRAPIN_HAS_LIBCAMERA)
     libcamera::ControlList m_controls;
 
     std::shared_ptr<libcamera::Camera> m_camera;
@@ -207,6 +260,7 @@ private:
 
     libcamera::Request * m_current_request = nullptr;
     libcamera::Request * m_next_request = nullptr;
+#endif
 
     uint64_t m_previous_render_timestamp = 0;
 
@@ -227,11 +281,13 @@ private:
 
     bool m_force_rotate = false;
 
+#if defined(TERRAPIN_HAS_LIBCAMERA)
     DmaHeap m_allocator;
     std::vector<std::unique_ptr<libcamera::Request>> m_requests;
 
     void requestComplete(libcamera::Request *request);
     void queueRequest(libcamera::Request *request);
+#endif
     QString settingKey(const char *key) const {
         return QString("%1_%2").arg(key).arg(m_camera_index);
     }

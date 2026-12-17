@@ -26,13 +26,18 @@ pkg_check_modules(GSTREAMER gstreamer-1.0>=1.26
                             gstreamer-allocators-1.0>=1.26
                             gstreamer-app-1.0>=1.26 REQUIRED)
 
+option(TERRAPIN_ENABLE_LIBCAMERA "Enable local libcamera support" ON)
+
 pkg_check_modules(AVAHI avahi-client REQUIRED)
 pkg_check_modules(GLESV2 glesv2 REQUIRED)
 pkg_check_modules(GL gl REQUIRED)
 pkg_check_modules(EGL egl REQUIRED)
 pkg_check_modules(LIBDRM libdrm REQUIRED)
 pkg_check_modules(GBM gbm REQUIRED)
-pkg_check_modules(LIBCAMERA REQUIRED IMPORTED_TARGET libcamera)
+if(TERRAPIN_ENABLE_LIBCAMERA)
+  pkg_check_modules(LIBCAMERA REQUIRED IMPORTED_TARGET libcamera)
+  add_compile_definitions(TERRAPIN_HAS_LIBCAMERA=1)
+endif()
 pkg_check_modules(DBUS dbus-1 REQUIRED)
 
 find_package(Qt6 6.5 COMPONENTS Core Widgets Qml Quick Network Sql WebSockets OpenGL REQUIRED)
@@ -68,10 +73,6 @@ set(SRC_LIST
     src/camera/cameramanager.cpp
     src/camera/cvdetection.hpp
     src/camera/cvdetection.cpp
-    src/camera/dma_heaps.hpp
-    src/camera/dma_heaps.cpp
-    src/camera/libcameraglrendernode.hpp
-    src/camera/libcameraglrendernode.cpp
     src/streaming/dmabuf_buffer.hpp
     src/streaming/mmap_buffer.hpp
     src/streaming/stream_destination.hpp
@@ -100,6 +101,15 @@ set(SRC_LIST
     src/web/web.cpp
     )
 
+if(TERRAPIN_ENABLE_LIBCAMERA)
+  list(APPEND SRC_LIST
+      src/camera/dma_heaps.hpp
+      src/camera/dma_heaps.cpp
+      src/camera/libcameraglrendernode.hpp
+      src/camera/libcameraglrendernode.cpp
+      )
+endif()
+
 qt6_add_resources(RESOURCES terrapin.qrc)
 
 
@@ -110,7 +120,9 @@ target_precompile_headers(terrapin PRIVATE ${CMAKE_SOURCE_DIR}/src/pch.hpp)
 #link_directories(${GSTREAMER_LIBRARY_DIRS})
 
 target_include_directories(terrapin PRIVATE ${GSTREAMER_INCLUDE_DIRS})
-target_include_directories(terrapin PRIVATE ${LIBCAMERA_INCLUDE_DIRS})
+if(TERRAPIN_ENABLE_LIBCAMERA)
+  target_include_directories(terrapin PRIVATE ${LIBCAMERA_INCLUDE_DIRS})
+endif()
 target_include_directories(terrapin PRIVATE src)
 
 target_link_libraries(terrapin 
@@ -118,7 +130,7 @@ target_link_libraries(terrapin
     ${DBUS_LIBRARIES}
     ${CMAKE_DL_LIBS}
     ${AVAHI_LIBRARIES}
-    ${LIBCAMERA_LIBRARIES}
+    $<$<BOOL:${TERRAPIN_ENABLE_LIBCAMERA}>:${LIBCAMERA_LIBRARIES}>
     ${GSTREAMER_LIBRARIES}
     ${GLESV2_LIBRARIES}
     ${EGL_LIBRARIES}

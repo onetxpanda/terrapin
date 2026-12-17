@@ -3,13 +3,16 @@
 #include <sys/mman.h>
 
 #include "cameraitem.hpp"
+
+Q_DECLARE_LOGGING_CATEGORY(cameraitem)
+Q_LOGGING_CATEGORY(cameraitem, "cameraitem")
+
+#if defined(TERRAPIN_HAS_LIBCAMERA)
+
 #include "libcameraglrendernode.hpp"
 
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
-
-Q_DECLARE_LOGGING_CATEGORY(cameraitem)
-Q_LOGGING_CATEGORY(cameraitem, "cameraitem")
 
 // Added for V4L2 HDR, which is not directly supported in libcamera yet
 #include <unistd.h>
@@ -794,3 +797,111 @@ void CameraItem::handleCompletedRequest(libcamera::Request *request) {
 void CameraItem::handleUpdate() {
     update();
 }
+
+#else
+
+CameraItem::CameraItem(QQuickItem *parent) : QQuickItem(parent) {}
+
+CameraItem::~CameraItem() = default;
+
+void CameraItem::setCameraManager(CameraManager *cameraManager) {
+    if (m_cameraManager == cameraManager) {
+        return;
+    }
+    m_cameraManager = cameraManager;
+    Q_EMIT cameraManagerChanged();
+}
+
+CameraManager *CameraItem::cameraManager() {
+    return m_cameraManager;
+}
+
+void CameraItem::run() {}
+
+void CameraItem::stop() {}
+
+QSGNode *CameraItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) {
+    return oldNode;
+}
+
+void CameraItem::setHDR(bool enabled) {
+    m_settings.setValue(settingKey(CameraHDRKey), enabled);
+    Q_EMIT hdrChanged();
+}
+
+int CameraItem::hdr() const {
+    return m_settings.value(settingKey(CameraHDRKey), LIBCAMERA_DEFAULT_HDR).toBool();
+}
+
+void CameraItem::setFramerate(int framerate) {
+    if (framerate < LIBCAMERA_MIN_FRAMERATE) framerate = LIBCAMERA_MIN_FRAMERATE;
+    if (framerate > LIBCAMERA_MAX_FRAMERATE) framerate = LIBCAMERA_MAX_FRAMERATE;
+    m_settings.setValue(settingKey(CameraFramerateKey), framerate);
+    Q_EMIT framerateChanged();
+}
+
+int CameraItem::framerate() const {
+    return m_settings.value(settingKey(CameraFramerateKey), LIBCAMERA_DEFAULT_FRAMERATE).toInt();
+}
+
+void CameraItem::setBrightness(float brightness) {
+    if (brightness < 0.0f) brightness = 0.0f;
+    if (brightness > 1.0f) brightness = 1.0f;
+    m_settings.setValue(settingKey(CameraBrightnessKey), brightness);
+    Q_EMIT brightnessChanged();
+}
+
+float CameraItem::brightness() const {
+    return m_settings.value(settingKey(CameraBrightnessKey), LIBCAMERA_DEFAULT_BRIGHTNESS).toFloat();
+}
+
+void CameraItem::setLensPosition(float lensPosition) {
+    if (lensPosition < 0.0f) lensPosition = 0.0f;
+    if (lensPosition > 1.0f) lensPosition = 1.0f;
+    m_settings.setValue(settingKey(CameraLensPositionKey), lensPosition);
+    Q_EMIT lensPositionChanged();
+}
+
+float CameraItem::lensPosition() const {
+    return m_settings.value(settingKey(CameraLensPositionKey), 1.0).toFloat();
+}
+
+void CameraItem::setAEMode(CameraItem::ExposureMode mode) {
+    auto _mode = static_cast<std::underlying_type<ExposureMode>::type>(mode);
+    m_settings.setValue(settingKey(CameraAEModeKey), _mode);
+    Q_EMIT aemodeChanged();
+}
+
+CameraItem::ExposureMode CameraItem::aemode() const {
+    auto defaultMode = CameraItem::ExposureMode::Normal;
+    auto stored = m_settings.value(settingKey(CameraAEModeKey),
+        static_cast<std::underlying_type<ExposureMode>::type>(defaultMode)).toInt();
+    return static_cast<CameraItem::ExposureMode>(stored);
+}
+
+void CameraItem::setAFMode(CameraItem::AutoFocusMode mode) {
+    auto _mode = static_cast<std::underlying_type<AutoFocusMode>::type>(mode);
+    m_settings.setValue(settingKey(CameraAFModeKey), _mode);
+    Q_EMIT afmodeChanged();
+}
+
+CameraItem::AutoFocusMode CameraItem::afmode() const {
+    auto defaultMode = CameraItem::AutoFocusMode::Continuous;
+    auto stored = m_settings.value(settingKey(CameraAFModeKey),
+        static_cast<std::underlying_type<AutoFocusMode>::type>(defaultMode)).toInt();
+    return static_cast<CameraItem::AutoFocusMode>(stored);
+}
+
+void CameraItem::setOrientation(CameraItem::Orientation orientation) {
+    m_orientation = orientation;
+    m_settings.setValue(settingKey(CameraOrientationKey), static_cast<int>(m_orientation));
+    Q_EMIT orientationChanged();
+}
+
+CameraItem::Orientation CameraItem::orientation() const {
+    auto defaultOrientation = CameraItem::Orientation::Rotate0;
+    auto stored = m_settings.value(settingKey(CameraOrientationKey), static_cast<int>(defaultOrientation));
+    return static_cast<CameraItem::Orientation>(stored.toInt());
+}
+
+#endif

@@ -1,6 +1,8 @@
 #ifndef _CAMERA_BUFFER_H_
 #define _CAMERA_BUFFER_H_
 
+#include <cstdint>
+#include <iostream>
 #include <libdrm/drm_fourcc.h>
 
 struct CameraBuffer {
