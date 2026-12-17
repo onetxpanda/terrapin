@@ -218,7 +218,7 @@ void HomeAssistant::selectCameraOption(QString cameraTitle) {
     sendCommand(cmd);
 }
 
-void HomeAssistant::handleNewStateData(QString entity_id, QVariantMap state) {
+void HomeAssistant::handleNewStateData(QString entity_id, QVariantMap state, bool deferEntityEmit) {
     QString camEntity = cameraSelectEntity();
     if (!camEntity.isEmpty() && entity_id == camEntity) {
         QString selected = state.value("state").toString();
@@ -235,9 +235,9 @@ void HomeAssistant::handleNewStateData(QString entity_id, QVariantMap state) {
     sensorValue.id = entity_id;
 
     bool entitiesUpdated = false;
-    if (!entity_id.isEmpty() && !m_entities.contains(entity_id)) {
+    if (!entity_id.isEmpty() && !m_entitySet.contains(entity_id)) {
+        m_entitySet.insert(entity_id);
         m_entities.append(entity_id);
-        m_entities.sort();
         entitiesUpdated = true;
     }
 
@@ -333,7 +333,8 @@ void HomeAssistant::handleNewStateData(QString entity_id, QVariantMap state) {
         Q_EMIT sensorDataReceived(sensorValue);
     }
 
-    if (entitiesUpdated) {
+    if (entitiesUpdated && !deferEntityEmit) {
+        m_entities.sort();
         Q_EMIT entitiesChanged(m_entities);
     }
 }
@@ -496,9 +497,16 @@ void HomeAssistant::onWSTextMessageReceived(QString message) {
                     case 2: {
                         // response to get_states command
                         auto result = m.value("result").toList();
-                        for (auto item : result) {
-                            QString entity_id = item.toMap().value("entity_id").toString();
-                            handleNewStateData(entity_id, item.toMap());
+                        const int beforeCount = m_entities.size();
+                        for (const auto &item : result) {
+                            QVariantMap itemMap = item.toMap();
+                            QString entity_id = itemMap.value("entity_id").toString();
+                            handleNewStateData(entity_id, itemMap, true);
+                        }
+                        if (m_entities.size() != beforeCount) {
+                            m_entities.sort();
+                            qInfo(homeassistant) << "Loaded" << m_entities.size() << "Home Assistant entities";
+                            Q_EMIT entitiesChanged(m_entities);
                         }
                         break;
                     }

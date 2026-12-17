@@ -6,6 +6,7 @@
 #include <QUrl>
 #include <QThread>
 #include <QTimer>
+#include <QSet>
 #include <QSettings>
 #include <QStringList>
 #include <QtWebSockets/QtWebSockets>
@@ -48,7 +49,7 @@ public Q_SLOTS:
     void setup();
 
 private Q_SLOTS:
-    void handleNewStateData(QString entity_id, QVariantMap state);
+    void handleNewStateData(QString entity_id, QVariantMap state, bool deferEntityEmit = false);
     void watchdog();
 
 Q_SIGNALS:
@@ -94,6 +95,7 @@ private:
     QString m_location_name;
 
     QStringList m_entities;
+    QSet<QString> m_entitySet;
     QStringList m_cameraOptions;
     QString m_activeCamera;
 

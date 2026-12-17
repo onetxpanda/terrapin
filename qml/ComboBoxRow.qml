@@ -137,7 +137,7 @@ Rectangle {
         ListView {
             id: _listView
             anchors.fill: parent
-            model: _row.model
+            model: _row.expanded ? _row.model : []
             clip: true
             boundsBehavior: Flickable.StopAtBounds
 
