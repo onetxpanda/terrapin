@@ -24,7 +24,9 @@
 #define _STREAMOUTPUT_H_
 
 #include <atomic>
+#include <sys/time.h>
 
+#include <QMetaType>
 #include <QObject>
 #include <QThread>
 #include <QSettings>
@@ -32,6 +34,8 @@
 #include <QTimer>
 
 #include "stream_destination.hpp"
+
+Q_DECLARE_METATYPE(struct timeval)
 
 #define STREAM_OUTPUT_WATCHDOG_TIMEOUT_SEC 30
 

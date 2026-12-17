@@ -131,16 +131,12 @@
 
 #include <QSGTexture>
 #include <QSGTextureProvider>
-#include <qpa/qplatformnativeinterface.h>
-#if defined(_TERRAPIN_QT_PRIVATE)
-#include <private/qquickitem_p.h>
-#endif
+#include <QtQuick/qsgtexture_platform.h>
 
 #include "renderstream.hpp"
 #include "util.hpp"
 #include "dmabuf_buffer.hpp"
 
-#include <GL/gl.h>
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 
@@ -737,14 +733,23 @@ void RenderStream::render()
         return;
     }
 
-    int ret;
+    auto *glTex = texture->nativeInterface<QNativeInterface::QSGOpenGLTexture>();
+    if (!glTex)
+    {
+        return;
+    }
+
+    window()->beginExternalCommands();
+    struct ExternalCommandsGuard {
+        QQuickWindow *win;
+        ~ExternalCommandsGuard() { if (win) win->endExternalCommands(); }
+    } extGuard{window()};
 
     DMABufBuffer dmabuf_buffer;
     try {
         dmabuf_buffer = m_v4l2_m2m_h264_encoder->get_render_buffer();
     } catch (const std::exception &e) {
         qCritical(renderstream) << e.what();
-        window()->resetOpenGLState();
         return;
     }
 
@@ -752,17 +757,14 @@ void RenderStream::render()
         dmabuf_buffer.force_keyframe = true;
     }
 
-    QPlatformNativeInterface *nativeInterface = QGuiApplication::platformNativeInterface();
+    EGLDisplay eglDisplay = eglGetCurrentDisplay();
+    Q_ASSERT(eglDisplay != EGL_NO_DISPLAY);
 
-    EGLDisplay eglDisplay = nativeInterface->nativeResourceForIntegration("egldisplay");
-    Q_ASSERT(eglDisplay);
-
-    EGLContext eglContext = nativeInterface->nativeResourceForContext("eglcontext", QOpenGLContext::currentContext());
-    Q_ASSERT(eglContext);
+    EGLContext eglContext = eglGetCurrentContext();
+    Q_ASSERT(eglContext != EGL_NO_CONTEXT);
 
     if (dmabuf_buffer.index < 0)
     {
-        window()->resetOpenGLState();
         return;
     }
     if (static_cast<size_t>(dmabuf_buffer.index) >= m_cap_framebuffer.size())
@@ -819,7 +821,6 @@ void RenderStream::render()
             } catch (const std::exception &e) {
                 qCritical(renderstream) << e.what();
             }
-            window()->resetOpenGLState();
             return;
         }    
 
@@ -872,7 +873,6 @@ void RenderStream::render()
             } catch (const std::exception &e) {
                 qCritical(renderstream) << e.what();
             }
-            window()->resetOpenGLState();
             return;
         }
     }
@@ -902,8 +902,9 @@ void RenderStream::render()
         glCheck("glUniform1i(screenTexture)");
     }
 
-    texture->bind();
-    GLuint qTexId = texture->textureId();
+    GLuint qTexId = glTex->nativeTexture();
+    glBindTexture(GL_TEXTURE_2D, qTexId);
+    glCheck("glBindTexture(qTexId)");
     //qDebug(renderstream) << "QSG texture id:" << qTexId << " width:" << texture->textureSize().width() << " height:" << texture->textureSize().height();
 
     // disable until the rendered quad's vertex order is changed
@@ -928,6 +929,4 @@ void RenderStream::render()
     } catch (const std::exception &e) {
         qCritical(renderstream) << e.what();
     }
-
-    window()->resetOpenGLState();
 }

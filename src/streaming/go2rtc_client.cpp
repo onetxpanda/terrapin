@@ -823,7 +823,7 @@ QString Go2RtcClient::rtspPipelineFor(const QString &name) const {
     const QString glTail = QStringLiteral(
         " ! queue max-size-buffers=2 leaky=downstream ! glupload ! glcolorconvert ! "
         "video/x-raw(memory:GLMemory),format=RGBA,texture-target=2D ! "
-        "qmlglsink name=qmlglsink sync=false enable-last-sample=false"
+        "qml6glsink name=qml6glsink sync=false enable-last-sample=false"
     );
 
     if (codec == QStringLiteral("H265") || codec == QStringLiteral("HEVC")) {

@@ -201,11 +201,11 @@ void GSTCameraItem::startInternal() {
         return;
     }
 
-    GstElement *sink = gst_bin_get_by_name(GST_BIN(pipeline), "qmlglsink");
+    GstElement *sink = gst_bin_get_by_name(GST_BIN(pipeline), "qml6glsink");
     if (!sink) {
-        qCritical(gstcameraitem) << "Pipeline missing qmlglsink element";
+        qCritical(gstcameraitem) << "Pipeline missing qml6glsink element";
         gst_object_unref(pipeline);
-        Q_EMIT streamError(QStringLiteral("Pipeline missing qmlglsink element"));
+        Q_EMIT streamError(QStringLiteral("Pipeline missing qml6glsink element"));
         return;
     }
 

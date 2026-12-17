@@ -59,9 +59,10 @@ int main(int argc, char *argv[]) {
     fmt.setVersion(3, 0);
     fmt.setOption(QSurfaceFormat::DebugContext);
     QSurfaceFormat::setDefaultFormat(fmt);
+    QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
 
     gst_init(&argc, &argv);
-    GstElement *sink = gst_element_factory_make ("qmlglsink", NULL);
+    GstElement *sink = gst_element_factory_make ("qml6glsink", NULL);
     g_assert(sink);
     gst_object_ref_sink(sink);
     gst_object_unref(sink);

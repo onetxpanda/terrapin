@@ -525,9 +525,7 @@ QSGNode *CameraItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *upda
     }
 
     switch (ri->graphicsApi()) {
-        case QSGRendererInterface::OpenGL:
-            Q_FALLTHROUGH();
-        case QSGRendererInterface::OpenGLRhi: {
+        case QSGRendererInterface::OpenGL: {
             if (!oldNode) {
                 oldNode = new LibcameraGLRenderNode(m_force_rotate);
             }

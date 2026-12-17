@@ -120,7 +120,7 @@ void Web::requestGrab() {
             enqueueImage(result->image());
         }
         m_grabInFlight.store(false);
-    });
+    }, Qt::SingleShotConnection);
 }
 
 void Web::enqueueImage(const QImage &image) {
@@ -183,21 +183,21 @@ void Web::dispatchPointer(const QString &action, double nx, double ny) {
         QPointF scenePos = m_rootItem->mapToScene(localPos);
 
         if (action == "press") {
-            auto *ev = new QMouseEvent(QEvent::MouseButtonPress, scenePos, scenePos, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+            auto *ev = new QMouseEvent(QEvent::MouseButtonPress, scenePos, scenePos, scenePos, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
             QCoreApplication::postEvent(m_window, ev);
         } else if (action == "move") {
-            auto *ev = new QMouseEvent(QEvent::MouseMove, scenePos, scenePos, Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+            auto *ev = new QMouseEvent(QEvent::MouseMove, scenePos, scenePos, scenePos, Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
             QCoreApplication::postEvent(m_window, ev);
         } else if (action == "release") {
-            auto *ev = new QMouseEvent(QEvent::MouseButtonRelease, scenePos, scenePos, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+            auto *ev = new QMouseEvent(QEvent::MouseButtonRelease, scenePos, scenePos, scenePos, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
             QCoreApplication::postEvent(m_window, ev);
             QTimer::singleShot(150, m_window, [this]() {
                 refreshStateCache();
                 requestGrab();
             });
         } else if (action == "tap") {
-            auto *pressEv = new QMouseEvent(QEvent::MouseButtonPress, scenePos, scenePos, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
-            auto *relEv = new QMouseEvent(QEvent::MouseButtonRelease, scenePos, scenePos, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+            auto *pressEv = new QMouseEvent(QEvent::MouseButtonPress, scenePos, scenePos, scenePos, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+            auto *relEv = new QMouseEvent(QEvent::MouseButtonRelease, scenePos, scenePos, scenePos, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
             QCoreApplication::postEvent(m_window, pressEv);
             QCoreApplication::postEvent(m_window, relEv);
             QTimer::singleShot(150, m_window, [this]() {

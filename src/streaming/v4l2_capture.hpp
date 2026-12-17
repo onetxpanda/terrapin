@@ -34,8 +34,6 @@
 #include "util.hpp"
 #include "mmap_buffer.hpp"
 
-Q_DECLARE_METATYPE(struct timeval)
-
 #define V4L2_CAPTURE_WATCHDOG_TIMEOUT_SEC 30
 
 class V4L2Capture : public QObject {

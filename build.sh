@@ -30,12 +30,12 @@ export CLAZY_IGNORE_DIRS=.*lib.*
 #fi
 #popd
 
-mkdir -p $(pwd)/cmakebuild/${CMAKE_BUILD_TYPE}
+mkdir -p "$(pwd)/cmakebuild/${CMAKE_BUILD_TYPE}"
 
 echo "generating"
 
-cmake . -DCMAKE_CXX_COMPILER=clazy -DCMAKE_VERBOSE_MAKEFILE=ON -DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE} -B$(pwd)/cmakebuild/${CMAKE_BUILD_TYPE} -GNinja
+cmake . -DCMAKE_VERBOSE_MAKEFILE=ON -DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE} -B"$(pwd)/cmakebuild/${CMAKE_BUILD_TYPE}" -GNinja
 
 echo "building"
 
-cmake --build $(pwd)/cmakebuild/${CMAKE_BUILD_TYPE} --config ${CMAKE_BUILD_TYPE}
+cmake --build "$(pwd)/cmakebuild/${CMAKE_BUILD_TYPE}" --config ${CMAKE_BUILD_TYPE} --parallel 2

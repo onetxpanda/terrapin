@@ -18,8 +18,6 @@
 
 #include "avahi.hpp"
 
-Q_DECLARE_METATYPE(SensorValue)
-
 #define SENSORS_WATCHDOG_TIMEOUT_SEC 30
 
 class Sensors : public QQuickItem

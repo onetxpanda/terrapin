@@ -4,15 +4,14 @@
 #include <QOpenGLFunctions>
 #include <QOpenGLShaderProgram>
 
-#include <qpa/qplatformnativeinterface.h>
-
 #include <libdrm/drm_fourcc.h>
 
 #include "libcameraglrendernode.hpp"
 #include "cameraitem.hpp"
 #include "util.hpp"
 
-#include <GL/gl.h>
+#include <GLES2/gl2.h>
+#include <GLES2/gl2ext.h>
 
 Q_DECLARE_LOGGING_CATEGORY(cameraglrendernode)
 Q_LOGGING_CATEGORY(cameraglrendernode, "cameraglrendernode")
@@ -216,8 +215,7 @@ void LibcameraGLRenderNode::render(const RenderState *state) {
             };
         }
 
-        QPlatformNativeInterface *nativeInterface = QGuiApplication::platformNativeInterface();
-        EGLDisplay eglDisplay = nativeInterface ? nativeInterface->nativeResourceForIntegration("egldisplay") : EGL_NO_DISPLAY;
+        EGLDisplay eglDisplay = eglGetCurrentDisplay();
         if (!eglDisplay || eglDisplay == EGL_NO_DISPLAY) {
             qCritical(cameraglrendernode) << "failed to get EGLDisplay";
             m_program->disableAttributeArray(0);

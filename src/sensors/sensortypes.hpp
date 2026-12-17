@@ -77,4 +77,6 @@ public:
     std::optional<QList<QString> > camera_options;
 };
 
+Q_DECLARE_METATYPE(SensorValue)
+
 #endif // SENSORTYPES_H

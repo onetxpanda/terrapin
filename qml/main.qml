@@ -19,16 +19,11 @@
  * linux platforms without a window manager.
  *
  */
-import QtMultimedia 5.15
-import QtQuick 2.15
-import QtQuick.Controls 2.15
-import QtQuick.Layouts 1.15
-import QtQuick.Window 2.15
-import QtQuick.Shapes 1.15
-
-import Qt.labs.settings 1.0
-
-import org.freedesktop.gstreamer.GLVideoItem 1.0
+import QtCore
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import QtQuick.Window
 
 //import GSTCameraItem 1.0
 import CameraItem 1.0
@@ -114,7 +109,7 @@ ApplicationWindow {
     }
 
     function execLater(contextObject, delay, callback, args) {
-        var timer = Qt.createQmlObject("import QtQml 2.15; Timer { }", contextObject);
+        var timer = Qt.createQmlObject("import QtQml; Timer { }", contextObject);
         timer.interval = delay === undefined ? 100 : delay
         timer.repeat = false
         timer.triggered.connect(() => {
@@ -439,14 +434,6 @@ ApplicationWindow {
             angle: Screen.width < Screen.height ? 90 : 0
             origin.x: window.width / 2
             origin.y: window.width / 2
-        }
-
-        Component.onCompleted: function() {
-            if (Screen.width < Screen.height) {
-                window.contentOrientation = Qt.LandscapeOrientation
-            } else {
-                window.contentOrientation = Qt.PrimaryOrientation
-            }
         }
 
         Rectangle {

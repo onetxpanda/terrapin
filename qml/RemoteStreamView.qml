@@ -1,7 +1,7 @@
-import QtQuick 2.15
-import QtQuick.Layouts 1.15
+import QtQuick
+import QtQuick.Layouts
 
-import org.freedesktop.gstreamer.GLVideoItem 1.0
+import org.freedesktop.gstreamer.Qt6GLVideoItem
 import GSTCameraItem 1.0
 
 Item {
@@ -87,7 +87,7 @@ Item {
         color: "black"
     }
 
-    GstGLVideoItem {
+    GstGLQt6VideoItem {
         id: _video
         anchors.fill: parent
     }
