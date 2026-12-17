@@ -114,6 +114,7 @@ qt6_add_resources(RESOURCES terrapin.qrc)
 
 
 add_executable(terrapin ${SRC_LIST} ${RESOURCES})
+target_link_options(terrapin PRIVATE -rdynamic)
 
 target_precompile_headers(terrapin PRIVATE ${CMAKE_SOURCE_DIR}/src/pch.hpp)
 

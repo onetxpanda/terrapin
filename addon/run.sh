@@ -64,6 +64,9 @@ fi
 export TERRAPIN_HEADLESS=1
 export QT_QPA_PLATFORM=wayland
 export QT_WAYLAND_CLIENT_BUFFER_INTEGRATION=wayland-egl
+export QT_WAYLAND_DISABLE_WINDOWDECORATION=1
+export QSG_RENDER_LOOP=basic
+export QSG_NO_VSYNC=1
 export GST_GL_WINDOW=wayland
 export GST_GL_PLATFORM=egl
 export GST_GL_API=gles2

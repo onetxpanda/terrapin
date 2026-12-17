@@ -138,6 +138,11 @@ int main(int argc, char *argv[]) {
     mainThread->setObjectName("main_thread");
     
     QQuickWindow *rootWindow = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
+    if (rootWindow) {
+        QObject::connect(rootWindow, &QQuickWindow::afterFrameEnd, rootWindow, []() {
+            qInfo() << "First QQuickWindow frame ended (swapBuffers returned)";
+        }, static_cast<Qt::ConnectionType>(Qt::DirectConnection | Qt::SingleShotConnection));
+    }
     QQuickItem *rootItem = rootWindow ? rootWindow->findChild<QQuickItem*>("rootObject") : nullptr;
     RenderStream *renderStream = rootWindow ? rootWindow->findChild<RenderStream*>("renderStream") : nullptr;
 

@@ -35,6 +35,15 @@
 #include <QThread>
 #include <QTimer>
 
+#ifdef Q_OS_LINUX
+#include <execinfo.h>
+#include <pthread.h>
+#include <signal.h>
+#include <unistd.h>
+#include <QDir>
+#include <QFile>
+#endif
+
 #ifdef Q_OS_WIN
 #include <Windows.h>
 #endif
@@ -92,10 +101,45 @@ private:
         if (elapsed > MAX_TIME_BLOCKED)
         {
             qWarning(uidelays) << "UI is blocked !" << elapsed; // Add custom action here!
+#ifdef Q_OS_LINUX
+            if (!m_dumpedHang && elapsed >= 4000) {
+                m_dumpedHang = true;
+                dumpHangDiagnostics();
+            }
+#endif
             if ((m_options & OptionDebugBreak))
                 debugBreak();
         }
     }
+
+#ifdef Q_OS_LINUX
+    static void hangSignalHandler(int)
+    {
+        static const char header[] = "\n=== MAIN THREAD BACKTRACE ===\n";
+        (void)write(STDERR_FILENO, header, sizeof(header) - 1);
+        void *frames[48];
+        int n = backtrace(frames, 48);
+        backtrace_symbols_fd(frames, n, STDERR_FILENO);
+        static const char footer[] = "=== END MAIN THREAD BACKTRACE ===\n";
+        (void)write(STDERR_FILENO, footer, sizeof(footer) - 1);
+    }
+
+    void dumpHangDiagnostics()
+    {
+        if (m_hasMainThread) {
+            pthread_kill(m_mainThread, SIGUSR2);
+        }
+        QDir tasks(QStringLiteral("/proc/self/task"));
+        const QStringList entries = tasks.entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+        for (const QString &tid : entries) {
+            QFile commF(tasks.filePath(tid + QStringLiteral("/comm")));
+            QFile wchanF(tasks.filePath(tid + QStringLiteral("/wchan")));
+            QString comm = commF.open(QIODevice::ReadOnly) ? QString::fromUtf8(commF.readAll()).trimmed() : QString();
+            QString wchan = wchanF.open(QIODevice::ReadOnly) ? QString::fromUtf8(wchanF.readAll()).trimmed() : QString();
+            qWarning(uidelays) << "thread" << tid << comm << "wchan:" << wchan;
+        }
+    }
+#endif
 
     void debugBreak()
     {
@@ -114,6 +158,11 @@ private:
     QElapsedTimer m_elapsedTimeSinceLastBeat;
     QMutex m_mutex;
     const Options m_options;
+#ifdef Q_OS_LINUX
+    pthread_t m_mainThread = 0;
+    bool m_hasMainThread = false;
+    bool m_dumpedHang = false;
+#endif
     friend class UiWatchdog;
 };
 
@@ -143,6 +192,15 @@ public:
         m_uiTimer->start(frequency_msecs);
 
         m_worker = new UiWatchdogWorker(m_options);
+#ifdef Q_OS_LINUX
+        m_worker->m_mainThread = pthread_self();
+        m_worker->m_hasMainThread = true;
+        struct sigaction sa {};
+        sa.sa_handler = &UiWatchdogWorker::hangSignalHandler;
+        sigemptyset(&sa.sa_mask);
+        sa.sa_flags = SA_RESTART;
+        sigaction(SIGUSR2, &sa, nullptr);
+#endif
         m_watchDogThread = new QThread(this);
         m_worker->moveToThread(m_watchDogThread);
         connect(m_watchDogThread, &QThread::started, m_worker,

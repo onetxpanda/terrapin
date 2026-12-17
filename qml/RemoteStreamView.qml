@@ -21,8 +21,12 @@ Item {
         restarting = true
         restartTimer.stop()
         currentPipeline = go2rtc.rtspPipelineFor(streamName)
-        _player.pipelineDescription = currentPipeline
-        _player.start()
+        if (_player.active && _player.pipelineDescription !== currentPipeline) {
+            _player.pipelineDescription = currentPipeline
+        } else {
+            _player.pipelineDescription = currentPipeline
+            _player.start()
+        }
         restarting = false
     }
 
