@@ -11,7 +11,7 @@ project(terrapin)
 set(QT_NO_KEYWORDS ON)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
-set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_C_FLAGS_DEBUG "-g -DDEBUG")
 set(CMAKE_CXX_FLAGS_DEBUG "-g -DDEBUG")
 
@@ -21,10 +21,10 @@ if(!${PKG_CONFIG_FOUND})
   return("Error - pkg-config not found")
 endif()
 
-pkg_check_modules(GSTREAMER gstreamer-1.0>=1.18
-                            gstreamer-video-1.0>=1.18
-                            gstreamer-allocators-1.0>=1.18
-                            gstreamer-app-1.0>=1.18 REQUIRED)
+pkg_check_modules(GSTREAMER gstreamer-1.0>=1.26
+                            gstreamer-video-1.0>=1.26
+                            gstreamer-allocators-1.0>=1.26
+                            gstreamer-app-1.0>=1.26 REQUIRED)
 
 pkg_check_modules(AVAHI avahi-client REQUIRED)
 pkg_check_modules(GLESV2 glesv2 REQUIRED)
@@ -53,8 +53,6 @@ set(SRC_LIST
     src/constants.cpp
     src/constants.hpp
     src/main.cpp
-    src/notify.cpp
-    src/notify.hpp
     src/openweather.hpp
     src/openweather.cpp
     src/util.cpp
@@ -72,6 +70,8 @@ set(SRC_LIST
     src/sensors/blebridge.cpp
     src/camera/cameraitem.hpp
     src/camera/cameraitem.cpp
+    src/camera/gstcameraitem.hpp
+    src/camera/gstcameraitem.cpp
     src/camera/cameramanager.hpp
     src/camera/cameramanager.cpp
     src/camera/cvdetection.hpp
@@ -85,6 +85,10 @@ set(SRC_LIST
     src/streaming/stream_destination.hpp
     src/streaming/stream_output.hpp
     src/streaming/stream_output.cpp
+    src/streaming/go2rtc_client.hpp
+    src/streaming/go2rtc_client.cpp
+    src/streaming/maskmanager.hpp
+    src/streaming/maskmanager.cpp
     src/streaming/gst_stream_output.hpp
     src/streaming/gst_stream_output.cpp
     src/streaming/ws_stream_output.hpp
@@ -105,6 +109,8 @@ qt5_add_resources(RESOURCES terrapin.qrc)
 add_executable(terrapin ${SRC_LIST} ${RESOURCES})
 
 target_precompile_headers(terrapin PRIVATE ${CMAKE_SOURCE_DIR}/src/pch.hpp)
+
+#link_directories(${GSTREAMER_LIBRARY_DIRS})
 
 target_include_directories(terrapin PRIVATE ${Qt5Quick_PRIVATE_INCLUDE_DIRS} )
 target_include_directories(terrapin PRIVATE ${Qt5Gui_PRIVATE_INCLUDE_DIRS} )

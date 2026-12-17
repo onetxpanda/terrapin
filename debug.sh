@@ -7,4 +7,6 @@ then
 CMAKE_BUILD_TYPE="Debug"
 fi
 
+export QT_PLUGINS_DEBUG=1
+
 $(pwd)/build.sh && gdb -ex run $(pwd)/cmakebuild/${CMAKE_BUILD_TYPE}/terrapin

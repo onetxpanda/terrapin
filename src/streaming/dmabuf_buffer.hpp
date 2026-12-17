@@ -11,6 +11,8 @@ struct DMABufBuffer {
     int plane_pitch = -1;
     int offset = 0;
 
+    bool force_keyframe = false;
+
     int index;
 
     void debug_info() {

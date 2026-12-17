@@ -24,9 +24,19 @@ void CameraManager::run() {
      */
     try {
         m_cm = std::make_unique<libcamera::CameraManager>();
-        m_cm->start();
+        if (m_cm->start() < 0) {
+            qCritical(cameramanager) << Q_FUNC_INFO << "failed to start libcamera manager";
+            return;
+        }
+
+        m_cm->cameraAdded.connect(this, &CameraManager::cameraAdded);
+        m_cm->cameraRemoved.connect(this, &CameraManager::cameraRemoved);
+
+        refreshAvailableCameras();
+
         if (m_cm->cameras().empty()) {
             qDebug(cameramanager) << Q_FUNC_INFO << "no cameras found";
+            Q_EMIT ready();
             return;
         }
         
@@ -35,9 +45,6 @@ void CameraManager::run() {
             qDebug(cameramanager) << Q_FUNC_INFO << cameraId.c_str();
         }
 
-        m_cm->cameraAdded.connect(this, &CameraManager::cameraAdded);
-        m_cm->cameraRemoved.connect(this, &CameraManager::cameraRemoved);
-
     } catch (std::exception &e) {
         qDebug(cameramanager) << Q_FUNC_INFO << e.what();
     }
@@ -45,9 +52,18 @@ void CameraManager::run() {
     Q_EMIT ready();
 }
 
-CameraManager::~CameraManager() {}
+CameraManager::~CameraManager() {
+    if (m_cm) {
+        m_cm->cameraAdded.disconnect(this, &CameraManager::cameraAdded);
+        m_cm->cameraRemoved.disconnect(this, &CameraManager::cameraRemoved);
+        m_cm->stop();
+    }
+}
 
 std::shared_ptr<libcamera::Camera> CameraManager::getCamera(int cameraIndex) {
+    if (!m_cm || cameraIndex < 0 || static_cast<size_t>(cameraIndex) >= m_cm->cameras().size()) {
+        throw std::runtime_error("failed to acquire camera");
+    }
     auto camera = m_cm->cameras().at(cameraIndex);
     
     if (!camera || camera->acquire() < 0) {
@@ -57,6 +73,9 @@ std::shared_ptr<libcamera::Camera> CameraManager::getCamera(int cameraIndex) {
 }
 
 std::shared_ptr<libcamera::Camera> CameraManager::getCamera(std::string id) {
+    if (!m_cm) {
+        throw std::runtime_error("failed to acquire camera");
+    }
     auto camera = m_cm->get(id);
     if (!camera || camera->acquire() < 0) {
         throw std::runtime_error("failed to acquire camera");
@@ -64,12 +83,29 @@ std::shared_ptr<libcamera::Camera> CameraManager::getCamera(std::string id) {
     return camera;
 }
 
+void CameraManager::refreshAvailableCameras() {
+    QStringList list;
+    if (m_cm) {
+        for (const auto &camera : m_cm->cameras()) {
+            if (camera) {
+                list.append(QString::fromStdString(camera->id()));
+            }
+        }
+    }
+    if (m_availableCameras != list) {
+        m_availableCameras = list;
+        Q_EMIT availableCamerasChanged();
+    }
+}
+
 void CameraManager::cameraAdded(std::shared_ptr<libcamera::Camera> camera) {
     //qDebug(cameramanager) << Q_FUNC_INFO;
-    Q_EMIT cameraAdded(camera);
+    QMetaObject::invokeMethod(this, [this]() { refreshAvailableCameras(); }, Qt::QueuedConnection);
+    Q_EMIT added(camera);
 }
 
 void CameraManager::cameraRemoved(std::shared_ptr<libcamera::Camera> camera) {
     //qDebug(cameramanager) << Q_FUNC_INFO;
-    Q_EMIT cameraRemoved(camera);
+    QMetaObject::invokeMethod(this, [this]() { refreshAvailableCameras(); }, Qt::QueuedConnection);
+    Q_EMIT removed(camera);
 }

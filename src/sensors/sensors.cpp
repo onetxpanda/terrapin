@@ -24,7 +24,36 @@ Q_LOGGING_CATEGORY(sensors, "sensors")
 
 Sensors::Sensors(QQuickItem* parent): QQuickItem{parent} {}
 
-Sensors::~Sensors() {}
+Sensors::~Sensors() {
+    m_state_check_timer.stop();
+    m_watchdog.stop();
+
+    if (m_avahi) {
+        m_avahi->stop();
+    }
+    if (m_avahi_thread.isRunning()) {
+        m_avahi_thread.quit();
+        m_avahi_thread.wait();
+    }
+    delete m_avahi;
+    m_avahi = nullptr;
+
+    if (m_home_assistant_thread.isRunning()) {
+        m_home_assistant_thread.quit();
+        m_home_assistant_thread.wait();
+    }
+    delete m_home_assistant;
+    m_home_assistant = nullptr;
+
+#if defined(USE_BLE_BRIDGE)
+    if (m_ble_bridge_thread.isRunning()) {
+        m_ble_bridge_thread.quit();
+        m_ble_bridge_thread.wait();
+    }
+    delete m_ble_bridge;
+    m_ble_bridge = nullptr;
+#endif
+}
 
 void Sensors::run() {
     #if defined(USE_BLE_BRIDGE)
@@ -64,11 +93,12 @@ void Sensors::run() {
     m_watchdog.start(1000);
     QObject::connect(&m_watchdog, &QTimer::timeout, this, &Sensors::watchdog);
 
+    m_boot_time = QDateTime::currentDateTime();
     m_elapsedTimer.start();
 }
 
 void Sensors::stateCheck() {
-    QDateTime _date;
+    QDateTime _date = QDateTime::currentDateTime();
 
     // todo: this should be a setting rather than a constant, it depends heavily on where the sensor
     // value is coming from and the type of connection involved (local/remote networking, zigbee/zwave/thread)
@@ -77,28 +107,38 @@ void Sensors::stateCheck() {
     int oneMinute = 60000;
     int fiveMinutes = 300000;
 
-    if (_date.toMSecsSinceEpoch() - m_boot_time.toMSecsSinceEpoch() >= oneMinute) {        
-        if (_date.toMSecsSinceEpoch() - m_lastLightPowerUpdate.toMSecsSinceEpoch() >= twentySeconds) {
+    if (m_boot_time.isValid() && m_boot_time.msecsTo(_date) >= oneMinute) {        
+        if (!m_lastLightPowerUpdate.isValid() || m_lastLightPowerUpdate.msecsTo(_date) >= twentySeconds) {
             m_lightPowerState = SensorTypes::State::Missing;
             Q_EMIT lightPowerStateChanged();
         }
         
-        if (_date.toMSecsSinceEpoch() - m_lastHeaterPowerUpdate.toMSecsSinceEpoch() >= twentySeconds) {
+        if (!m_lastHeaterPowerUpdate.isValid() || m_lastHeaterPowerUpdate.msecsTo(_date) >= twentySeconds) {
             m_heaterPowerState = SensorTypes::State::Missing;
             Q_EMIT heaterPowerStateChanged();
         }
 
-        if (_date.toMSecsSinceEpoch() - m_lastTemperatureUpdate.toMSecsSinceEpoch() >= oneMinute) {
+        if (!m_lastTemperatureUpdate.isValid() || m_lastTemperatureUpdate.msecsTo(_date) >= oneMinute) {
             m_temperatureState = SensorTypes::State::Missing;
             Q_EMIT temperatureStateChanged();
         }
 
-        if (_date.toMSecsSinceEpoch() - m_lastHumidityUpdate.toMSecsSinceEpoch() >= oneMinute) {
+        if (!m_lastHumidityUpdate.isValid() || m_lastHumidityUpdate.msecsTo(_date) >= oneMinute) {
             m_humidityState = SensorTypes::State::Missing;
             Q_EMIT humidityStateChanged();
         }
 
-        if (_date.toMSecsSinceEpoch() - m_lastHumidifierUpdate.toMSecsSinceEpoch() >= oneMinute) {
+        if (!m_lastIndoorTemperatureUpdate.isValid() || m_lastIndoorTemperatureUpdate.msecsTo(_date) >= oneMinute) {
+            m_indoorTemperatureState = SensorTypes::State::Missing;
+            Q_EMIT indoorTemperatureStateChanged();
+        }
+
+        if (!m_lastIndoorHumidityUpdate.isValid() || m_lastIndoorHumidityUpdate.msecsTo(_date) >= oneMinute) {
+            m_indoorHumidityState = SensorTypes::State::Missing;
+            Q_EMIT indoorHumidityStateChanged();
+        }
+
+        if (!m_lastHumidifierUpdate.isValid() || m_lastHumidifierUpdate.msecsTo(_date) >= oneMinute) {
             m_humidifierState = SensorTypes::State::Missing;
             Q_EMIT humidifierStateChanged();
         }
@@ -119,18 +159,22 @@ void Sensors::toggleLightState(SensorTypes::ControlType controlType, QString id)
             break;
         }
         case SensorTypes::ControlType::HomeAssistant: {
-            QMetaObject::invokeMethod(m_home_assistant, [&]() { 
-                m_home_assistant->toggleLightState(id);
-            }, Qt::QueuedConnection);
+            if (m_home_assistant) {
+                QMetaObject::invokeMethod(m_home_assistant, [this, id]() { 
+                    m_home_assistant->toggleLightState(id);
+                }, Qt::QueuedConnection);
+            }
             break;
         }
         case SensorTypes::ControlType::BLE: {
             #if defined(USE_BLE_BRIDGE)
-            QMetaObject::invokeMethod(m_ble_bridge, [&]() { 
-                m_ble_bridge->toggleLightState(id);
-            }, Qt::QueuedConnection);
+            if (m_ble_bridge) {
+                QMetaObject::invokeMethod(m_ble_bridge, [this, id]() { 
+                    m_ble_bridge->toggleLightState(id);
+                }, Qt::QueuedConnection);
+            }
             #else
-            qDebug() << "BLE control requested, but module disabled";
+            //qDebug() << "BLE control requested, but module disabled";
             #endif
             break;
         }
@@ -193,6 +237,35 @@ void Sensors::process(SensorValue sensorValue) {
                     Q_EMIT temperatureStateChanged();
                 }
             }
+            else if ((bleEnabled && sensorValue.id.toLower() == m_settings.value(BLEIndoorTemperatureAddressKey, "").toString().toLower()) ||
+                     (haEnabled && sensorValue.id.toLower() == m_settings.value(HAIndoorTemperatureEntityKey, "").toString().toLower())) {
+
+                if (sensorValue.temperature) {
+                    m_indoor_temperature = sensorValue.temperature.value();
+                    Q_EMIT indoorTemperatureChanged();
+
+                    #if defined(QT_DEBUG)
+                    //qDebug(sensors) << "indoor temperature: " << m_indoor_temperature;
+                    #endif
+
+                    m_lastIndoorTemperatureUpdate = sensorValue.last_update;
+
+                    if (!m_lastIndoorTemperatureUpdate.isValid()) {
+                        m_lastIndoorTemperatureUpdate = QDateTime::currentDateTime();
+                    }
+
+                    if (m_indoor_temperature >= m_indoor_temperature_max) {
+                        m_indoorTemperatureState = SensorTypes::State::High;
+                    } else if (m_indoor_temperature >= m_indoor_temperature_min) {
+                        m_indoorTemperatureState = SensorTypes::State::Normal;
+                    } else {
+                        m_indoorTemperatureState = SensorTypes::State::Low;
+                    }
+
+                    Q_EMIT indoorTemperatureStateChanged();
+                }
+            }
+            
 
             break;
         }
@@ -222,6 +295,33 @@ void Sensors::process(SensorValue sensorValue) {
                     }
 
                     Q_EMIT humidityStateChanged();
+                }
+            }
+            else if ((bleEnabled && sensorValue.id.toLower() == m_settings.value(BLEIndoorHumidityAddressKey, "").toString().toLower()) ||
+                     (haEnabled && sensorValue.id.toLower() == m_settings.value(HAIndoorHumidityEntityKey, "").toString().toLower())) {
+                if (sensorValue.humidity) {
+                    m_indoor_humidity = sensorValue.humidity.value();
+                    Q_EMIT indoorHumidityChanged();
+
+                    #if defined(QT_DEBUG)
+                    //qDebug(sensors) << "indoor humidity: " << m_indoor_humidity;
+                    #endif
+
+                    m_lastIndoorHumidityUpdate = sensorValue.last_update;
+
+                    if (!m_lastIndoorHumidityUpdate.isValid()) {
+                        m_lastIndoorHumidityUpdate = QDateTime::currentDateTime();
+                    }
+
+                    if (m_indoor_humidity >= m_indoor_humidity_max) {
+                        m_indoorHumidityState = SensorTypes::State::High;
+                    } else if (m_indoor_humidity >= m_indoor_humidity_min) {
+                        m_indoorHumidityState = SensorTypes::State::Normal;
+                    } else {
+                        m_indoorHumidityState = SensorTypes::State::Low;
+                    }
+
+                    Q_EMIT indoorHumidityStateChanged();
                 }
             }
 
@@ -356,7 +456,7 @@ void Sensors::process(SensorValue sensorValue) {
                     Q_EMIT currentMessageChanged();
 
                     #if defined(QT_DEBUG)
-                    qDebug(sensors) << "current message: " << m_current_message;
+                    //qDebug(sensors) << "current message: " << m_current_message;
                     #endif
                 }
 
@@ -365,7 +465,7 @@ void Sensors::process(SensorValue sensorValue) {
                     Q_EMIT messageOptionsChanged();
 
                     #if defined(QT_DEBUG)
-                    qDebug(sensors) << "message options: " << m_message_options;
+                    //qDebug(sensors) << "message options: " << m_message_options;
                     #endif
                 }
 
@@ -388,7 +488,7 @@ void Sensors::process(SensorValue sensorValue) {
                     Q_EMIT currentCameraChanged();
 
                     #if defined(QT_DEBUG)
-                    qDebug(sensors) << "current camera: " << m_current_camera;
+                    //qDebug(sensors) << "current camera: " << m_current_camera;
                     #endif
                 }
 
@@ -397,7 +497,7 @@ void Sensors::process(SensorValue sensorValue) {
                     Q_EMIT cameraOptionsChanged();
 
                     #if defined(QT_DEBUG)
-                    qDebug(sensors) << "camera options: " << m_camera_options;
+                    //qDebug(sensors) << "camera options: " << m_camera_options;
                     #endif
                 }
 
@@ -431,9 +531,12 @@ void Sensors::watchdog() {
     if (bleEnabled || haEnabled) {
         if (m_elapsedTimer.elapsed() >= SENSORS_WATCHDOG_TIMEOUT_SEC * 1000) {
             qCritical(sensors) << Q_FUNC_INFO << "no sensor values received within watchdog timeout";
+            m_elapsedTimer.start();
             m_connectionState = SensorTypes::Connection::Disconnected;
             Q_EMIT connectionStateChanged();
-            Q_EMIT m_home_assistant->shouldReconnect();
+            if (m_home_assistant) {
+                Q_EMIT m_home_assistant->shouldReconnect();
+            }
         }
     }
 }

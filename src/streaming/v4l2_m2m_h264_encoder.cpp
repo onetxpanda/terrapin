@@ -25,7 +25,41 @@ V4l2m2mh264::V4l2m2mh264(int width,
     init();
 }
 
-V4l2m2mh264::~V4l2m2mh264() {}
+V4l2m2mh264::~V4l2m2mh264() {
+    if (m_v4l2_h264_encoder >= 0) {
+        enum v4l2_buf_type output_type = V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE;
+        ioctl(m_v4l2_h264_encoder, VIDIOC_STREAMOFF, &output_type);
+        enum v4l2_buf_type capture_type = V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE;
+        ioctl(m_v4l2_h264_encoder, VIDIOC_STREAMOFF, &capture_type);
+    }
+
+    for (const auto &buf : m_v4l2_capture_buffers) {
+        if (buf.start && buf.start != MAP_FAILED && buf.length > 0) {
+            munmap(buf.start, buf.length);
+        }
+    }
+    m_v4l2_capture_buffers.clear();
+
+    for (size_t i = 0; i < m_offsets.size(); i++) {
+        if (m_offsets[i] && m_offsets[i] != MAP_FAILED && i < m_offset_lengths.size() && m_offset_lengths[i] > 0) {
+            munmap(m_offsets[i], m_offset_lengths[i]);
+        }
+    }
+    m_offsets.clear();
+    m_offset_lengths.clear();
+
+    for (int fd : m_dmabuf) {
+        if (fd >= 0) {
+            close(fd);
+        }
+    }
+    m_dmabuf.clear();
+
+    if (m_v4l2_h264_encoder >= 0) {
+        close(m_v4l2_h264_encoder);
+        m_v4l2_h264_encoder = -1;
+    }
+}
 
 #pragma public
 
@@ -48,6 +82,8 @@ std::vector<MMAPBuffer> V4l2m2mh264::getMMAPBuffers()
 
 DMABufBuffer V4l2m2mh264::get_render_buffer()
 {
+    //qDebug(v4l2m2m) << "4l2m2mh264::get_render_buffer()";
+
     Q_ASSERT(m_v4l2_h264_encoder != -1);
 
     DMABufBuffer dmabuf_buffer;
@@ -67,27 +103,35 @@ DMABufBuffer V4l2m2mh264::get_render_buffer()
     // it points to is valid at least as long as the pointer.
     buf.m.planes = dmabuf_buffer.planes;
 
-    ret = ioctl(m_v4l2_h264_encoder, VIDIOC_DQBUF, &buf);
+    do {
+        ret = ioctl(m_v4l2_h264_encoder, VIDIOC_DQBUF, &buf);
+    } while (ret == -1 && errno == EINTR);
     if (ret < 0)
     {
         throw std::runtime_error("get_render_buffer() dequeue failed");
     }
 
-    buf.m.planes[0].bytesused = m_frame_width * m_frame_height * 4;
+    buf.m.planes[0].bytesused = m_plane_pitch * m_frame_height;
 
-    Q_ASSERT(m_dmabuf[buf.index]);
+    if (buf.index >= m_dmabuf.size() || m_dmabuf[buf.index] < 0)
+    {
+        throw std::runtime_error("get_render_buffer() invalid buffer index");
+    }
 
     dmabuf_buffer.buf = buf;
     dmabuf_buffer.fd = m_dmabuf[buf.index];
     dmabuf_buffer.index = buf.index;
     dmabuf_buffer.plane_pitch = m_plane_pitch;
     dmabuf_buffer.offset = 0;
+    dmabuf_buffer.force_keyframe = false;
 
     return dmabuf_buffer;
 }
 
-void V4l2m2mh264::queue_render_buffer(DMABufBuffer dmabuf_buffer)
+void V4l2m2mh264::queue_render_buffer(DMABufBuffer &dmabuf_buffer)
 {
+    //qDebug(v4l2m2m) << "4l2m2mh264::queue_render_buffer()";
+
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC_RAW, &ts);
     auto now = (uint64_t)(ts.tv_nsec / 1000) + (uint64_t)ts.tv_sec * 1000000;
@@ -101,7 +145,24 @@ void V4l2m2mh264::queue_render_buffer(DMABufBuffer dmabuf_buffer)
 
     m_sequence++;
 
-    int ret = ioctl(m_v4l2_h264_encoder, VIDIOC_QBUF, &dmabuf_buffer.buf);
+    if (dmabuf_buffer.force_keyframe) {
+
+        struct v4l2_control ctrl;
+        memset(&ctrl, 0, sizeof(ctrl));
+        ctrl.id = V4L2_CID_MPEG_VIDEO_FORCE_KEY_FRAME;
+        int ret = ioctl(m_v4l2_h264_encoder, VIDIOC_S_CTRL, &ctrl);
+        if (ret == -1)
+        {
+            throw std::runtime_error("queue_render_buffer() force keyframe failed: " + std::to_string(errno));
+        }
+    }
+
+    dmabuf_buffer.buf.m.planes = dmabuf_buffer.planes;
+
+    int ret;
+    do {
+        ret = ioctl(m_v4l2_h264_encoder, VIDIOC_QBUF, &dmabuf_buffer.buf);
+    } while (ret == -1 && errno == EINTR);
     if (ret == -1)
     {
         throw std::runtime_error("queue_render_buffer() queue failed: " + std::to_string(errno));
@@ -135,7 +196,7 @@ int V4l2m2mh264::find_m2m_device()
         auto device_file = std::filesystem::path("/dev") / entry.path().filename();
                 
         int fd = open(device_file.c_str(), O_RDWR);
-        if (!fd)
+        if (fd < 0)
         {
             continue;
         }
@@ -176,6 +237,8 @@ int V4l2m2mh264::find_m2m_device()
                 return fd;
             }
         }
+
+        close(fd);
     }
 
     return -1;
@@ -183,10 +246,12 @@ int V4l2m2mh264::find_m2m_device()
 
 void V4l2m2mh264::init()
 {
+    //qDebug(v4l2m2m) << "4l2m2mh264::init()";
+
     int ret;
 
     m_v4l2_h264_encoder = find_m2m_device();
-    if (!m_v4l2_h264_encoder)
+    if (m_v4l2_h264_encoder < 0)
     {
         throw std::runtime_error("h264 m2m encoder not found");
     }
@@ -198,6 +263,7 @@ void V4l2m2mh264::init()
 
     set_framerate(m_framerate);
     set_i_period(m_framerate);
+    set_gop_size(m_framerate);
 
     set_bitrate(m_bitrate);
 
@@ -427,6 +493,9 @@ void V4l2m2mh264::init_output_buffers()
      * or provide less.
      */
     m_v4l2_output_buffer_count = output_buf.count;
+    m_dmabuf.assign(m_v4l2_output_buffer_count, -1);
+    m_offsets.assign(m_v4l2_output_buffer_count, nullptr);
+    m_offset_lengths.assign(m_v4l2_output_buffer_count, 0);
 
     /* 
      * DMABuf export the "output" buffers allocated by the v4l2 driver.
@@ -478,6 +547,8 @@ void V4l2m2mh264::init_output_buffers()
                                     std::generic_category(),
                                     "mmap failed");
         }
+        m_offset_lengths[buf.index] = buf.m.planes[0].length;
+        memset(m_offsets[buf.index], 0, buf.m.planes[0].length);
 
         struct v4l2_exportbuffer expbuf = {};
         memset(&expbuf, 0, sizeof(expbuf));
@@ -495,7 +566,6 @@ void V4l2m2mh264::init_output_buffers()
                                     "dmabuf export failed");
         }
 
-        buf.m.planes[0].m.fd = expbuf.fd;
         m_dmabuf[buf.index] = expbuf.fd;
 
         ret = ioctl(m_v4l2_h264_encoder, VIDIOC_QBUF, &buf);
@@ -560,6 +630,11 @@ void V4l2m2mh264::set_bitrate(int bitrate)
 void V4l2m2mh264::set_i_period(int period)
 {
     set_ctrl(V4L2_CID_MPEG_VIDEO_H264_I_PERIOD, period);
+}
+
+void V4l2m2mh264::set_gop_size(int gop_size)
+{
+    set_ctrl(V4L2_CID_MPEG_VIDEO_GOP_SIZE, gop_size);
 }
 
 void V4l2m2mh264::set_min_qp(int min_qp)

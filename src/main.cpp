@@ -6,9 +6,12 @@
 #include "sensors/sensors.hpp"
 #include "platform/platform.hpp"
 #include "platform/reterminal.hpp"
-#include "notify.hpp"
 #include "streaming/renderstream.hpp"
+#include "streaming/go2rtc_client.hpp"
+#include "streaming/maskmanager.hpp"
 #include "camera/cameraitem.hpp"
+#include "camera/cameraitem.hpp"
+#include "camera/gstcameraitem.hpp"
 #include "camera/cameramanager.hpp"
 #include "util.hpp"
 #include "uiwatchdog.h"
@@ -23,6 +26,8 @@
 #include <QSurfaceFormat>
 #include <QThread>
 #include <QQuickWindow>
+
+#include <gst/gst.h>
 
 int main(int argc, char *argv[]) {
     qputenv("QT_QPA_PLATFORM", "eglfs");
@@ -54,7 +59,13 @@ int main(int argc, char *argv[]) {
     fmt.setVersion(3, 0);
     fmt.setOption(QSurfaceFormat::DebugContext);
     QSurfaceFormat::setDefaultFormat(fmt);
-    
+
+    gst_init(&argc, &argv);
+    GstElement *sink = gst_element_factory_make ("qmlglsink", NULL);
+    g_assert(sink);
+    gst_object_ref_sink(sink);
+    gst_object_unref(sink);
+
     QGuiApplication app(argc, argv);
 
     UiWatchdog dog;
@@ -71,27 +82,41 @@ int main(int argc, char *argv[]) {
     ReTerminal::declareQML();
     CameraManager::declareQML();
     CameraItem::declareQML();
+    GSTCameraItem::declareQML();
+
     RenderStream::declareQML();
+    Go2RtcClient::declareQML();
+    MaskManager::declareQML();
     SensorTypes::declareQML();
     Sensors::declareQML();
-    Notify::declareQML();
     OpenWeather::declareQML();
 
     QQmlApplicationEngine engine;
 
     engine.load(QUrl(QStringLiteral("qrc:/qml/main.qml")));
+    if (engine.rootObjects().isEmpty()) {
+        return -1;
+    }
 
     QThread* mainThread = QThread::currentThread();
     mainThread->setObjectName("main_thread");
-
     
+    QQuickWindow *rootWindow = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
+    QQuickItem *rootItem = rootWindow ? rootWindow->findChild<QQuickItem*>("rootObject") : nullptr;
+
     QThread m_web_thread;
-    Web *m_web = new Web();
+    Web *m_web = new Web(rootWindow, rootItem);
     m_web_thread.setObjectName(m_web->metaObject()->className());
     m_web->moveToThread(&m_web_thread);
-    QObject::connect(&m_web_thread, &QThread::started, m_web, &Web::serve);    
+    QObject::connect(&m_web_thread, &QThread::started, m_web, &Web::serve);
     m_web_thread.start();
-    
 
-    return app.exec();
+    int ret = app.exec();
+
+    m_web->stop();
+    m_web_thread.quit();
+    m_web_thread.wait();
+    delete m_web;
+
+    return ret;
 }

@@ -8,7 +8,11 @@ Q_DECLARE_LOGGING_CATEGORY(blebridge)
 Q_LOGGING_CATEGORY(blebridge, "blebridge")
 
 static void cb(const char* address, SensorData sensor_data, void* userdata) {
-    auto ble_bridge = static_cast<BLEBridge*>(userdata);
+    auto ctx = static_cast<BLEBridge::CallbackContext*>(userdata);
+    if (!ctx || !ctx->alive.load() || !ctx->bridge) {
+        return;
+    }
+    auto ble_bridge = ctx->bridge;
     
     SensorValue sensorValue;
     sensorValue.id = address;
@@ -74,16 +78,25 @@ BLEBridge::BLEBridge(QObject *parent): QObject{parent} {
     qRegisterMetaType<SensorData>();
 }
 
-BLEBridge::~BLEBridge() {}
+BLEBridge::~BLEBridge() {
+    if (m_ctx) {
+        m_ctx->alive.store(false);
+    }
+}
 
 void BLEBridge::toggleLightState(QString address) {}
 
 void BLEBridge::event_loop() {
-    BLEState bleState = {
-        cb,
-        this,
-    };
+    m_ctx = std::make_shared<CallbackContext>();
+    m_ctx->bridge = this;
+    auto ctx = m_ctx;
 
-    ble_bridge_run(&bleState);
+    std::thread([ctx]() {
+        BLEState bleState = {
+            cb,
+            ctx.get(),
+        };
+        ble_bridge_run(&bleState);
+    }).detach();
 }
 #endif

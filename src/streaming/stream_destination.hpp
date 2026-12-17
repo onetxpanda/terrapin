@@ -8,4 +8,11 @@ enum class StreamDestination {
     WS,
 };
 
+
+enum class AudioType {
+    None,
+    AAC,
+    OPUS,
+};
+
 #endif

@@ -1,0 +1,261 @@
+#include "gstcameraitem.hpp"
+
+#include <thread>
+
+#include <QMetaObject>
+#include <QQuickWindow>
+#include <QRunnable>
+
+Q_DECLARE_LOGGING_CATEGORY(gstcameraitem)
+Q_LOGGING_CATEGORY(gstcameraitem, "gstcameraitem")
+
+namespace {
+
+class StartPipelineJob : public QRunnable {
+public:
+    StartPipelineJob(GstElement *pipeline, std::shared_ptr<std::atomic<bool>> alive)
+        : m_alive(std::move(alive))
+    {
+        m_pipeline = pipeline ? static_cast<GstElement *>(gst_object_ref(pipeline)) : nullptr;
+    }
+
+    ~StartPipelineJob() override {
+        if (m_pipeline) {
+            gst_object_unref(m_pipeline);
+        }
+    }
+
+    void run() override {
+        if (m_alive && m_alive->load() && m_pipeline) {
+            gst_element_set_state(m_pipeline, GST_STATE_PLAYING);
+        }
+    }
+
+private:
+    GstElement *m_pipeline = nullptr;
+    std::shared_ptr<std::atomic<bool>> m_alive;
+};
+
+}
+
+GSTCameraItem::GSTCameraItem(QQuickItem *parent)
+    : QQuickItem{parent}
+{
+}
+
+GSTCameraItem::~GSTCameraItem() {
+    stopInternal();
+}
+
+void GSTCameraItem::itemChange(ItemChange change, const ItemChangeData &value) {
+    QQuickItem::itemChange(change, value);
+    if (change == ItemSceneChange && value.window && m_active && !m_pipeline) {
+        startInternal();
+    }
+}
+
+void GSTCameraItem::setVideoItem(QQuickItem *item) {
+    if (m_videoItem == item) {
+        return;
+    }
+    m_videoItem = item;
+    Q_EMIT videoItemChanged();
+    if (m_active && m_videoItem && !m_pipelineDescription.isEmpty() && !m_pipeline) {
+        startInternal();
+    }
+}
+
+void GSTCameraItem::setPipelineDescription(const QString &desc) {
+    if (m_pipelineDescription == desc) {
+        return;
+    }
+    m_pipelineDescription = desc;
+    Q_EMIT pipelineDescriptionChanged();
+    if (m_active) {
+        stopInternal();
+        if (!m_pipelineDescription.isEmpty()) {
+            startInternal();
+        }
+    }
+}
+
+void GSTCameraItem::setActive(bool active) {
+    if (m_active == active) {
+        return;
+    }
+    m_active = active;
+    Q_EMIT activeChanged();
+    if (m_active) {
+        startInternal();
+    } else {
+        stopInternal();
+    }
+}
+
+void GSTCameraItem::setPlaying(bool playing) {
+    if (m_playing == playing) {
+        return;
+    }
+    m_playing = playing;
+    Q_EMIT playingChanged();
+}
+
+void GSTCameraItem::start() {
+    m_active = true;
+    Q_EMIT activeChanged();
+    stopInternal();
+    startInternal();
+}
+
+void GSTCameraItem::stop() {
+    if (m_active) {
+        m_active = false;
+        Q_EMIT activeChanged();
+    }
+    stopInternal();
+}
+
+GstBusSyncReply GSTCameraItem::busSyncHandler(GstBus *bus, GstMessage *msg, gpointer data) {
+    Q_UNUSED(bus);
+    auto *ctx = static_cast<BusContext *>(data);
+    if (!ctx || !ctx->alive || !ctx->alive->load()) {
+        gst_message_unref(msg);
+        return GST_BUS_DROP;
+    }
+
+    const GstMessageType type = GST_MESSAGE_TYPE(msg);
+    if (type == GST_MESSAGE_ERROR) {
+        GError *err = nullptr;
+        gchar *debug = nullptr;
+        gst_message_parse_error(msg, &err, &debug);
+        const char *srcName = (msg->src && GST_OBJECT_NAME(msg->src)) ? GST_OBJECT_NAME(msg->src) : "gstreamer";
+        QString errMsg = QStringLiteral("%1: %2").arg(QString::fromUtf8(srcName), err ? QString::fromUtf8(err->message) : QStringLiteral("unknown error"));
+        if (err) {
+            g_error_free(err);
+        }
+        if (debug) {
+            g_free(debug);
+        }
+
+        QPointer<GSTCameraItem> player = ctx->player;
+        auto alive = ctx->alive;
+        if (player) {
+            QMetaObject::invokeMethod(player, [player, alive, errMsg]() {
+                if (!player || !alive->load()) {
+                    return;
+                }
+                qWarning(gstcameraitem) << errMsg;
+                player->setPlaying(false);
+                Q_EMIT player->streamError(errMsg);
+            }, Qt::QueuedConnection);
+        }
+    } else if (type == GST_MESSAGE_EOS) {
+        QPointer<GSTCameraItem> player = ctx->player;
+        auto alive = ctx->alive;
+        if (player) {
+            QMetaObject::invokeMethod(player, [player, alive]() {
+                if (!player || !alive->load()) {
+                    return;
+                }
+                player->setPlaying(false);
+                Q_EMIT player->streamEos();
+            }, Qt::QueuedConnection);
+        }
+    } else if (type == GST_MESSAGE_STATE_CHANGED) {
+        QPointer<GSTCameraItem> player = ctx->player;
+        auto alive = ctx->alive;
+        if (player && GST_IS_PIPELINE(msg->src)) {
+            GstState oldState, newState, pending;
+            gst_message_parse_state_changed(msg, &oldState, &newState, &pending);
+            bool nowPlaying = (newState == GST_STATE_PLAYING);
+            QMetaObject::invokeMethod(player, [player, alive, nowPlaying]() {
+                if (!player || !alive->load()) {
+                    return;
+                }
+                player->setPlaying(nowPlaying);
+            }, Qt::QueuedConnection);
+        }
+    }
+
+    gst_message_unref(msg);
+    return GST_BUS_DROP;
+}
+
+void GSTCameraItem::startInternal() {
+    if (m_pipeline || m_pipelineDescription.isEmpty() || !m_videoItem || !window()) {
+        return;
+    }
+
+    GError *error = nullptr;
+    GstElement *pipeline = gst_parse_launch(m_pipelineDescription.toUtf8().constData(), &error);
+    if (error || !pipeline) {
+        QString errMsg = error ? QString::fromUtf8(error->message) : QStringLiteral("gst_parse_launch failed");
+        qCritical(gstcameraitem) << "Failed to parse pipeline:" << errMsg << "desc:" << m_pipelineDescription;
+        if (error) {
+            g_error_free(error);
+        }
+        if (pipeline) {
+            gst_object_unref(pipeline);
+        }
+        Q_EMIT streamError(errMsg);
+        return;
+    }
+
+    GstElement *sink = gst_bin_get_by_name(GST_BIN(pipeline), "qmlglsink");
+    if (!sink) {
+        qCritical(gstcameraitem) << "Pipeline missing qmlglsink element";
+        gst_object_unref(pipeline);
+        Q_EMIT streamError(QStringLiteral("Pipeline missing qmlglsink element"));
+        return;
+    }
+
+    g_object_set(sink, "widget", m_videoItem.data(), "force-aspect-ratio", TRUE, NULL);
+
+    m_pipeline = pipeline;
+    m_qmlglsink = sink;
+    m_alive = std::make_shared<std::atomic<bool>>(true);
+    m_busCtx = new BusContext{QPointer<GSTCameraItem>(this), m_alive};
+
+    GstBus *bus = gst_pipeline_get_bus(GST_PIPELINE(m_pipeline));
+    if (bus) {
+        gst_bus_set_sync_handler(bus, &GSTCameraItem::busSyncHandler, m_busCtx, [](gpointer p) {
+            delete static_cast<BusContext *>(p);
+        });
+        gst_object_unref(bus);
+    }
+
+    window()->scheduleRenderJob(new StartPipelineJob(m_pipeline, m_alive), QQuickWindow::BeforeSynchronizingStage);
+}
+
+void GSTCameraItem::stopInternal() {
+    setPlaying(false);
+
+    if (m_alive) {
+        m_alive->store(false);
+        m_alive.reset();
+    }
+
+    m_busCtx = nullptr;
+
+    GstElement *sink = m_qmlglsink;
+    m_qmlglsink = nullptr;
+    if (sink) {
+        g_object_set(sink, "widget", NULL, NULL);
+        gst_object_unref(sink);
+    }
+
+    GstElement *pipeline = m_pipeline;
+    m_pipeline = nullptr;
+    if (pipeline) {
+        GstBus *bus = gst_pipeline_get_bus(GST_PIPELINE(pipeline));
+        if (bus) {
+            gst_bus_set_sync_handler(bus, NULL, NULL, NULL);
+            gst_object_unref(bus);
+        }
+
+        std::thread([pipeline]() {
+            gst_element_set_state(pipeline, GST_STATE_NULL);
+            gst_object_unref(pipeline);
+        }).detach();
+    }
+}

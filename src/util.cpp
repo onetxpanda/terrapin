@@ -121,6 +121,9 @@ void eglCheck(const char *source) {
 
 void print_v4l2_buffer(v4l2_buffer *buf, const char *location) {
     #if defined(QT_DEBUG)
+    if (!buf) {
+        return;
+    }
     std::cerr << "print_v4l2_buffer(v4l2_buffer *buf): " << location << std::endl;
 
     std::cerr << "{ index: " << buf->index << std::endl;
@@ -144,11 +147,9 @@ void print_v4l2_buffer(v4l2_buffer *buf, const char *location) {
         {V4L2_BUF_FLAG_NO_CACHE_INVALIDATE, "V4L2_BUF_FLAG_NO_CACHE_INVALIDATE"},
         {V4L2_BUF_FLAG_NO_CACHE_CLEAN, "V4L2_BUF_FLAG_NO_CACHE_CLEAN"},
         {V4L2_BUF_FLAG_TIMESTAMP_MASK, "V4L2_BUF_FLAG_TIMESTAMP_MASK"},
-        {V4L2_BUF_FLAG_TIMESTAMP_UNKNOWN, "V4L2_BUF_FLAG_TIMESTAMP_UNKNOWN"},
         {V4L2_BUF_FLAG_TIMESTAMP_MONOTONIC, "V4L2_BUF_FLAG_TIMESTAMP_MONOTONIC"},
         {V4L2_BUF_FLAG_TIMESTAMP_COPY, "V4L2_BUF_FLAG_TIMESTAMP_COPY"},
         {V4L2_BUF_FLAG_TSTAMP_SRC_MASK, "V4L2_BUF_FLAG_TSTAMP_SRC_MASK"},
-        {V4L2_BUF_FLAG_TSTAMP_SRC_EOF, "V4L2_BUF_FLAG_TSTAMP_SRC_EOF"},
         {V4L2_BUF_FLAG_TSTAMP_SRC_SOE, "V4L2_BUF_FLAG_TSTAMP_SRC_SOE"},
         {V4L2_BUF_FLAG_LAST, "V4L2_BUF_FLAG_LAST"},
         {V4L2_BUF_FLAG_REQUEST_FD, "V4L2_BUF_FLAG_REQUEST_FD"}
@@ -156,7 +157,7 @@ void print_v4l2_buffer(v4l2_buffer *buf, const char *location) {
 
     std::cerr << "  flags: ";
     for (const auto& [_key, _value] : _v4l2_flag_map) {
-        if ((buf->flags & _key) == _key) {
+        if (_key != 0 && (buf->flags & _key) == _key) {
             std::cerr << " | ";
             std::cerr << _value;
         }
@@ -166,20 +167,22 @@ void print_v4l2_buffer(v4l2_buffer *buf, const char *location) {
     std::cerr << "  sequence: " << buf->sequence << std::endl;
     std::cerr << "  memory: " << buf->memory << std::endl;
 
-    for (uint i = 0; i < buf->length; i++) {
-        std::cerr << "    plane[" << i << "]: {" << std::endl;
+    if (V4L2_TYPE_IS_MULTIPLANAR(buf->type) && buf->m.planes != nullptr) {
+        for (uint i = 0; i < buf->length; i++) {
+            std::cerr << "    plane[" << i << "]: {" << std::endl;
 
-        std::cerr << "        bytesused:" << buf->m.planes[i].bytesused << std::endl;
-        std::cerr << "        length:" << buf->m.planes[i].length << std::endl;
-        std::cerr << "        data_offset:" << buf->m.planes[i].data_offset << std::endl;
-        if (buf->memory == V4L2_MEMORY_MMAP) {
-            std::cerr << "        m.mem_offset:" << buf->m.planes[i].m.mem_offset << std::endl;
-        } else if (buf->memory == V4L2_MEMORY_DMABUF) {
-            std::cerr << "        m.fd:" << buf->m.planes[i].m.fd << std::endl;
-        } else if (buf->memory == V4L2_MEMORY_USERPTR) {
-            std::cerr << "        m.userptr:" << buf->m.planes[i].m.userptr << std::endl;
+            std::cerr << "        bytesused:" << buf->m.planes[i].bytesused << std::endl;
+            std::cerr << "        length:" << buf->m.planes[i].length << std::endl;
+            std::cerr << "        data_offset:" << buf->m.planes[i].data_offset << std::endl;
+            if (buf->memory == V4L2_MEMORY_MMAP) {
+                std::cerr << "        m.mem_offset:" << buf->m.planes[i].m.mem_offset << std::endl;
+            } else if (buf->memory == V4L2_MEMORY_DMABUF) {
+                std::cerr << "        m.fd:" << buf->m.planes[i].m.fd << std::endl;
+            } else if (buf->memory == V4L2_MEMORY_USERPTR) {
+                std::cerr << "        m.userptr:" << buf->m.planes[i].m.userptr << std::endl;
+            }
+            std::cerr << "    }"  << std::endl;
         }
-        std::cerr << "    }"  << std::endl;
     }  
     std::cerr << "}" << std::endl;
     std::cerr << std::endl;

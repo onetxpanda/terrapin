@@ -50,17 +50,16 @@ static void resolve_callback(AvahiServiceResolver* resolver,
                     char *value;
                     size_t size;
                     if (0 == avahi_string_list_get_pair(el, &key, &value, &size)) {
-                        if (value) {
+                        if (key && value) {
                             QString k(key);
 
                             QByteArray data(value, size);
                             QString v(data);
 
-                            avahi_free(key);
-                            avahi_free(value);
-
                             vmap.insert(k, v);
                         }
+                        avahi_free(key);
+                        avahi_free(value);
                     }
                 }
                 el = avahi_string_list_get_next(el);
@@ -122,7 +121,15 @@ static void client_callback(AvahiClient* client,
 
 Avahi::Avahi(QString service, QObject* parent): QObject{parent}, m_service(service) {}
 
-Avahi::~Avahi() {}
+Avahi::~Avahi() {
+    stop();
+}
+
+void Avahi::stop() {
+    if (m_simple_poll) {
+        avahi_simple_poll_quit(m_simple_poll);
+    }
+}
 
 void Avahi::event_loop() {
     int error;
@@ -136,6 +143,8 @@ void Avahi::event_loop() {
 
     if (!m_client) {
         qCritical(avahilogger) << Q_FUNC_INFO << "failed to create client:" << avahi_strerror(error);
+        avahi_simple_poll_free(m_simple_poll);
+        m_simple_poll = nullptr;
         return;
     }
 
@@ -143,6 +152,10 @@ void Avahi::event_loop() {
 
     if (!m_sb) {
         qCritical(avahilogger) << Q_FUNC_INFO << "failed to create service browser:" << avahi_strerror(avahi_client_errno(m_client));
+        avahi_client_free(m_client);
+        m_client = nullptr;
+        avahi_simple_poll_free(m_simple_poll);
+        m_simple_poll = nullptr;
         return;
     }
 
@@ -152,13 +165,16 @@ void Avahi::event_loop() {
 
     if (m_sb) {
         avahi_service_browser_free(m_sb);
+        m_sb = nullptr;
     }
 
     if (m_client) {
         avahi_client_free(m_client);
+        m_client = nullptr;
     }
     
     if (m_simple_poll) {
         avahi_simple_poll_free(m_simple_poll);
+        m_simple_poll = nullptr;
     }
 }

@@ -2,12 +2,30 @@
 
 #include <gst/app/gstappsrc.h>
 
+#include <QCoreApplication>
 #include <QRegularExpression>
 
 #include "util.hpp"
 
 Q_DECLARE_LOGGING_CATEGORY(gststreamoutput)
 Q_LOGGING_CATEGORY(gststreamoutput, "gststreamoutput")
+
+static const char* stringFromGstState(GstState state) {
+    switch (state) {
+        case GST_STATE_VOID_PENDING:
+            return "pending";
+        case GST_STATE_NULL:
+            return "null";
+        case GST_STATE_READY:
+            return "ready";
+        case GST_STATE_PAUSED:
+            return "paused";
+        case GST_STATE_PLAYING:
+            return "playing";
+        default:
+            return "unknown";
+    }
+}
 
 static GstBusSyncReply gst_bus_callback(GstBus *bus, GstMessage *msg, gpointer data)
 {
@@ -18,13 +36,15 @@ static GstBusSyncReply gst_bus_callback(GstBus *bus, GstMessage *msg, gpointer d
     auto t = GST_MESSAGE_TYPE(msg);
 
     switch (t) {
-        case GST_MESSAGE_ERROR: {
-            QString src(GST_OBJECT_NAME(msg->src));
+        case GST_MESSAGE_ERROR:
+        {
+            const char *src_name = (msg->src && GST_OBJECT_NAME(msg->src)) ? GST_OBJECT_NAME(msg->src) : "unknown";
+            QString src(src_name);
 
             GError *err;
             gchar *debug;
             gst_message_parse_error(msg, &err, &debug);
-            //g_print("%s: %s\n", GST_OBJECT_NAME(msg->src), err->message);
+            g_print("%s: %s\n", src_name, err->message);
             g_error_free(err);
             g_free(debug);
             
@@ -36,14 +56,34 @@ static GstBusSyncReply gst_bus_callback(GstBus *bus, GstMessage *msg, gpointer d
              * gstreamer (queue element parameters don't seem to help).
              */
             if (src == "rtmpsink") {
-                //qCritical(gststreamoutput) << "Restarting RTMP connection";
-                Q_ASSERT(that->m_rtmpsink);
-                Q_EMIT that->restart();
+                if (that->beginRestart())
+                {
+                    qCritical(gststreamoutput) << "Restarting RTMP connection";
+                    Q_EMIT that->restart();
+                }
+            }
+
+            if (src == "rtspclientsink")
+            {
+                if (that->beginRestart()) {
+                    //restarting = true;
+                    //qCritical(gststreamoutput) << "Restarting RTSP connection";
+                    //Q_EMIT that->restart();
+                    QMetaObject::invokeMethod(qApp, []() { QCoreApplication::exit(1); }, Qt::QueuedConnection);
+                }
             }
 
             break;
         }
         case GST_MESSAGE_STATE_CHANGED: {
+            GstState old_state, new_state, pending;             
+            gst_message_parse_state_changed(msg, &old_state, &new_state, &pending);
+            //qCritical(gststreamoutput) << "State changed from:" << stringFromGstState(old_state) << " to:" << stringFromGstState(new_state) << ", pending:" << stringFromGstState(pending);
+            if (GST_MESSAGE_SRC(msg) == GST_OBJECT(that->pipeline()) && old_state == GST_STATE_PAUSED && new_state == GST_STATE_PLAYING)
+            {
+                //qCritical(gststreamoutput) << "State changed to playing, unsetting restart flag";
+                that->endRestart();
+            }
             break;
         }
         case GST_MESSAGE_HAVE_CONTEXT: {
@@ -56,17 +96,23 @@ static GstBusSyncReply gst_bus_callback(GstBus *bus, GstMessage *msg, gpointer d
             break;
         }
     }
+    gst_message_unref(msg);
     return GST_BUS_DROP;
 }
 
 
-GstStreamOutput::GstStreamOutput(StreamDestination destination): StreamOutput{destination} {}
+GstStreamOutput::GstStreamOutput(StreamDestination destination, QString configKey, AudioType audioType): 
+StreamOutput{destination}, m_configKey{configKey}, m_audioType{audioType} {}
 
 GstStreamOutput::~GstStreamOutput() {
+    handleStop();
+    cleanupPipeline();
     delete m_settings;
     delete m_elapsed_timer;
-    m_watchdog->stop();
-    delete m_watchdog;
+    if (m_watchdog) {
+        m_watchdog->stop();
+        delete m_watchdog;
+    }
 }
 
 void GstStreamOutput::run()
@@ -74,7 +120,7 @@ void GstStreamOutput::run()
     QObject::connect(this, &GstStreamOutput::start, this, &GstStreamOutput::handleStart);
     QObject::connect(this, &GstStreamOutput::stop, this, &GstStreamOutput::handleStop);
     QObject::connect(this, &GstStreamOutput::restart, this, &GstStreamOutput::handleRestart);
-    
+
     m_settings = new QSettings;
 
     m_elapsed_timer = new QElapsedTimer;
@@ -85,13 +131,21 @@ void GstStreamOutput::run()
     m_watchdog->start(1000);
     QObject::connect(m_watchdog, &QTimer::timeout, this, &GstStreamOutput::watchdog);
 
-    GError* error = nullptr;
+    createPipeline();
+
+    Q_EMIT start();
+}
+
+void GstStreamOutput::createPipeline() {
+    GError *error = nullptr;
     if (!gst_init_check(NULL, NULL, &error))
     {
         qCritical(gststreamoutput) << error->message;
         g_error_free(error);
         throw std::runtime_error("GstStreamOutput::GstStreamOutput(): gst_init_check() failed");
     }
+
+    GstElement *sink;
 
     QString render_pipeline;
     QTextStream render_s(&render_pipeline);
@@ -100,63 +154,74 @@ void GstStreamOutput::run()
     render_s << "video/x-h264,stream-format=(string)byte-stream,alignment=(string)au ! ";
     render_s << "h264parse ! ";
 
+    QString urlKey = QString("%1/%2").arg(m_configKey, "url");
+    //qCritical(gststreamoutput) << "Stream " << " urlKey:" << urlKey;
+    QString url = m_settings->value(urlKey).toString();
+
+    if (url.isEmpty())
+    {
+        qCritical(gststreamoutput) << "Stream section" << m_configKey << " requires a url in:" << m_settings->fileName();
+        return;
+    }
+
+    render_s << "queue name=appsrc max-size-buffers=1 leaky=downstream ! ";
+
     switch (m_destination)
     {
-        case StreamDestination::RTMP:
+    case StreamDestination::RTMP:
+    {
+        if (m_audioType == AudioType::OPUS)
         {
-            QString rtmpURL = m_settings->value("rtmp/url").toString();
-            QString rtmpKey = m_settings->value("rtmp/key").toString();
-
-            if (rtmpKey.isEmpty()) {
-                qCritical(gststreamoutput) << "RTMP stream requires a key, set key in:" << m_settings->fileName();
-                return;
-            }
-
-            render_s << "queue name=yt-in max-size-buffers=1 leaky=downstream ! ";
+            throw std::runtime_error("GstStreamOutput::createPipeline(): flvmux does not support Opus audio");
+        }
+        else if (m_audioType == AudioType::AAC)
+        {
             render_s << "mux. audiotestsrc wave=silence ! ";
-            //render_s << "mux. alsasrc device=hw:2 ! ";
+            // render_s << "mux. alsasrc device=hw:2 ! ";
             render_s << "voaacenc bitrate=128000 ! ";
             render_s << "aacparse ! ";
-            render_s << "mux. flvmux streamable=true name=mux ! ";
-            render_s << "queue ! ";
-            render_s << "rtmpsink name=rtmpsink location=" << rtmpURL << "/" << rtmpKey << " ";
-            
-            break;
         }
-        case StreamDestination::UDPRTP:
+        render_s << "mux. flvmux streamable=true name=mux ! ";
+        render_s << "queue ! ";
+        render_s << "rtmpsink name=rtmpsink location='" << url << " live=1' ";
+
+        break;
+    }
+    case StreamDestination::UDPRTP:
+    {
+        QRegularExpression re("(?<host>[\\.\\-\\w]+):(?<port>[\\d]+)");
+
+        QRegularExpressionMatch match = re.match(url);
+
+        if (!match.hasMatch())
         {
-            QString rtpDestination = m_settings->value("rtp/destination").toString();
-
-            if (rtpDestination.isEmpty()) {
-                qCritical(gststreamoutput) << "RTP stream requires a destination, set URL in:" << m_settings->fileName();
-                return;
-            }
-
-            QRegularExpression re("(?<host>[\\.\\w]+):(?<port>[\\d]+)");
-
-            QRegularExpressionMatch match = re.match(rtpDestination);
-
-            if (match.hasMatch()) {
-                QString host = match.captured("host");
-                QString port = match.captured("port");
-
-                render_s << "queue name=rtp-in max-size-buffers=1 leaky=downstream ! ";
-                render_s << "rtph264pay ! ";
-                render_s << "udpsink host=" << host << " port=" << port << " ";
-            }
-            
-            break;
+            qCritical(gststreamoutput) << "Stream section" << m_configKey << "has invalid UDPRTP url:" << url;
+            return;
         }
-        default:
-        {
-            throw std::runtime_error("H264StreamOutput::H264StreamOutput(): no stream destination set");
-        }
+
+        QString host = match.captured("host");
+        QString port = match.captured("port");
+
+        render_s << "rtph264pay config-interval=1 ! ";
+        render_s << "udpsink host=" << host << " port=" << port << " ";
+
+        break;
+    }
+    default:
+    {
+        throw std::runtime_error("H264StreamOutput::H264StreamOutput(): no stream destination set");
+    }
     }
 
     m_pipeline = gst_parse_launch(render_pipeline.toUtf8(), &error);
     if (error)
     {
         qCritical(gststreamoutput) << error->message;
+        g_error_free(error);
+        if (m_pipeline) {
+            gst_object_unref(m_pipeline);
+            m_pipeline = nullptr;
+        }
         throw std::runtime_error("H264StreamOutput::H264StreamOutput(): failed to parse gstreamer pipeline");
     }
 
@@ -173,16 +238,15 @@ void GstStreamOutput::run()
     g_assert(m_appsrc);
 
     m_rtmpsink = gst_bin_get_by_name(GST_BIN(m_pipeline), "rtmpsink");
+    m_rtspclientsink = gst_bin_get_by_name(GST_BIN(m_pipeline), "rtspclientsink");
 
     g_object_set(G_OBJECT(m_appsrc),
-        "stream-type", (int)GST_APP_STREAM_TYPE_STREAM,
-        "format", GST_FORMAT_TIME,
-        "is-live", true,
-        "block", false,
-        "do-timestamp", true,
-        NULL);
-
-    Q_EMIT start();
+                 "stream-type", (int)GST_APP_STREAM_TYPE_STREAM,
+                 "format", GST_FORMAT_TIME,
+                 "is-live", true,
+                 "block", false,
+                 "do-timestamp", true,
+                 NULL);
 }
 
 void GstStreamOutput::watchdog()
@@ -190,23 +254,96 @@ void GstStreamOutput::watchdog()
     if (m_elapsed_timer->elapsed() >= STREAM_OUTPUT_WATCHDOG_TIMEOUT_SEC * 1000)
     {
         qCritical(gststreamoutput) << "no h264 data received within watchdog timeout";
+        //system("reboot");
     }
 }
 
 void GstStreamOutput::handleStart()
 {
+    qDebug(gststreamoutput) << "starting gstreamer pipeline";
+    if (!m_pipeline) {
+        return;
+    }
     gst_element_set_state(m_pipeline, GST_STATE_PLAYING);
 }
 
 void GstStreamOutput::handleStop()
 {
+    qDebug(gststreamoutput) << "stopping gstreamer pipeline";
+    if (!m_pipeline) {
+        return;
+    }
+
+    GstBus *bus = gst_pipeline_get_bus(GST_PIPELINE(m_pipeline));
+    if (bus) {
+        gst_bus_set_sync_handler(bus, NULL, NULL, NULL);
+        gst_object_unref(bus);
+    }
+
     gst_element_set_state(m_pipeline, GST_STATE_NULL);
+
+    GstStateChangeReturn ret;
+    GstState state;
+    GstState pending;
+
+    ret = gst_element_get_state(m_pipeline, &state, NULL, GST_CLOCK_TIME_NONE);
+    if (ret == GST_STATE_CHANGE_FAILURE)
+    {
+        qDebug(gststreamoutput) << "Pipeline would not stop";
+    }
+    else
+    {
+        qDebug(gststreamoutput) << "Pipeline is now in NULL state";
+    }
 }
 
 void GstStreamOutput::handleRestart()
 {
+    qDebug(gststreamoutput) << "restarting gstreamer pipeline";
     handleStop();
-    handleStart();
+    cleanupPipeline();
+
+    try {
+        createPipeline();
+    } catch (std::exception &e) {
+        qCritical(gststreamoutput) << "Failed to recreate pipeline on restart:" << e.what();
+        endRestart();
+        return;
+    }
+
+    Q_EMIT start();
+}
+
+void GstStreamOutput::cleanupPipeline()
+{
+    qDebug(gststreamoutput) << "cleaning up gstreamer pipeline resources";
+
+    // Unref elements obtained from gst_bin_get_by_name()
+    if (m_appsrc) {
+        gst_object_unref(m_appsrc);
+        m_appsrc = nullptr;
+    }
+
+    if (m_rtmpsink) {
+        gst_object_unref(m_rtmpsink);
+        m_rtmpsink = nullptr;
+    }
+
+    if (m_rtspclientsink) {
+        gst_object_unref(m_rtspclientsink);
+        m_rtspclientsink = nullptr;
+    }
+
+    // Unref the pipeline itself
+    if (m_pipeline) {
+        GstBus *bus = gst_pipeline_get_bus(GST_PIPELINE(m_pipeline));
+        if (bus) {
+            gst_bus_set_sync_handler(bus, NULL, NULL, NULL);
+            gst_object_unref(bus);
+        }
+        gst_object_unref(m_pipeline);
+        m_pipeline = nullptr;
+    }
 }
 
 void GstStreamOutput::h264DataReceived(QByteArray data, struct timeval timestamp)
@@ -271,6 +408,7 @@ void GstStreamOutput::h264DataReceived(QByteArray data, struct timeval timestamp
     ret = gst_app_src_push_buffer(GST_APP_SRC(m_appsrc), buf);
     if (ret != GST_FLOW_OK)
     {
-        throw std::runtime_error("H264StreamOutput::h264DataReceived(): failed to push buffer to appsrc");
+        qWarning(gststreamoutput) << "H264StreamOutput::h264DataReceived(): failed to push buffer to appsrc:" << ret;
+        return;
     }
 }

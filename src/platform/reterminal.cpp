@@ -81,7 +81,7 @@ void ReTerminal::updateLightSensor() {
 
 int ReTerminal::getLux() {
     QFile file(luxSensorKey);
-    if (!file.open(QIODevice::ReadWrite | QIODevice::Text))
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
         return 0;
 
     QTextStream in(&file);
@@ -92,19 +92,27 @@ int ReTerminal::getLux() {
 }
 
 int ReTerminal::getBacklightLevel() {
-    return m_settings.value(backlightLevelKey, DEFAULT_BACKLIGHT_LEVEL).toInt();
+    int level = m_settings.value(backlightLevelKey, DEFAULT_BACKLIGHT_LEVEL).toInt();
+    return level > 0 ? level : DEFAULT_BACKLIGHT_LEVEL;
 }
 
 void ReTerminal::setBacklightLevel(int backlightLevel) {
-    m_settings.setValue(backlightLevelKey, backlightLevel);
+    if (backlightLevel > 0) {
+        m_settings.setValue(backlightLevelKey, backlightLevel);
+        m_settings.setValue(backlightEnabledKey, true);
+        Q_EMIT backlightEnabledChanged();
+    } else {
+        m_settings.setValue(backlightEnabledKey, false);
+        Q_EMIT backlightEnabledChanged();
+    }
 
     QFile file(backlightDeviceKey);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Text))
-        return;
+    if (file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+        QTextStream out(&file);
+        out << backlightLevel;
+    }
 
-    QTextStream out(&file);
-
-    out << backlightLevel;
+    Q_EMIT backlightLevelChanged();
 }
 
 bool ReTerminal::getBacklightEnabled() {
@@ -113,17 +121,18 @@ bool ReTerminal::getBacklightEnabled() {
 
 void ReTerminal::setBacklightEnabled(bool backlightEnabled) {
     m_settings.setValue(backlightEnabledKey, backlightEnabled);
-    
+
     QFile file(backlightDeviceKey);
-    if (!file.open(QIODevice::ReadWrite | QIODevice::Text))
-        return;
+    if (file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+        QTextStream out(&file);
 
-    QTextStream out(&file);
-
-    if (backlightEnabled) {
-        int _backlightLevel = getBacklightLevel();
-        out << _backlightLevel;
-    } else {
-        out << 0;
+        if (backlightEnabled) {
+            int _backlightLevel = getBacklightLevel();
+            out << _backlightLevel;
+        } else {
+            out << 0;
+        }
     }
+
+    Q_EMIT backlightEnabledChanged();
 }

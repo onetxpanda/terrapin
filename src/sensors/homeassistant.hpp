@@ -61,7 +61,7 @@ Q_SIGNALS:
 private:
     Q_DISABLE_COPY(HomeAssistant)
 
-    QTimer* m_watchdog;
+    QTimer* m_watchdog = nullptr;
 
     QUrl getUrl();
     QString getToken();
@@ -73,7 +73,7 @@ private:
     void sendCommand(QVariantMap commandData);
 
 
-    QWebSocket *m_websocket;
+    QWebSocket *m_websocket = nullptr;
     //QThread m_websocket_thread;
 
     long long m_last_ha_request = 0;
@@ -86,6 +86,8 @@ private:
     QString m_version;
     QUuid m_uuid;
     QString m_location_name;
+
+    QStringList m_entities;
 
     QSettings m_settings;
 };

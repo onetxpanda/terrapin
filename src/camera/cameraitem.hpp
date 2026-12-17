@@ -3,6 +3,7 @@
 
 #include <map>
 #include <queue>
+#include <span>
 #include <string>
 #include <optional>
 
@@ -44,10 +45,10 @@ class CameraItem : public QQuickItem {
 
 public:
     enum class ExposureMode {
-        Normal = libcamera::controls::AeExposureModeEnum::ExposureNormal,
-        Short = libcamera::controls::AeExposureModeEnum::ExposureShort,
-        Long = libcamera::controls::AeExposureModeEnum::ExposureLong,
-        Custom = libcamera::controls::AeExposureModeEnum::ExposureCustom
+        Normal = libcamera::controls::AeExposureModeEnum::AeExposureModeNormal,
+        Short = libcamera::controls::AeExposureModeEnum::AeExposureModeShort,
+        Long = libcamera::controls::AeExposureModeEnum::AeExposureModeLong,
+        Custom = libcamera::controls::AeExposureModeEnum::AeExposureModeCustom
     };
 
     Q_ENUM(ExposureMode)
@@ -101,6 +102,7 @@ public:
     Q_PROPERTY(float brightness WRITE setBrightness READ brightness NOTIFY brightnessChanged)
     Q_PROPERTY(ExposureMode aemode WRITE setAEMode READ aemode NOTIFY aemodeChanged)
     Q_PROPERTY(AutoFocusMode afmode WRITE setAFMode READ afmode NOTIFY afmodeChanged)
+    Q_PROPERTY(float lensPosition WRITE setLensPosition READ lensPosition NOTIFY lensPositionChanged)
     Q_PROPERTY(Orientation orientation WRITE setOrientation READ orientation NOTIFY orientationChanged)
 
     Q_INVOKABLE void run();
@@ -117,11 +119,21 @@ public:
 
     Q_INVOKABLE float brightness() const;
 
+
+    Q_INVOKABLE void setLensPosition(float lensPosition);
+
+    Q_INVOKABLE float lensPosition() const;
+
+
     Q_INVOKABLE void setAEMode(ExposureMode mode);
 
     Q_INVOKABLE ExposureMode aemode() const;
 
     Q_INVOKABLE void setAFMode(AutoFocusMode mode);
+
+
+
+
 
     Q_INVOKABLE AutoFocusMode afmode() const;
 
@@ -135,7 +147,7 @@ public:
 
     libcamera::Stream * GetStream(std::string const &name) const;
 
-    std::vector<libcamera::Span<uint8_t>> Mmap(libcamera::FrameBuffer *buffer) const;
+    std::vector<std::span<uint8_t>> Mmap(libcamera::FrameBuffer *buffer) const;
 
 Q_SIGNALS:
     void completedRequest(libcamera::Request *request);
@@ -160,6 +172,7 @@ Q_SIGNALS:
     void afmodeChanged();
     void orientationChanged();
     void onlineChanged();
+    void lensPositionChanged();
 
 public Q_SLOTS:
     void handleCompletedRequest(libcamera::Request *request);
@@ -188,11 +201,12 @@ private:
     std::shared_ptr<libcamera::Camera> m_camera;
     std::unique_ptr<libcamera::CameraConfiguration> m_configuration;
 
-	std::map<libcamera::FrameBuffer *, std::vector<libcamera::Span<uint8_t>>> m_mapped_buffers;
+	std::map<libcamera::FrameBuffer *, std::vector<std::span<uint8_t>>> m_mapped_buffers;
 	std::map<std::string, libcamera::Stream *> m_streams;
 	std::map<libcamera::Stream *, std::vector<std::unique_ptr<libcamera::FrameBuffer>>> m_frame_buffers;
 
     libcamera::Request * m_current_request = nullptr;
+    libcamera::Request * m_next_request = nullptr;
 
     uint64_t m_previous_render_timestamp = 0;
 
@@ -218,9 +232,12 @@ private:
 
     void requestComplete(libcamera::Request *request);
     void queueRequest(libcamera::Request *request);
+    QString settingKey(const char *key) const {
+        return QString("%1_%2").arg(key).arg(m_camera_index);
+    }
     
     // state for the rendernode
-    std::map<int, CameraBuffer> m_buffers;
+    uint64_t m_buffer_generation = 0;
 };
 
 Q_DECLARE_METATYPE(CameraItem::ExposureMode)

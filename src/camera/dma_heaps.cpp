@@ -8,6 +8,8 @@
 #include "dma_heaps.hpp"
 
 #include <array>
+#include <cerrno>
+#include <cstring>
 #include <fcntl.h>
 #include <linux/dma-buf.h>
 #include <linux/dma-heap.h>
@@ -35,7 +37,7 @@ DmaHeap::DmaHeap()
 		int ret = ::open(name, O_RDWR | O_CLOEXEC, 0);
 		if (ret < 0)
 		{
-			std::cerr << "Failed to open " << name << ": " << ret << std::endl;
+			std::cerr << "Failed to open " << name << ": " << strerror(errno) << std::endl;
 			continue;
 		}
 
@@ -55,7 +57,7 @@ libcamera::UniqueFD DmaHeap::alloc(const char *name, std::size_t size) const
 {
 	int ret;
 
-	if (!name)
+	if (!name || !dmaHeapHandle_.isValid())
 		return {};
 
 	struct dma_heap_allocation_data alloc = {};

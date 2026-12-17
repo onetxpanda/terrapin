@@ -8,3 +8,4 @@ StreamOutput::StreamOutput(StreamDestination destination):
     m_destination(destination) {}
 
 StreamOutput::~StreamOutput() {}
+

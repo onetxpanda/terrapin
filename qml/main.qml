@@ -28,11 +28,15 @@ import QtQuick.Shapes 1.15
 
 import Qt.labs.settings 1.0
 
+import org.freedesktop.gstreamer.GLVideoItem 1.0
+
+//import GSTCameraItem 1.0
 import CameraItem 1.0
 import CameraManager 1.0
-import Notify 1.0
 import ReTerminal 1.0
 import RenderStream 1.0
+import Go2RtcClient 1.0
+import MaskManager 1.0
 import SensorTypes 1.0
 import Sensors 1.0
 import OpenWeather 1.0
@@ -45,6 +49,69 @@ ApplicationWindow {
         "",
         "breaking-news",
     ];
+
+    property var enabledLocalCameraIndices: {
+        var list = []
+        if (cameraManager.cameraCount > 0 && settings.localCamera0Enabled) {
+            list.push(0)
+        }
+        if (cameraManager.cameraCount > 1 && settings.localCamera1Enabled) {
+            list.push(1)
+        }
+        return list
+    }
+
+    property var activeLocalCamera: localCameraRepeater.count > 0 ? localCameraRepeater.itemAt(0) : null
+    property int activeCameraIndex: cameraSwitcher.currentIndex
+    property var activeCameras: {
+        var _metaRefresh = go2rtc.filteredStreams
+        var list = []
+        var idx = 0
+        for (var i = 0; i < window.enabledLocalCameraIndices.length; i++) {
+            var camIdx = window.enabledLocalCameraIndices[i]
+            var desc = camIdx < cameraManager.availableCameras.length ? cameraManager.availableCameras[camIdx] : ""
+            list.push({
+                index: idx++,
+                name: "local_" + camIdx,
+                title: "Local Camera " + camIdx,
+                detail: desc.length > 0 ? desc : "Local",
+                kind: "local"
+            })
+        }
+        for (var j = 0; j < go2rtc.activeStreams.length; j++) {
+            var sName = go2rtc.activeStreams[j]
+            list.push({
+                index: idx++,
+                name: go2rtc.groupKeyFor(sName),
+                streamName: sName,
+                title: go2rtc.displayNameFor(sName),
+                detail: go2rtc.detailFor(sName),
+                kind: "remote"
+            })
+        }
+        return list
+    }
+
+    function openMaskEditor(camIndex, camKey, camTitle) {
+        selectCameraIndex(camIndex)
+        settingsPopup.visible = false
+        maskEditor.cameraKey = camKey
+        maskEditor.cameraTitle = camTitle
+        maskEditor.visible = true
+    }
+
+    function selectCameraIndex(idx) {
+        if (cameraSwitcher.count <= 0) {
+            return
+        }
+        if (idx < 0) {
+            idx = 0
+        }
+        if (idx >= cameraSwitcher.count) {
+            idx = cameraSwitcher.count - 1
+        }
+        cameraSwitcher.currentIndex = idx
+    }
 
     function execLater(contextObject, delay, callback, args) {
         var timer = Qt.createQmlObject("import QtQml 2.15; Timer { }", contextObject);
@@ -70,6 +137,8 @@ ApplicationWindow {
         property string lightSwitchEntity: ""
         property string temperatureEntity: ""
         property string humidityEntity: ""
+        property string indoorTemperatureEntity: ""
+        property string indoorHumidityEntity: ""
         property string thermalImageEntity: ""
         property string messageEntity: ""
     }
@@ -84,6 +153,8 @@ ApplicationWindow {
         property string lightAddress: ""
         property string temperatureAddress: ""
         property string humidityAddress: ""
+        property string indoorTemperatureAddress: ""
+        property string indoorHumidityAddress: ""
         property string thermalImageAddress: ""
     }
     
@@ -93,9 +164,10 @@ ApplicationWindow {
         property bool notificationsEnabled: false
         property bool buzzerEnabled: false
         property bool showTimeOverlay: true
-        property var lastSMSSent: 0
         property bool showEnvironmentalOverlay: false
         property bool showStatsOverlay: false
+        property bool localCamera0Enabled: true
+        property bool localCamera1Enabled: true
 
         property var breakingNewsBeginTime: 0
 
@@ -104,6 +176,18 @@ ApplicationWindow {
 
         property int humidityMin: 40
         property int humidityMax: 70
+
+        property int indoorTemperatureMin: 65
+        property int indoorTemperatureMax: 95
+
+        property int indoorHumidityMin: 40
+        property int indoorHumidityMax: 70
+
+        property int outdoorTemperatureMin: 65
+        property int outdoorTemperatureMax: 95
+
+        property int outdoorHumidityMin: 40
+        property int outdoorHumidityMax: 70
 
         property int lightPowerMin: 10
         property int lightPowerMax: 100
@@ -115,19 +199,32 @@ ApplicationWindow {
     CameraManager {
         id: cameraManager
     }
+
+    Go2RtcClient {
+        id: go2rtc
+    }
+
+    MaskManager {
+        id: maskManager
+    }
     
     Component.onCompleted: function() {
         cameraManager.run()
+        go2rtc.run()
         renderStream.run()
         sensors.run()
-        video.restartVideo()
         openWeather.run()
+
+        //kitchenCameraItem.run()
+        //insideBoxCameraItem.run()
+        //yardCameraItem.run()
     }
 
     Timer {
         interval: 100; 
         running: true; 
         repeat: true
+        property bool cleared: false
         onTriggered: {
              var now = (new Date).getTime();
              //if (settings.breakingNewsBeginTime - now >= 3600 * 1000) {
@@ -141,19 +238,20 @@ ApplicationWindow {
                  && sensors.heaterPowerState == SensorTypes.State.Normal
                  //&& sensors.humidifierState == SensorTypes.State.Normal
              ) {
-                    reTerminal.setLed(ReTerminal.Led.StaRed, false);
-                    reTerminal.setLed(ReTerminal.Led.Buzzer, false);
-                    warningOverlay.text = ""
+                    if (!cleared) {
+                        reTerminal.setLed(ReTerminal.Led.StaRed, false);
+                        reTerminal.setLed(ReTerminal.Led.Buzzer, false);
+                        warningOverlay.text = ""
+                        cleared = true
+                    }
+            } else {
+                cleared = false
             }
         }
     }
 
     ReTerminal {
         id: reTerminal
-    }
-
-    Notify {
-        id: notify
     }
 
     OpenWeather {
@@ -168,6 +266,12 @@ ApplicationWindow {
 
         humidityMin: settings.humidityMin
         humidityMax: settings.humidityMax
+
+        indoorTemperatureMin: settings.indoorTemperatureMin
+        indoorTemperatureMax: settings.indoorTemperatureMax
+
+        indoorHumidityMin: settings.indoorHumidityMin
+        indoorHumidityMax: settings.indoorHumidityMax
 
         lightPowerMin: settings.lightPowerMin
         lightPowerMax: settings.lightPowerMax
@@ -186,15 +290,25 @@ ApplicationWindow {
         }
 
         onCurrentCameraChanged: function(currentCamera) {
-            console.log(`Current camera changed: ${sensors.currentCamera}`)
-            if (sensors.currentCamera == "Kitchen") {
-                cameraSwitcher.currentIndex = 0
+            var name = sensors.currentCamera.toLowerCase()
+            var remoteIdx = -1
+            for (var i = 0; i < go2rtc.activeStreams.length; i++) {
+                if (go2rtc.activeStreams[i].toLowerCase() === name) {
+                    remoteIdx = i
+                    break
+                }
+            }
+            if (remoteIdx >= 0) {
+                window.selectCameraIndex(localCameraRepeater.count + remoteIdx)
+            }
+            else if (sensors.currentCamera == "Kitchen") {
+                window.selectCameraIndex(0)
             }
             else if (sensors.currentCamera == "Inside Box") {
-                cameraSwitcher.currentIndex = 1
+                window.selectCameraIndex(1)
             }
             else {
-                cameraSwitcher.currentIndex = 2
+                window.selectCameraIndex(2)
             }
         }
 
@@ -205,7 +319,7 @@ ApplicationWindow {
                     environmentalOverlay.valid = true;
                     break;
                 }
-                case SensorTypes.State.Disconnected:
+                case SensorTypes.Connection.Disconnected:
                 {
                     environmentalOverlay.valid = false;
                     var warningText = "Disconnected";
@@ -238,16 +352,16 @@ ApplicationWindow {
             switch (sensors.heaterPowerState) {
                 case SensorTypes.State.Low:
                 {
-                    var warningText = "Heater power low";
-                    warningOverlay.text = warningText;
-                    reTerminal.setLed(ReTerminal.Led.StaRed, true);
+                    //var warningText = "Heater power low";
+                    //warningOverlay.text = warningText;
+                    //reTerminal.setLed(ReTerminal.Led.StaRed, true);
                     break;
                 }
                 case SensorTypes.State.High:
                 {
-                    var warningText = "Heater power high";
-                    warningOverlay.text = warningText;
-                    reTerminal.setLed(ReTerminal.Led.StaRed, true);
+                    //var warningText = "Heater power high";
+                    //warningOverlay.text = warningText;
+                    //reTerminal.setLed(ReTerminal.Led.StaRed, true);
                     break;
                 }
                 default: {
@@ -261,7 +375,7 @@ ApplicationWindow {
         sequence: "A" // F1
         context: Qt.ApplicationShortcut
         onActivated: {
-            cameraSwitcher.currentIndex = 0
+            window.selectCameraIndex(0)
         }
     }
 
@@ -269,7 +383,9 @@ ApplicationWindow {
         sequence: "S" // F2
         context: Qt.ApplicationShortcut
         onActivated: {
-            cameraSwitcher.currentIndex = 1
+            if (cameraSwitcher.count > 1) {
+                window.selectCameraIndex(1)
+            }
         }
     }
 
@@ -277,8 +393,11 @@ ApplicationWindow {
         sequence: "D" // F3
         context: Qt.ApplicationShortcut
         onActivated: {
-            cameraSwitcher.currentIndex = 2 
-            //settings.showStatsOverlay = !settings.showStatsOverlay;
+            if (cameraSwitcher.count > 2) {
+                window.selectCameraIndex(2)
+            } else if (cameraSwitcher.count > 0) {
+                cameraSwitcher.currentIndex = (cameraSwitcher.currentIndex + 1) % cameraSwitcher.count
+            }
         }
     }
 
@@ -286,12 +405,7 @@ ApplicationWindow {
         sequence: "F" // F4
         context: Qt.ApplicationShortcut
         onActivated: {
-            if (reTerminal.backlightLevel > 0) {
-                reTerminal.backlightLevel = 0;
-            }
-            else {
-                reTerminal.backlightLevel = 255
-            }
+            reTerminal.setBacklightEnabled(!reTerminal.getBacklightEnabled())
         }
     }
 
@@ -317,6 +431,7 @@ ApplicationWindow {
 
     Item {
         id: rootObject
+        objectName: "rootObject"
         width: Screen.width < Screen.height ? window.height : window.width
         height: Screen.width < Screen.height ? window.width : window.height
 
@@ -341,7 +456,7 @@ ApplicationWindow {
             anchors.centerIn: rootObject
             visible: false
             z: 10
-            color: "black"
+            color: "transparent"
 
             SettingsWindow {
                 id: settingsWindow
@@ -353,6 +468,85 @@ ApplicationWindow {
             }
         }
 
+        MaskEditorOverlay {
+            id: maskEditor
+            anchors.fill: parent
+            visible: false
+            z: 15
+
+            onDone: {
+                maskEditor.visible = false
+                settingsPopup.visible = true
+            }
+        }
+
+        Rectangle {
+            id: cameraBadge
+            visible: !settingsPopup.visible && !maskEditor.visible && window.activeCameras.length > 0
+            z: 5
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            anchors.margins: 16
+            radius: 10
+            color: "#CC0D1218"
+            border.color: "#2C3947"
+            border.width: 1
+            implicitWidth: cameraBadgeRow.implicitWidth + 24
+            implicitHeight: cameraBadgeRow.implicitHeight + 14
+
+            RowLayout {
+                id: cameraBadgeRow
+                anchors.centerIn: parent
+                spacing: 10
+
+                Rectangle {
+                    width: 8
+                    height: 8
+                    radius: 4
+                    color: "#4CD4A4"
+                }
+
+                Text {
+                    text: {
+                        var list = window.activeCameras
+                        var idx = cameraSwitcher.currentIndex
+                        return (idx >= 0 && idx < list.length) ? list[idx].title : ""
+                    }
+                    color: "#F0F4F8"
+                    font.pixelSize: 16
+                    font.bold: true
+                }
+
+                Text {
+                    visible: text.length > 0
+                    text: {
+                        var list = window.activeCameras
+                        var idx = cameraSwitcher.currentIndex
+                        return (idx >= 0 && idx < list.length) ? list[idx].detail : ""
+                    }
+                    color: "#98A8B8"
+                    font.pixelSize: 14
+                }
+
+                Text {
+                    visible: window.activeCameras.length > 1
+                    text: (cameraSwitcher.currentIndex + 1) + "/" + window.activeCameras.length
+                    color: "#4CD4A4"
+                    font.pixelSize: 14
+                    font.bold: true
+                }
+            }
+
+            MouseArea {
+                anchors.fill: parent
+                onClicked: {
+                    if (cameraSwitcher.count > 1) {
+                        window.selectCameraIndex((cameraSwitcher.currentIndex + 1) % cameraSwitcher.count)
+                    }
+                }
+            }
+        }
+
         RenderStream {
             id: renderStream
 
@@ -360,6 +554,10 @@ ApplicationWindow {
             height: 1080
 
             layer.enabled: true
+            layer.textureSize: Qt.size(1920, 1080)
+            layer.smooth: true
+            transformOrigin: Item.TopLeft
+            scale: Math.min(rootObject.width / width, rootObject.height / height)
 
             MouseArea {
                 id: renderStreamTapArea
@@ -393,173 +591,63 @@ ApplicationWindow {
 
                 currentIndex: 0
 
-                CameraItem {
-                    id: cameraItem
+                onCurrentIndexChanged: {
+                    renderStream.forceKeyframe()
+                }
 
-                    cameraManager: cameraManager
-                    cameraIndex: 0
-
-                    framerate: 30
-                    aemode: CameraItem.ExposureMode.Normal
-                    afmode: CameraItem.AutoFocusMode.Continuous
-                    orientation: CameraItem.Orientation.Rotate180
-
-                    StatsOverlay {
-                        anchors.bottom: parent.bottom
-                        anchors.bottomMargin: 6
-                        anchors.left: parent.left
-                        anchors.leftMargin: 6
-                        visible: settings.showStatsOverlay
-                        measuredCameraFramerate: parent.measuredFramerate
+                onCountChanged: {
+                    if (count > 0 && currentIndex >= count) {
+                        currentIndex = count - 1
                     }
                 }
 
-                CameraItem {
-                    id: thermalCameraItem
+                Repeater {
+                    id: localCameraRepeater
+                    model: window.enabledLocalCameraIndices
 
-                    cameraManager: cameraManager
-                    cameraIndex: 1
+                    CameraItem {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        cameraManager: cameraManager
+                        cameraIndex: modelData
 
-                    framerate: 25
+                        framerate: modelData === 0 ? 30 : 25
+                        aemode: CameraItem.ExposureMode.Normal
+                        afmode: CameraItem.AutoFocusMode.Manual
+                        lensPosition: 0.5
+                        orientation: modelData === 0 ? CameraItem.Orientation.Rotate180 : CameraItem.Orientation.Rotate0
+                        forceRotate: false
 
-                    orientation: CameraItem.Orientation.Rotate0
-                    forceRotate: false
+                        Component.onCompleted: {
+                            if (cameraManager.cameraCount > cameraIndex) {
+                                run()
+                            }
+                        }
 
-                    StatsOverlay {
-                        anchors.bottom: parent.bottom
-                        anchors.bottomMargin: 6
-                        anchors.left: parent.left
-                        anchors.leftMargin: 6
-                        visible: settings.showStatsOverlay
-                        measuredCameraFramerate: parent.measuredFramerate
+                        PrivacyMaskOverlay {
+                            anchors.fill: parent
+                            cameraKey: "local_" + modelData
+                            peek: maskEditor.visible && maskEditor.cameraKey === ("local_" + modelData) && maskEditor.peek
+                        }
+
+                        StatsOverlay {
+                            anchors.bottom: parent.bottom
+                            anchors.bottomMargin: 6
+                            anchors.left: parent.left
+                            anchors.leftMargin: 6
+                            visible: settings.showStatsOverlay
+                            measuredCameraFramerate: parent.measuredFramerate
+                        }
                     }
                 }
 
-                Video {
-                    id: video
-                    //property string rtsp: "rtsp://localhost:8554/camera"
-                    property string rtsp: "gst-pipeline: rtspsrc location=\"rtsp://localhost:8554/camera\" ! rtph264depay ! avdec_h264 ! autovideosink"
-                    autoPlay: false
-                    function restartVideo() {
-                        video.source = ``;
-                        video.source = `${rtsp}`;
-                        video.seek(0)
-                        video.play()
-                    }
-                    onErrorChanged: {
-                        if (error == MediaPlayer.NoError) {
-                            console.log(`Video.onNoError()`)
-                        }
-                        else if (error == MediaPlayer.ResourceError) {
-                            console.log(`Video.onResourceError()`)
-                        }
-                        else if (error == MediaPlayer.FormatError) {
-                            console.log(`Video.onFormatError()`)
-                        }
-                        else if (error == MediaPlayer.NetworkError) {
-                            console.log(`Video.onNetworkError()`)
-                        }
-                        else if (error == MediaPlayer.AccessDenied) {
-                            console.log(`Video.onAccessDenied()`)
-                        }
-                        else if (error == MediaPlayer.ServiceMissing) {
-                            console.log(`Video.onServiceMissing()`)
-                        }
-                        else {
-                            console.log(`Video.onErrorChanged: ${error}${errorString}`)
-                        }
-                    }
-                    onStatusChanged: {
-                        switch (status) {
-                            case MediaPlayer.NoMedia:
-                                console.log(`Video.onNoMedia()`)
-                                break;
-                            case MediaPlayer.Loading:
-                                console.log(`Video.onLoading()`)
-                                break;
-                            case MediaPlayer.Buffered:
-                                console.log(`Video.onBuffered()`)
-                                break;
-                            case MediaPlayer.UnknownStatus:
-                                console.log(`Video.onUnknownStatus()`)
-                                break;
-                            case MediaPlayer.Loaded:
-                                console.log(`Video.onLoaded()`)
-                                break;
-                            case MediaPlayer.Buffering:
-                                console.log(`Video.onBuffering()`)
-                                break;
-                            case MediaPlayer.Stalled:
-                                console.log(`Video.onStalled()`)
-                                break;
-                            case MediaPlayer.EndOfMedia:
-                                console.log(`Video.onEndOfMedia()`)
-                                break;
-                            case MediaPlayer.InvalidMedia:
-                                console.log(`Video.onInvalidMedia()`)
-                                break;
-                            default:
-                                console.log(`Video.onStatusChanged: ${status}`)
-                                break;  
-                        }
-                    }
-                    onPlaying: {
-                        console.log(`Video.onPlaying()`)
-                    }
-                    onStopped: {
-                        console.log(`Video.onStopped()`)
-                        execLater(video, 5000, function() {
-                            console.log(`Restarting video stream`);
-                            video.restartVideo();
-                        });
-                    }
+                Repeater {
+                    id: remoteStreamRepeater
+                    model: go2rtc.activeStreams
 
-                    Shape {
-                        id: leftBlock
-                        anchors.fill: video
-                        
-                        ShapePath {
-                            fillColor: "black"
-                            strokeColor: "black"
-                            strokeWidth: 0
-                            
-                            // Starting from top-left corner and going clockwise
-                            startX: 0
-                            startY: 0
-
-                            // Top right corner
-                            PathLine { x: video.width; y: 0 }
-
-                            // Bottom right corner
-                            PathLine { x: video.width; y: video.height }
-
-                            // Right side of bottom fence
-                            PathLine { x: video.width - 500; y: video.height }
-
-                            // Bend of right canopy leg
-                            PathLine { x: video.width - 636; y: video.height / 2 }
-
-                            // Top right of right canopy leg
-                            PathLine { x: video.width - 672; y: (video.height / 4) - 12 }
-                            
-                            // Middle of canopy peak
-                            PathLine { x: (video.width / 2) - 24 ; y: 112 }
-
-                            // Top left of left canopy leg
-                            PathLine { x: 664; y: (video.height / 4) - 12 }
-
-                             // Bend of left canopy leg
-                            PathLine { x: 636; y: video.height / 2 }
-                            
-                            // Left side of bottom fence
-                            PathLine { x: 380; y: video.height }
-                            
-                            // Bottom left corner
-                            PathLine { x: 0; y: video.height }
-                            
-                            // Back to start to close the shape
-                            PathLine { x: 0; y: 0 }
-                        }
+                    RemoteStreamView {
+                        streamName: modelData
+                        isActive: cameraSwitcher.currentIndex === (localCameraRepeater.count + index)
                     }
                 }
             }
@@ -623,8 +711,10 @@ ApplicationWindow {
                     showLight: cameraSwitcher.currentIndex == 0
 
                     temperature: {
-                        if (cameraSwitcher.currentIndex == 0 ||
-                            cameraSwitcher.currentIndex == 1) {
+                        if (cameraSwitcher.currentIndex == 0) {
+                            return sensors.indoorTemperature.toFixed(0)
+                        }
+                        else if (cameraSwitcher.currentIndex == 1) {
                             return sensors.temperature.toFixed(0)
                         }
                         else {
@@ -632,8 +722,10 @@ ApplicationWindow {
                         }
                     }
                     humidity: {
-                        if (cameraSwitcher.currentIndex == 0 ||
-                            cameraSwitcher.currentIndex == 1) {
+                        if (cameraSwitcher.currentIndex == 0) {
+                            return sensors.indoorHumidity.toFixed(0)
+                        }
+                        else if (cameraSwitcher.currentIndex == 1) {
                             return sensors.humidity.toFixed(0)
                         }
                         else {
@@ -642,8 +734,10 @@ ApplicationWindow {
                     }
 
                     temperatureState: {
-                        if (cameraSwitcher.currentIndex == 0 ||
-                            cameraSwitcher.currentIndex == 1) {
+                        if (cameraSwitcher.currentIndex == 0) {
+                            return sensors.indoorTemperatureState
+                        }
+                        else if (cameraSwitcher.currentIndex == 1) {
                             return sensors.temperatureState
                         }
                         else {
@@ -651,8 +745,10 @@ ApplicationWindow {
                         }
                     }
                     humidityState: {
-                        if (cameraSwitcher.currentIndex == 0 ||
-                            cameraSwitcher.currentIndex == 1) {
+                        if (cameraSwitcher.currentIndex == 0) {
+                            return sensors.indoorHumidityState
+                        }
+                        else if (cameraSwitcher.currentIndex == 1) {
                             return sensors.humidityState
                         }
                         else {

@@ -1,0 +1,124 @@
+import QtQuick 2.15
+import QtQuick.Layouts 1.15
+
+import org.freedesktop.gstreamer.GLVideoItem 1.0
+import GSTCameraItem 1.0
+
+Item {
+    id: _root
+    Layout.fillWidth: true
+    Layout.fillHeight: true
+
+    property string streamName: ""
+    property bool isActive: false
+    property bool restarting: false
+    property string currentPipeline: ""
+
+    function startStream() {
+        if (!isActive || streamName.length === 0) {
+            return
+        }
+        restarting = true
+        restartTimer.stop()
+        currentPipeline = go2rtc.rtspPipelineFor(streamName)
+        _player.pipelineDescription = currentPipeline
+        _player.start()
+        restarting = false
+    }
+
+    function stopStream() {
+        restarting = true
+        restartTimer.stop()
+        _player.stop()
+        currentPipeline = ""
+        restarting = false
+    }
+
+    Connections {
+        target: go2rtc
+        function onCameraGroupsChanged() {
+            if (_root.isActive && !_root.restarting && _root.streamName.length > 0) {
+                var desired = go2rtc.rtspPipelineFor(_root.streamName)
+                if (desired !== _root.currentPipeline) {
+                    _root.startStream()
+                }
+            }
+        }
+    }
+
+    onIsActiveChanged: {
+        if (isActive) {
+            startStream()
+        } else {
+            stopStream()
+        }
+    }
+
+    onStreamNameChanged: {
+        if (isActive) {
+            startStream()
+        }
+    }
+
+    Component.onCompleted: {
+        if (isActive) {
+            startStream()
+        }
+    }
+
+    Component.onDestruction: {
+        stopStream()
+    }
+
+    Timer {
+        id: restartTimer
+        interval: 5000
+        repeat: false
+        onTriggered: {
+            if (_root.isActive) {
+                console.log(`Restarting remote stream: ${_root.streamName}`)
+                _root.startStream()
+            }
+        }
+    }
+
+    Rectangle {
+        anchors.fill: parent
+        color: "black"
+    }
+
+    GstGLVideoItem {
+        id: _video
+        anchors.fill: parent
+    }
+
+    GSTCameraItem {
+        id: _player
+        videoItem: _video
+
+        onStreamError: function(message) {
+            console.log(`RemoteStreamView(${_root.streamName}) error: ${message}`)
+            if (_root.isActive && !_root.restarting) {
+                restartTimer.restart()
+            }
+        }
+
+        onStreamEos: {
+            if (_root.isActive && !_root.restarting) {
+                restartTimer.restart()
+            }
+        }
+
+        onPlayingChanged: {
+            if (playing) {
+                restartTimer.stop()
+            }
+        }
+    }
+
+    PrivacyMaskOverlay {
+        anchors.fill: parent
+        cameraKey: go2rtc.groupKeyFor(_root.streamName)
+        peek: maskEditor.visible && maskEditor.cameraKey === go2rtc.groupKeyFor(_root.streamName) && maskEditor.peek
+    }
+}

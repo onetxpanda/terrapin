@@ -51,6 +51,14 @@ public:
     Q_PROPERTY(int humidityMin MEMBER m_humidity_min NOTIFY humidityMinChanged)
     Q_PROPERTY(int humidityMax MEMBER m_humidity_max NOTIFY humidityMaxChanged)
 
+    Q_PROPERTY(int indoorTemperature MEMBER m_indoor_temperature NOTIFY indoorTemperatureChanged)
+    Q_PROPERTY(int indoorTemperatureMin MEMBER m_indoor_temperature_min NOTIFY indoorTemperatureMinChanged)
+    Q_PROPERTY(int indoorTemperatureMax MEMBER m_indoor_temperature_max NOTIFY indoorTemperatureMaxChanged)
+
+    Q_PROPERTY(int indoorHumidity MEMBER m_indoor_humidity NOTIFY indoorHumidityChanged)
+    Q_PROPERTY(int indoorHumidityMin MEMBER m_indoor_humidity_min NOTIFY indoorHumidityMinChanged)
+    Q_PROPERTY(int indoorHumidityMax MEMBER m_indoor_humidity_max NOTIFY indoorHumidityMaxChanged)
+
     Q_PROPERTY(bool lightSwitch MEMBER m_light_switch NOTIFY lightSwitchChanged)
     Q_PROPERTY(int lightPower MEMBER m_light_power NOTIFY lightPowerChanged)
     Q_PROPERTY(int lightPowerMin MEMBER m_light_power_min NOTIFY lightPowerMinChanged)
@@ -73,6 +81,8 @@ public:
     Q_PROPERTY(SensorTypes::State lightPowerState MEMBER m_lightPowerState NOTIFY lightPowerStateChanged)
     Q_PROPERTY(SensorTypes::State temperatureState MEMBER m_temperatureState NOTIFY temperatureStateChanged)
     Q_PROPERTY(SensorTypes::State humidityState MEMBER m_humidityState NOTIFY humidityStateChanged)
+    Q_PROPERTY(SensorTypes::State indoorTemperatureState MEMBER m_indoorTemperatureState NOTIFY indoorTemperatureStateChanged)
+    Q_PROPERTY(SensorTypes::State indoorHumidityState MEMBER m_indoorHumidityState NOTIFY indoorHumidityStateChanged)
     Q_PROPERTY(SensorTypes::State messageState MEMBER m_messageState NOTIFY messageStateChanged)
     Q_PROPERTY(SensorTypes::State humidifierState MEMBER m_humidifierState NOTIFY humidifierStateChanged)
 
@@ -97,6 +107,14 @@ Q_SIGNALS:
     void humidityMinChanged();
     void humidityMaxChanged();
 
+    void indoorTemperatureChanged();
+    void indoorTemperatureMinChanged();
+    void indoorTemperatureMaxChanged();
+
+    void indoorHumidityChanged();
+    void indoorHumidityMinChanged();
+    void indoorHumidityMaxChanged();
+
     void lightSwitchChanged();
     void lightPowerChanged();
     void lightPowerMinChanged();
@@ -113,6 +131,8 @@ Q_SIGNALS:
     void lightPowerStateChanged();
     void temperatureStateChanged();
     void humidityStateChanged();
+    void indoorTemperatureStateChanged();
+    void indoorHumidityStateChanged();
     void messageStateChanged();
     void humidifierStateChanged();
     void cameraStateChanged();
@@ -139,14 +159,14 @@ private:
     QTimer m_state_check_timer;
 
 #if defined(USE_BLE_BRIDGE)
-    BLEBridge *m_ble_bridge;
+    BLEBridge *m_ble_bridge = nullptr;
     QThread m_ble_bridge_thread;
 #endif
 
-    HomeAssistant *m_home_assistant;
+    HomeAssistant *m_home_assistant = nullptr;
     QThread m_home_assistant_thread;
 
-    Avahi *m_avahi;
+    Avahi *m_avahi = nullptr;
     QThread m_avahi_thread;
 
     QStringList m_home_assistant_entities;
@@ -159,6 +179,14 @@ private:
     int m_humidity = 0;
     int m_humidity_min = 0;
     int m_humidity_max = 0;
+
+    int m_indoor_temperature = 0;
+    int m_indoor_temperature_min = 0;
+    int m_indoor_temperature_max = 0;
+
+    int m_indoor_humidity = 0;
+    int m_indoor_humidity_min = 0;
+    int m_indoor_humidity_max = 0;
 
     bool m_light_switch = false;
     int m_light_power = 0;
@@ -180,6 +208,8 @@ private:
     QDateTime m_lastLightPowerUpdate;
     QDateTime m_lastTemperatureUpdate;
     QDateTime m_lastHumidityUpdate;
+    QDateTime m_lastIndoorTemperatureUpdate;
+    QDateTime m_lastIndoorHumidityUpdate;
     QDateTime m_lastMessageUpdate;
     QDateTime m_lastHumidifierUpdate;
     QDateTime m_lastCameraUpdate;
@@ -190,6 +220,8 @@ private:
     SensorTypes::State m_lightPowerState = SensorTypes::State::Unknown;
     SensorTypes::State m_temperatureState = SensorTypes::State::Unknown;
     SensorTypes::State m_humidityState = SensorTypes::State::Unknown;
+    SensorTypes::State m_indoorTemperatureState = SensorTypes::State::Unknown;
+    SensorTypes::State m_indoorHumidityState = SensorTypes::State::Unknown;
     SensorTypes::State m_messageState = SensorTypes::State::Unknown;
     SensorTypes::State m_humidifierState = SensorTypes::State::Unknown;
     SensorTypes::State m_cameraState = SensorTypes::State::Unknown;

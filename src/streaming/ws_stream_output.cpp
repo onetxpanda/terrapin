@@ -10,25 +10,28 @@ Q_LOGGING_CATEGORY(wsstreamoutput, "wsstreamoutput")
 
 WSStreamOutput::WSStreamOutput(StreamDestination destination): 
     StreamOutput{destination}, 
-    m_pWebSocketServer(new QWebSocketServer(QStringLiteral("H264 WebSocket Server"),
-                                            QWebSocketServer::NonSecureMode, this))
+    m_pWebSocketServer(nullptr)
 {
-    if (m_pWebSocketServer->listen(QHostAddress::Any, 8081))
-    {
-        QObject::connect(m_pWebSocketServer, &QWebSocketServer::newConnection, this, &WSStreamOutput::onNewConnection);
-        QObject::connect(m_pWebSocketServer, &QWebSocketServer::closed, this, &WSStreamOutput::handleClosed);
-    }
 }
 
 WSStreamOutput::~WSStreamOutput()
 {
     delete m_settings;
     delete m_elapsed_timer;
-    m_watchdog->stop();
-    delete m_watchdog;
+    if (m_watchdog) {
+        m_watchdog->stop();
+        delete m_watchdog;
+    }
 
-    m_pWebSocketServer->close();
-    qDeleteAll(m_clients.begin(), m_clients.end());
+    if (m_pWebSocketServer) {
+        m_pWebSocketServer->close();
+    }
+    auto clients = m_clients;
+    m_clients.clear();
+    for (auto client : clients) {
+        client->disconnect(this);
+        delete client;
+    }
 }
 
 void WSStreamOutput::run()
@@ -48,6 +51,14 @@ void WSStreamOutput::run()
     QObject::connect(m_watchdog, &QTimer::timeout, this, &WSStreamOutput::watchdog);
     
     QString listenURL = m_settings->value("ws/listenURL", "0.0.0.0").toString();
+
+    m_pWebSocketServer = new QWebSocketServer(QStringLiteral("H264 WebSocket Server"),
+                                              QWebSocketServer::NonSecureMode, this);
+    if (m_pWebSocketServer->listen(QHostAddress(listenURL), 8081))
+    {
+        QObject::connect(m_pWebSocketServer, &QWebSocketServer::newConnection, this, &WSStreamOutput::onNewConnection);
+        QObject::connect(m_pWebSocketServer, &QWebSocketServer::closed, this, &WSStreamOutput::handleClosed);
+    }
 
     Q_EMIT start();
 }
@@ -84,7 +95,8 @@ void WSStreamOutput::h264DataReceived(QByteArray data, struct timeval timestamp)
 {
     m_elapsed_timer->start();
 
-    for (auto client : m_clients) {
+    const auto clients = m_clients;
+    for (auto client : clients) {
         client->sendBinaryMessage(data);
     }
 }
@@ -92,6 +104,9 @@ void WSStreamOutput::h264DataReceived(QByteArray data, struct timeval timestamp)
 void WSStreamOutput::onNewConnection()
 {
     QWebSocket *pSocket = m_pWebSocketServer->nextPendingConnection();
+    if (!pSocket) {
+        return;
+    }
 
     connect(pSocket, &QWebSocket::textMessageReceived, this, &WSStreamOutput::processTextMessage);
     connect(pSocket, &QWebSocket::binaryMessageReceived, this, &WSStreamOutput::processBinaryMessage);

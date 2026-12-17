@@ -3,6 +3,10 @@
 #ifndef BLEBRIDGE_H
 #define BLEBRIDGE_H
 
+#include <atomic>
+#include <memory>
+#include <thread>
+
 #include <QObject>
 #include <QVariantMap>
 #include <QThread>
@@ -17,6 +21,11 @@ class BLEBridge : public QObject
 {
     Q_OBJECT
 public:
+    struct CallbackContext {
+        BLEBridge *bridge = nullptr;
+        std::atomic<bool> alive{true};
+    };
+
     explicit BLEBridge(QObject *parent = nullptr);
     ~BLEBridge();
 
@@ -32,6 +41,8 @@ Q_SIGNALS:
 
 private:
     Q_DISABLE_COPY(BLEBridge)
+
+    std::shared_ptr<CallbackContext> m_ctx;
 
     friend class Sensors;
 };

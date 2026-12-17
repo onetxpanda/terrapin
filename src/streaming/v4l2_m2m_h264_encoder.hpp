@@ -27,7 +27,7 @@ public:
     int get_plane_pitch();
 
     DMABufBuffer get_render_buffer();
-    void queue_render_buffer(DMABufBuffer buffer);
+    void queue_render_buffer(DMABufBuffer &buffer);
 
     /*
      * A list of memory addresses where the h264 output buffers have been MMAP'd into 
@@ -49,8 +49,9 @@ private:
 
     int m_v4l2_h264_encoder = -1;
 
-    int m_dmabuf[10] = { 0 };
-    void *m_offsets[10] = { nullptr };
+    std::vector<int> m_dmabuf;
+    std::vector<void *> m_offsets;
+    std::vector<size_t> m_offset_lengths;
 
     int m_frame_width = 0;
     int m_frame_height = 0;
@@ -66,8 +67,8 @@ private:
      * likely not necessary to use MRT but it works well and the buffer limit
      * isn't an issue in practice.
      */
-    uint8_t m_v4l2_output_buffer_count = 10;
-    uint8_t m_v4l2_capture_buffer_count = 10;
+    uint8_t m_v4l2_output_buffer_count = 5;
+    uint8_t m_v4l2_capture_buffer_count = 5;
 
     int m_framerate = 0;
     int m_bitrate = 0;
@@ -89,6 +90,7 @@ private:
     void set_profile(int profile);
     void set_level(int level);
     void set_bitrate(int bitrate);
+    void set_gop_size(int gop_size);
     void set_i_period(int period);
     void set_min_qp(int min_qp);
     void set_max_qp(int max_qp);

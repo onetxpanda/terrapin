@@ -28,6 +28,12 @@ Q_LOGGING_CATEGORY(cameraitem, "cameraitem")
 //Rec709/Rec709/Rec601/Limited
 
 static void getColorSpaceInfo(std::optional<libcamera::ColorSpace> const &cs, EGLint &encoding, EGLint &range) {
+    encoding = EGL_ITU_REC601_EXT;
+    range = EGL_YUV_NARROW_RANGE_EXT;
+
+    if (!cs.has_value()) {
+        return;
+    }
 
     if (cs.value().primaries == libcamera::ColorSpace::Primaries::Rec709 &&
         cs.value().transferFunction == libcamera::ColorSpace::TransferFunction::Srgb &&
@@ -105,12 +111,24 @@ void CameraItem::watchdog() {
 }
 
 void CameraItem::setCameraManager(CameraManager *cameraManager) {
+    if (m_cameraManager == cameraManager) {
+        return;
+    }
+    if (m_cameraManager) {
+        QObject::disconnect(m_cameraManager, &CameraManager::ready, this, &CameraItem::run);
+        QObject::disconnect(m_cameraManager, &CameraManager::added, this, &CameraItem::cameraAdded);
+        QObject::disconnect(m_cameraManager, &CameraManager::removed, this, &CameraItem::cameraRemoved);
+    }
+
     m_cameraManager = cameraManager;
 
-    QObject::connect(m_cameraManager, &CameraManager::ready, this, &CameraItem::run);
-    QObject::connect(m_cameraManager, &CameraManager::added, this, &CameraItem::cameraAdded);
-    QObject::connect(m_cameraManager, &CameraManager::removed, this, &CameraItem::cameraRemoved);
+    if (m_cameraManager) {
+        QObject::connect(m_cameraManager, &CameraManager::ready, this, &CameraItem::run);
+        QObject::connect(m_cameraManager, &CameraManager::added, this, &CameraItem::cameraAdded);
+        QObject::connect(m_cameraManager, &CameraManager::removed, this, &CameraItem::cameraRemoved);
+    }
 
+    Q_EMIT cameraManagerChanged();
 }
 
 CameraManager* CameraItem::cameraManager() {
@@ -118,13 +136,13 @@ CameraManager* CameraItem::cameraManager() {
 }
 
 void CameraItem::cameraAdded(std::shared_ptr<libcamera::Camera> camera) {
-    if (camera->id() == m_camera->id()) {
+    if (camera && m_camera && camera->id() == m_camera->id()) {
         //qDebug(cameraitem) << Q_FUNC_INFO << "camera re-added!";
     }
 }
 
 void CameraItem::cameraRemoved(std::shared_ptr<libcamera::Camera> camera) {
-    if (camera->id() == m_camera->id()) {
+    if (camera && m_camera && camera->id() == m_camera->id()) {
         //qDebug(cameraitem) << Q_FUNC_INFO << "camera removed!";
     }
 }
@@ -133,6 +151,10 @@ void CameraItem::run() {
     if (!m_cameraManager) {
         qDebug(cameraitem) << Q_FUNC_INFO << "no camera manager available";
         return;
+    }
+
+    if (m_camera) {
+        stop();
     }
 
     try {
@@ -230,7 +252,10 @@ void CameraItem::run() {
 
                 fb.push_back(std::make_unique<libcamera::FrameBuffer>(plane));
                 void *memory = mmap(NULL, config.frameSize, PROT_READ | PROT_WRITE, MAP_SHARED, plane[0].fd.get(), 0);
-                m_mapped_buffers[fb.back().get()].push_back(libcamera::Span<uint8_t>(static_cast<uint8_t *>(memory), config.frameSize));
+                if (memory == MAP_FAILED) {
+                    throw std::runtime_error("failed to mmap capture buffer");
+                }
+                m_mapped_buffers[fb.back().get()].push_back(std::span<uint8_t>(static_cast<uint8_t *>(memory), config.frameSize));
             }
 
             m_frame_buffers[stream] = std::move(fb);
@@ -283,7 +308,9 @@ finish:
         
         m_camera->requestCompleted.connect(this, &CameraItem::requestComplete);
 
-        m_camera->start(&m_controls);
+        if (m_camera->start(&m_controls) < 0) {
+            throw std::runtime_error("failed to start camera");
+        }
 
         for (std::unique_ptr<libcamera::Request> &request : m_requests) {
             if (m_camera->queueRequest(request.get()) < 0) {
@@ -296,6 +323,7 @@ finish:
 
     } catch (std::exception &e) {
         qDebug(cameraitem) << Q_FUNC_INFO << e.what();
+        stop();
     }
 }
 
@@ -320,30 +348,42 @@ void CameraItem::stop() {
             // todo: should the remaining steps below still be allowed to run if the camera was
             // not running or disconnected?
             qDebug(cameraitem) << Q_FUNC_INFO << "failed to stop camera";
-            return;
         }
         
         m_camera->requestCompleted.disconnect(this, &CameraItem::requestComplete);
-        
+
+        m_current_request = nullptr;
+        m_next_request = nullptr;
         m_requests.clear();
+        m_streams.clear();
+        m_configuration.reset();
         
         m_camera->release();
 
         m_camera.reset();
 
         m_frame_buffers.clear();
+        m_buffer_generation++;
     }
+
+    for (auto &kv : m_mapped_buffers) {
+        for (auto &span : kv.second) {
+            munmap(span.data(), span.size());
+        }
+    }
+    m_mapped_buffers.clear();
 }
 
 void CameraItem::setHDR(bool enabled) {    
-    m_settings.setValue(CameraHDRKey, enabled);
+    m_settings.setValue(settingKey(CameraHDRKey), enabled);
     //qDebug() << Q_FUNC_INFO << enabled;
 
     m_controls.set(libcamera::controls::HdrMode, enabled ? libcamera::controls::HdrModeSingleExposure : libcamera::controls::HdrModeOff);
+    Q_EMIT hdrChanged();
 }
 
 int CameraItem::hdr() const {    
-    return m_settings.value(CameraHDRKey, LIBCAMERA_DEFAULT_HDR).toBool();
+    return m_settings.value(settingKey(CameraHDRKey), LIBCAMERA_DEFAULT_HDR).toBool();
 }
 
 void CameraItem::setFramerate(int framerate) {
@@ -357,14 +397,16 @@ void CameraItem::setFramerate(int framerate) {
     // value is in microseconds
     int64_t frame_time = 1e6 / framerate;
     //qDebug(cameraitem) << Q_FUNC_INFO << framerate << ", interval:" << frame_time;
-    m_settings.setValue(CameraFramerateKey, framerate);
-    m_controls.set(libcamera::controls::FrameDurationLimits, libcamera::Span<const int64_t, 2>({frame_time, frame_time}));
+    m_settings.setValue(settingKey(CameraFramerateKey), framerate);
+    const int64_t frame_limits[2] = {frame_time, frame_time};
+    m_controls.set(libcamera::controls::FrameDurationLimits, std::span<const int64_t, 2>(frame_limits));
     m_controls.set(libcamera::controls::ExposureTime, frame_time);
     //m_controls.set(libcamera::controls::AnalogueGain, 10);
+    Q_EMIT framerateChanged();
 }
 
 int CameraItem::framerate() const {
-    return m_settings.value(CameraFramerateKey, LIBCAMERA_DEFAULT_FRAMERATE).toInt();
+    return m_settings.value(settingKey(CameraFramerateKey), LIBCAMERA_DEFAULT_FRAMERATE).toInt();
 }
 
 void CameraItem::setBrightness(float brightness) {
@@ -376,53 +418,82 @@ void CameraItem::setBrightness(float brightness) {
     if (brightness > 1.0) {
         brightness = 1.0;
     }
-    m_settings.setValue(CameraBrightnessKey, brightness);
+    m_settings.setValue(settingKey(CameraBrightnessKey), brightness);
     m_controls.set(libcamera::controls::Brightness, brightness);
+    Q_EMIT brightnessChanged();
 }
 
 float CameraItem::brightness() const {    
-    return m_settings.value(CameraBrightnessKey, LIBCAMERA_DEFAULT_BRIGHTNESS).toFloat();
+    return m_settings.value(settingKey(CameraBrightnessKey), LIBCAMERA_DEFAULT_BRIGHTNESS).toFloat();
+}
+
+
+void CameraItem::setLensPosition(float lensPosition) {
+    if (lensPosition < 0.0) {
+        lensPosition = 0.0;
+    }
+
+    if (lensPosition > 1.0) {
+        lensPosition = 1.0;
+    }
+
+    m_settings.setValue(settingKey(CameraLensPositionKey), lensPosition);
+    m_controls.set(libcamera::controls::LensPosition, lensPosition);
+    Q_EMIT lensPositionChanged();
+}
+
+float CameraItem::lensPosition() const {
+    return m_settings.value(settingKey(CameraLensPositionKey), 1.0).toFloat();
 }
 
 void CameraItem::setAEMode(CameraItem::ExposureMode mode) {
     //qDebug(cameraitem) << Q_FUNC_INFO << mode;
 
     auto _mode = static_cast<std::underlying_type<ExposureMode>::type>(mode);
-    m_settings.setValue(CameraAEModeKey, _mode);
+    m_settings.setValue(settingKey(CameraAEModeKey), _mode);
     m_controls.set(libcamera::controls::AeExposureMode, _mode);
+    Q_EMIT aemodeChanged();
 }
 
 CameraItem::ExposureMode CameraItem::aemode() const {    
     auto defaultMode = CameraItem::ExposureMode::Normal;
-    auto stored = m_settings.value(CameraAEModeKey, static_cast<std::underlying_type<ExposureMode>::type>(defaultMode)).toInt();
+    auto stored = m_settings.value(settingKey(CameraAEModeKey), static_cast<std::underlying_type<ExposureMode>::type>(defaultMode)).toInt();
     return static_cast<CameraItem::ExposureMode>(stored);
 }
+
 
 void CameraItem::setAFMode(CameraItem::AutoFocusMode mode) {    
     //qDebug(cameraitem) << Q_FUNC_INFO << mode;
 
     auto _mode = static_cast<std::underlying_type<AutoFocusMode>::type>(mode);
-    m_settings.setValue(CameraAFModeKey, _mode);
+    m_settings.setValue(settingKey(CameraAFModeKey), _mode);
     m_controls.set(libcamera::controls::AfMode, _mode);
+    Q_EMIT afmodeChanged();
 }
 
 CameraItem::AutoFocusMode CameraItem::afmode() const {    
     auto defaultMode = CameraItem::AutoFocusMode::Continuous;
-    auto stored = m_settings.value(CameraAFModeKey, static_cast<std::underlying_type<AutoFocusMode>::type>(defaultMode)).toInt();
+    auto stored = m_settings.value(settingKey(CameraAFModeKey), static_cast<std::underlying_type<AutoFocusMode>::type>(defaultMode)).toInt();
     return static_cast<CameraItem::AutoFocusMode>(stored);
 }
+
+
+
+
+
 
 void CameraItem::setOrientation(CameraItem::Orientation orientation) {    
     //qDebug(cameraitem) << Q_FUNC_INFO << orientation;
     m_orientation = orientation;
 
     auto _orientation = static_cast<int>(m_orientation);
-    m_settings.setValue(CameraOrientationKey, _orientation);
+    m_settings.setValue(settingKey(CameraOrientationKey), _orientation);
+    Q_EMIT orientationChanged();
 }
 
 CameraItem::Orientation CameraItem::orientation() const {    
     auto defaultOrientation = CameraItem::Orientation::Rotate0;
-    auto stored = m_settings.value(CameraOrientationKey, static_cast<int>(defaultOrientation));
+    auto stored = m_settings.value(settingKey(CameraOrientationKey), static_cast<int>(defaultOrientation));
     return static_cast<CameraItem::Orientation>(stored.toInt());
 }
 
@@ -434,7 +505,7 @@ libcamera::Stream* CameraItem::GetStream(std::string const &name) const {
     return it->second;
 }
 
-std::vector<libcamera::Span<uint8_t>> CameraItem::Mmap(libcamera::FrameBuffer *buffer) const {
+std::vector<std::span<uint8_t>> CameraItem::Mmap(libcamera::FrameBuffer *buffer) const {
     auto item = m_mapped_buffers.find(buffer);
     if (item == m_mapped_buffers.end()) {
         return {};
@@ -463,7 +534,7 @@ QSGNode *CameraItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *upda
         
             LibcameraGLRenderNode *libcamera_gl_render_node = static_cast<LibcameraGLRenderNode*>(oldNode);
         
-            libcamera_gl_render_node->sync(this, m_contentRect);
+            libcamera_gl_render_node->sync(this, m_contentRect, m_buffer_generation);
 
             /*
              * Swap the request buffers, queue the previous buffer in libcamera
@@ -481,6 +552,14 @@ QSGNode *CameraItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *upda
              * this may be unnecesary, however the cost of holding on to a request
              * buffer for one extra frame interval is minimal.
              */
+            if (m_next_request != nullptr) {
+                if (m_current_request != nullptr) {
+                    queueRequest(m_current_request);
+                }
+                m_current_request = m_next_request;
+                m_next_request = nullptr;
+            }
+
             if (m_current_request != nullptr) {                  
                 auto requestMetadata = m_current_request->metadata();
                 auto buffers = m_current_request->buffers();
@@ -536,7 +615,7 @@ QSGNode *CameraItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *upda
                  * only ever accessed or modified by the render thread, which is
                  * blocked while this method is called.
                  */
-                CameraBuffer &mainBuffer = m_buffers[mainStreamFd];
+                CameraBuffer mainBuffer;
                 mainBuffer.width = mainStreamCfg.size.width;
                 mainBuffer.height = mainStreamCfg.size.height;
                 mainBuffer.stride = mainStreamCfg.stride;
@@ -549,7 +628,8 @@ QSGNode *CameraItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *upda
 
                 if (mainStreamCfg.pixelFormat != libcamera::formats::YUV420 &&
                     mainStreamCfg.pixelFormat != libcamera::formats::YUYV) {
-                    throw std::runtime_error("CameraItem::updatePaintNode: unexpected pixel format: " + std::to_string(mainStreamCfg.pixelFormat));
+                    qCritical(cameraitem) << "CameraItem::updatePaintNode: unexpected pixel format:" << mainStreamCfg.pixelFormat.toString().c_str();
+                    return libcamera_gl_render_node;
                 }
 
                 getColorSpaceInfo(mainStreamCfg.colorSpace, mainBuffer.encoding, mainBuffer.range);
@@ -559,7 +639,7 @@ QSGNode *CameraItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *upda
                  * Access the CV stream frame memory from the ARM side, so the luminance
                  * plane data can be copied into a temporary buffer.
                  */
-                libcamera::Span<uint8_t> buf = Mmap(cvStreamBuffer)[0];
+                std::span<uint8_t> buf = Mmap(cvStreamBuffer)[0];
                 uint8_t *image = (uint8_t *)buf.data();
 
                 QByteArray cvBuffer((const char*)image, (int)(cvStreamCfg.size.width * cvStreamCfg.size.height));
@@ -576,22 +656,23 @@ QSGNode *CameraItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *upda
                  */
                 auto request_timestamp = m_current_request->metadata().get(libcamera::controls::SensorTimestamp);
                 uint64_t timestamp = request_timestamp ? *request_timestamp : mainStreamMetadata.timestamp;
-                if (m_previous_render_timestamp == 0 || m_previous_render_timestamp == timestamp) {
-                    m_measured_render_framerate = 0;
-                } else {
-                    m_measured_render_framerate = 1e9 / (timestamp - m_previous_render_timestamp);
+                if (timestamp != m_previous_render_timestamp) {
+                    int fps = m_previous_render_timestamp != 0 ? (1e9 / (timestamp - m_previous_render_timestamp)) : 0;
+                    m_previous_render_timestamp = timestamp;
+
+                    //qDebug(cameraitem) << Q_FUNC_INFO << "camera index" << m_camera_index << "measured framerate:" << m_measured_render_framerate;
+
+                    QMetaObject::invokeMethod(this, [this, fps]() {
+                        m_measured_render_framerate = fps;
+                        Q_EMIT measuredFramerateChanged();
+                    }, Qt::QueuedConnection);
                 }
-                m_previous_render_timestamp = timestamp;
-
-                //qDebug(cameraitem) << Q_FUNC_INFO << "camera index" << m_camera_index << "measured framerate:" << m_measured_render_framerate;
-
-                Q_EMIT measuredFramerateChanged();
 
                 /*
                  * Update the current buffer in the render node and trigger a 
                  * redraw
                  */
-                libcamera_gl_render_node->newBuffer(&mainBuffer); 
+                libcamera_gl_render_node->newBuffer(mainBuffer); 
                 libcamera_gl_render_node->markDirty(QSGNode::DirtyMaterial);
 
                 //qDebug(cameraitem) << Q_FUNC_INFO << "queued render node buffer for camera index" << m_camera_index;
@@ -629,6 +710,10 @@ void CameraItem::requestComplete(libcamera::Request *request) {
 }
 
 void CameraItem::queueRequest(libcamera::Request *request) {
+    if (!m_camera || !request) {
+        return;
+    }
+
     auto buffers = request->buffers();
     auto mainStream = GetStream("mainStream");
     auto mainStreamBuffer = buffers[mainStream];
@@ -639,11 +724,12 @@ void CameraItem::queueRequest(libcamera::Request *request) {
 
     int ret = ::ioctl(mainStreamFd, DMA_BUF_IOCTL_SYNC, &dma_sync);
     if (ret) {
-        throw std::runtime_error("failed to sync dma buf on queue request");
+        qCritical(cameraitem) << "failed to sync dma buf on queue request:" << strerror(errno);
+        return;
     }
 
-    request->controls() = m_controls;
     request->reuse(libcamera::Request::ReuseFlag::ReuseBuffers);
+    request->controls() = m_controls;
 
     if (m_camera->queueRequest(request) < 0) {
         qDebug(cameraitem) << Q_FUNC_INFO << "queue request failed for camera index" << m_camera_index;
@@ -659,6 +745,17 @@ void CameraItem::queueRequest(libcamera::Request *request) {
  * is updatePaintNode(), which is always called with the main thread blocked.
  */
 void CameraItem::handleCompletedRequest(libcamera::Request *request) {    
+    bool valid = false;
+    for (const auto &r : m_requests) {
+        if (r.get() == request) {
+            valid = true;
+            break;
+        }
+    }
+    if (!m_camera || !valid) {
+        return;
+    }
+
     //qDebug(cameraitem) << Q_FUNC_INFO << "camera index" << m_camera_index << ", interval:" << m_elapsedTimer.elapsed();
     auto buffers = request->buffers();
     auto mainStream = GetStream("mainStream");
@@ -670,7 +767,8 @@ void CameraItem::handleCompletedRequest(libcamera::Request *request) {
 
     int ret = ::ioctl(mainStreamFd, DMA_BUF_IOCTL_SYNC, &dma_sync);
     if (ret) {
-        throw std::runtime_error("failed to sync dma buf on request complete");
+        qCritical(cameraitem) << "failed to sync dma buf on request complete:" << strerror(errno);
+        return;
     }
 
     if (m_elapsedTimer.elapsed() < 1) {
@@ -681,11 +779,16 @@ void CameraItem::handleCompletedRequest(libcamera::Request *request) {
 
     m_elapsedTimer.start();
 
-    if (m_current_request != nullptr) {
-        queueRequest(m_current_request);
+    if (!m_online) {
+        m_online = true;
+        Q_EMIT onlineChanged();
     }
 
-    m_current_request = request;
+    if (m_next_request != nullptr) {
+        queueRequest(m_next_request);
+    }
+
+    m_next_request = request;
 
     Q_EMIT doUpdate();
 }

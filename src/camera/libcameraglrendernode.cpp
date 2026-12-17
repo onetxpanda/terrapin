@@ -19,13 +19,12 @@ Q_LOGGING_CATEGORY(cameraglrendernode, "cameraglrendernode")
 
 void LibcameraGLRenderNode::init() {
     m_eglCreateImageKHR = reinterpret_cast<PFNEGLCREATEIMAGEKHRPROC>(eglGetProcAddress("eglCreateImageKHR"));
-    Q_ASSERT(m_eglCreateImageKHR);
-
     m_eglDestroyImageKHR = reinterpret_cast<PFNEGLDESTROYIMAGEKHRPROC>(eglGetProcAddress("eglDestroyImageKHR"));
-    Q_ASSERT(m_eglDestroyImageKHR);
-
     m_glEGLImageTargetTexture2DOES = reinterpret_cast<PFNGLEGLIMAGETARGETTEXTURE2DOESPROC>(eglGetProcAddress("glEGLImageTargetTexture2DOES"));
-    Q_ASSERT(m_glEGLImageTargetTexture2DOES);
+    if (!m_eglCreateImageKHR || !m_eglDestroyImageKHR || !m_glEGLImageTargetTexture2DOES) {
+        qCritical(cameraglrendernode) << "failed to resolve EGL image extension functions";
+        return;
+    }
 
     m_program = new QOpenGLShaderProgram;
 
@@ -61,7 +60,9 @@ void LibcameraGLRenderNode::init() {
 
     if (!m_program->link()) {
         qCritical() << "shader failed to link: " << m_program->log();
-        throw std::runtime_error("shader failed to link");
+        delete m_program;
+        m_program = nullptr;
+        return;
     }
 
     m_matrixUniform = m_program->uniformLocation("qt_Matrix");
@@ -98,20 +99,33 @@ void LibcameraGLRenderNode::init() {
     m_vbo->release();
 }
 
-void LibcameraGLRenderNode::newBuffer(CameraBuffer *buffer) {
-    m_buffer = buffer;
+void LibcameraGLRenderNode::newBuffer(const CameraBuffer &buffer) {
+    CameraBuffer &entry = m_buffers[buffer.fd];
+    unsigned int existing_texture = entry.texture;
+    entry = buffer;
+    entry.texture = existing_texture;
+    m_buffer = &entry;
 }
 
 void LibcameraGLRenderNode::render(const RenderState *state) {    
+    QOpenGLFunctions *f = QOpenGLContext::currentContext()->functions();
+
+    if (!m_stale_textures.empty()) {
+        f->glDeleteTextures(m_stale_textures.size(), m_stale_textures.data());
+        m_stale_textures.clear();
+    }
+
     if (!m_program) {
         init();
+        if (!m_program) {
+            return;
+        }
     }
 
     if (!m_buffer) {
         return;
     }
 
-    QOpenGLFunctions *f = QOpenGLContext::currentContext()->functions();
     m_program->bind();
 
     auto qt_Matrix = *state->projectionMatrix() * *matrix();
@@ -124,9 +138,9 @@ void LibcameraGLRenderNode::render(const RenderState *state) {
     m_vbo->bind();
 
     QPointF p0(0, 0);
-    QPointF p1(0, m_height - 1);
-    QPointF p2(m_width - 1, 0);
-    QPointF p3(m_width - 1, m_height - 1);
+    QPointF p1(0, m_height);
+    QPointF p2(m_width, 0);
+    QPointF p3(m_width, m_height);
 
     GLfloat vertices[8] = {
         GLfloat(p0.x()), GLfloat(p0.y()),
@@ -178,10 +192,10 @@ void LibcameraGLRenderNode::render(const RenderState *state) {
                 EGL_DMA_BUF_PLANE0_OFFSET_EXT, m_buffer->offset,
                 EGL_DMA_BUF_PLANE0_PITCH_EXT, static_cast<EGLint>(m_buffer->stride),
                 EGL_DMA_BUF_PLANE1_FD_EXT, m_buffer->fd,
-                EGL_DMA_BUF_PLANE1_OFFSET_EXT, static_cast<EGLint>(m_buffer->stride * m_buffer->height),
+                EGL_DMA_BUF_PLANE1_OFFSET_EXT, static_cast<EGLint>(m_buffer->offset + m_buffer->stride * m_buffer->height),
                 EGL_DMA_BUF_PLANE1_PITCH_EXT, static_cast<EGLint>(m_buffer->stride / 2),
                 EGL_DMA_BUF_PLANE2_FD_EXT, m_buffer->fd,
-                EGL_DMA_BUF_PLANE2_OFFSET_EXT, static_cast<EGLint>(m_buffer->stride * m_buffer->height + (m_buffer->stride / 2) * (m_buffer->height / 2)),
+                EGL_DMA_BUF_PLANE2_OFFSET_EXT, static_cast<EGLint>(m_buffer->offset + m_buffer->stride * m_buffer->height + (m_buffer->stride / 2) * (m_buffer->height / 2)),
                 EGL_DMA_BUF_PLANE2_PITCH_EXT, static_cast<EGLint>(m_buffer->stride / 2),
                 EGL_YUV_COLOR_SPACE_HINT_EXT, m_buffer->encoding,
                 EGL_SAMPLE_RANGE_HINT_EXT, m_buffer->range,
@@ -203,9 +217,13 @@ void LibcameraGLRenderNode::render(const RenderState *state) {
         }
 
         QPlatformNativeInterface *nativeInterface = QGuiApplication::platformNativeInterface();
-
-        EGLDisplay eglDisplay = nativeInterface->nativeResourceForIntegration("egldisplay");
-        Q_ASSERT(eglDisplay);
+        EGLDisplay eglDisplay = nativeInterface ? nativeInterface->nativeResourceForIntegration("egldisplay") : EGL_NO_DISPLAY;
+        if (!eglDisplay || eglDisplay == EGL_NO_DISPLAY) {
+            qCritical(cameraglrendernode) << "failed to get EGLDisplay";
+            m_program->disableAttributeArray(0);
+            m_program->disableAttributeArray(1);
+            return;
+        }
 
         //EGLContext eglContext = nativeInterface->nativeResourceForContext("eglcontext", QOpenGLContext::currentContext());
         //Q_ASSERT(eglContext);
@@ -218,7 +236,10 @@ void LibcameraGLRenderNode::render(const RenderState *state) {
         eglCheck("eglCreateImageKHR");
 
         if (!image) {
-            throw std::runtime_error("failed to import fd " + std::to_string(m_buffer->fd));
+            qCritical(cameraglrendernode) << "failed to import fd" << m_buffer->fd;
+            m_program->disableAttributeArray(0);
+            m_program->disableAttributeArray(1);
+            return;
         }
 
         f->glGenTextures(1, &m_buffer->texture);
@@ -270,7 +291,27 @@ void LibcameraGLRenderNode::releaseResources() {
     delete m_program;
     m_program = nullptr;
 
-    if (m_buffer) {
-        qCritical() << "leaking libcamera buffer";
+    if (m_vbo) {
+        if (QOpenGLContext::currentContext()) {
+            m_vbo->destroy();
+        }
+        delete m_vbo;
+        m_vbo = nullptr;
     }
+
+    if (QOpenGLContext::currentContext()) {
+        QOpenGLFunctions *f = QOpenGLContext::currentContext()->functions();
+        for (const auto &kv : m_buffers) {
+            if (kv.second.texture != 0) {
+                m_stale_textures.push_back(kv.second.texture);
+            }
+        }
+        if (!m_stale_textures.empty()) {
+            f->glDeleteTextures(m_stale_textures.size(), m_stale_textures.data());
+        }
+    }
+
+    m_stale_textures.clear();
+    m_buffers.clear();
+    m_buffer = nullptr;
 }

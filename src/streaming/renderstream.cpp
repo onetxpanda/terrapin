@@ -150,20 +150,107 @@ Q_LOGGING_CATEGORY(renderstream, "renderstream")
 
 RenderStream::RenderStream(QQuickItem *parent): QQuickItem{parent}
 {
-    m_elapsed_timer.start();
+    m_last_render_ms.store(std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count());
 }
 
-RenderStream::~RenderStream() {}
+RenderStream::~RenderStream() {
+    m_watchdog.stop();
+
+    if (window()) {
+        QObject::disconnect(window(), &QQuickWindow::afterRendering, this, &RenderStream::render);
+    }
+
+    if (m_v4l2_capture) {
+        Q_EMIT m_v4l2_capture->stop();
+    }
+    if (m_v4l2_capture_thread) {
+        if (m_v4l2_capture_thread->isRunning()) {
+            m_v4l2_capture_thread->quit();
+            m_v4l2_capture_thread->wait();
+        }
+        delete m_v4l2_capture;
+        m_v4l2_capture = nullptr;
+        delete m_v4l2_capture_thread;
+        m_v4l2_capture_thread = nullptr;
+    } else {
+        delete m_v4l2_capture;
+        m_v4l2_capture = nullptr;
+    }
+
+    for (auto &kv : m_streams) {
+        QThread *thread = kv.second.first;
+        StreamOutput *stream = kv.second.second;
+        if (thread) {
+            if (thread->isRunning()) {
+                thread->quit();
+                thread->wait();
+            }
+            delete stream;
+            delete thread;
+        } else {
+            delete stream;
+        }
+    }
+    m_streams.clear();
+
+    delete m_v4l2_m2m_h264_encoder;
+    m_v4l2_m2m_h264_encoder = nullptr;
+
+    if (QOpenGLContext::currentContext()) {
+        for (unsigned int fb : m_cap_framebuffer) {
+            if (fb != 0) {
+                glDeleteFramebuffers(1, &fb);
+            }
+        }
+        for (unsigned int tex : m_cap_tex) {
+            if (tex != 0) {
+                glDeleteTextures(1, &tex);
+            }
+        }
+        if (m_vao != 0) {
+            glDeleteVertexArrays(1, &m_vao);
+        }
+        if (m_vbo_positions != 0) {
+            glDeleteBuffers(1, &m_vbo_positions);
+        }
+        if (m_vbo_texcoords != 0) {
+            glDeleteBuffers(1, &m_vbo_texcoords);
+        }
+        if (m_capture_program != 0) {
+            glDeleteProgram(m_capture_program);
+        }
+        if (m_vertex_shader != 0) {
+            glDeleteShader(m_vertex_shader);
+        }
+        if (m_fragment_shader != 0) {
+            glDeleteShader(m_fragment_shader);
+        }
+    }
+
+#if defined(_TERRAPIN_GL_DEBUG)
+    delete m_gl_logger;
+    m_gl_logger = nullptr;
+#endif
+}
 
 void RenderStream::watchdog()
 {
-    if (m_elapsed_timer.elapsed() >= RENDERSTREAM_WATCHDOG_TIMEOUT_SEC * 1000) {
+    int64_t now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    if (now_ms - m_last_render_ms.load() >= RENDERSTREAM_WATCHDOG_TIMEOUT_SEC * 1000) {
         qCritical(renderstream) << "no frame to render within watchdog timeout";
     }
 }
 
+void RenderStream::handleForceKeyframe() {
+    m_force_keyframe.store(true);
+}
+
 void RenderStream::run()
 {
+    //qDebug(renderstream) << "RenderStream::run()";
+
     Q_ASSERT(window());
     Q_ASSERT(window()->width() > 0);
     Q_ASSERT(window()->height() > 0);
@@ -192,6 +279,8 @@ void RenderStream::run()
 
     init_v4l2();
 
+    QObject::connect(this, &RenderStream::forceKeyframe, this, &RenderStream::handleForceKeyframe);
+
     QObject::connect(window(), &QQuickWindow::beforeRendering, this, &RenderStream::prepare, Qt::DirectConnection);
     QObject::connect(window(), &QQuickWindow::afterRendering, this, &RenderStream::render, Qt::DirectConnection);
 
@@ -202,6 +291,8 @@ void RenderStream::run()
 
 void RenderStream::init_v4l2()
 {
+    //qDebug(renderstream) << "RenderStream::init_v4l2()";
+
     m_v4l2_m2m_h264_encoder = new V4l2m2mh264(m_frame_width,
                                               m_frame_height,
                                               30,
@@ -222,44 +313,57 @@ void RenderStream::init_v4l2()
     /*
      * Move WebSocket output to it's own thread
      */
-    WSStreamOutput *m_ws_stream_output = new WSStreamOutput(StreamDestination::WS);
-    QThread *m_ws_stream_output_thread = new QThread();
-    m_ws_stream_output_thread->setObjectName(m_ws_stream_output->metaObject()->className());
-    m_ws_stream_output->moveToThread(m_ws_stream_output_thread);
-    QObject::connect(m_ws_stream_output_thread, &QThread::started, m_ws_stream_output, &StreamOutput::run);
-    QObject::connect(m_v4l2_capture, &V4L2Capture::h264DataReady, m_ws_stream_output, &StreamOutput::h264DataReceived);
-    m_ws_stream_output_thread->start();
-    m_streams[StreamDestination::WS] = std::pair(m_ws_stream_output_thread, m_ws_stream_output);
+    //WSStreamOutput *m_ws_stream_output = new WSStreamOutput(StreamDestination::WS);
+    //QThread *m_ws_stream_output_thread = new QThread();
+    //m_ws_stream_output_thread->setObjectName(m_ws_stream_output->metaObject()->className());
+    //m_ws_stream_output->moveToThread(m_ws_stream_output_thread);
+    //QObject::connect(m_ws_stream_output_thread, &QThread::started, m_ws_stream_output, &StreamOutput::run);
+    //QObject::connect(m_v4l2_capture, &V4L2Capture::h264DataReady, m_ws_stream_output, &StreamOutput::h264DataReceived);
+    //m_ws_stream_output_thread->start();
+    //m_streams["ws"] = std::pair(m_ws_stream_output_thread, m_ws_stream_output);
 
     /*
      * Move YouTube stream output to it's own thread
      */
-    GstStreamOutput *m_gst_stream_output_rtmp = new GstStreamOutput(StreamDestination::RTMP);
+    GstStreamOutput *m_gst_stream_output_rtmp = new GstStreamOutput(StreamDestination::RTMP, "youtube", AudioType::AAC);
     QThread *m_gst_stream_output_rtmp_thread = new QThread();
     m_gst_stream_output_rtmp_thread->setObjectName(m_gst_stream_output_rtmp->metaObject()->className());
     m_gst_stream_output_rtmp->moveToThread(m_gst_stream_output_rtmp_thread);
     QObject::connect(m_gst_stream_output_rtmp_thread, &QThread::started, m_gst_stream_output_rtmp, &StreamOutput::run);
     QObject::connect(m_v4l2_capture, &V4L2Capture::h264DataReady, m_gst_stream_output_rtmp, &StreamOutput::h264DataReceived);
     m_gst_stream_output_rtmp_thread->start();
-    m_streams[StreamDestination::RTMP] = std::pair(m_gst_stream_output_rtmp_thread, m_gst_stream_output_rtmp);
+    m_streams["youtube"] = std::pair(m_gst_stream_output_rtmp_thread, m_gst_stream_output_rtmp);
 
     /*
-     * Move HomeKit stream output to it's own thread
+     * Move local stream output to it's own thread
      */
-    GstStreamOutput *m_gst_stream_output_homekit = new GstStreamOutput(StreamDestination::UDPRTP);
-    QThread *m_gst_stream_output_homekit_thread = new QThread();
-    m_gst_stream_output_homekit_thread->setObjectName(m_gst_stream_output_homekit->metaObject()->className());
-    m_gst_stream_output_homekit_thread->moveToThread(m_gst_stream_output_homekit_thread);
-    QObject::connect(m_gst_stream_output_homekit_thread, &QThread::started, m_gst_stream_output_homekit, &StreamOutput::run);
-    QObject::connect(m_v4l2_capture, &V4L2Capture::h264DataReady, m_gst_stream_output_homekit, &StreamOutput::h264DataReceived);
-    m_gst_stream_output_homekit_thread->start();
-    m_streams[StreamDestination::UDPRTP] = std::pair(m_gst_stream_output_homekit_thread, m_gst_stream_output_homekit);
+        /*
+        GstStreamOutput *m_gst_stream_output_hartmp = new GstStreamOutput(StreamDestination::RTMP, "hartmp", AudioType::AAC);
+        QThread *m_gst_stream_output_hartmp_thread = new QThread();
+        m_gst_stream_output_hartmp_thread->setObjectName(m_gst_stream_output_hartmp->metaObject()->className());
+        m_gst_stream_output_hartmp_thread->moveToThread(m_gst_stream_output_hartmp_thread);
+        QObject::connect(m_gst_stream_output_hartmp_thread, &QThread::started, m_gst_stream_output_hartmp, &StreamOutput::run);
+        QObject::connect(m_v4l2_capture, &V4L2Capture::h264DataReady, m_gst_stream_output_hartmp, &StreamOutput::h264DataReceived);
+        m_gst_stream_output_hartmp_thread->start();
+        m_streams["hartmp"] = std::pair(m_gst_stream_output_hartmp_thread, m_gst_stream_output_hartmp);
+        */
+
+        /*GstStreamOutput *m_gst_stream_output_go2rtc = new GstStreamOutput(StreamDestination::UDPRTP, "go2rtc", AudioType::AAC);
+        QThread *m_gst_stream_output_go2rtc_thread = new QThread();
+        m_gst_stream_output_go2rtc_thread->setObjectName(m_gst_stream_output_go2rtc->metaObject()->className());
+        m_gst_stream_output_go2rtc_thread->moveToThread(m_gst_stream_output_go2rtc_thread);
+        QObject::connect(m_gst_stream_output_go2rtc_thread, &QThread::started, m_gst_stream_output_go2rtc, &StreamOutput::run);
+        QObject::connect(m_v4l2_capture, &V4L2Capture::h264DataReady, m_gst_stream_output_go2rtc, &StreamOutput::h264DataReceived);
+        m_gst_stream_output_go2rtc_thread->start();
+        m_streams["go2rtc"] = std::pair(m_gst_stream_output_go2rtc_thread, m_gst_stream_output_go2rtc);*/
+    
 
     m_v4l2_capture_thread->start();
 }
 
 void RenderStream::init_gl()
 {
+   // qDebug(renderstream) << "RenderStream::init_gl()";
     QOpenGLContext *ctx = QOpenGLContext::currentContext();
     
     m_glDiscardFramebufferEXT = reinterpret_cast<PFNGLDISCARDFRAMEBUFFEREXTPROC>(eglGetProcAddress("glDiscardFramebufferEXT"));
@@ -274,7 +378,7 @@ void RenderStream::init_gl()
     m_glEGLImageTargetTexture2DOES = reinterpret_cast<PFNGLEGLIMAGETARGETTEXTURE2DOESPROC>(eglGetProcAddress("glEGLImageTargetTexture2DOES"));
     Q_ASSERT(m_glEGLImageTargetTexture2DOES);
 
-    #if defined(_TERRAPIN_GL_DEBUG)
+#if defined(_TERRAPIN_GL_DEBUG)
     Q_ASSERT(ctx->hasExtension(QByteArrayLiteral("GL_KHR_debug")));
 
     m_gl_logger = new QOpenGLDebugLogger(nullptr);
@@ -302,7 +406,7 @@ void RenderStream::init_gl()
         layout(location = 1) in vec2 in_TexCoord;
         out vec2 vTexCoord;
         void main() {
-            gl_Position = vec4(-in_position.x, -in_position.y, 0.0, 1.0);
+            gl_Position = vec4(in_position.x, in_position.y, 0.0, 1.0);
             vTexCoord = in_TexCoord;
         }
     )glsl";
@@ -343,15 +447,19 @@ void RenderStream::init_gl()
         glGetShaderiv(m_vertex_shader, GL_INFO_LOG_LENGTH, &maxLength);
 
         // The maxLength includes the NULL character
-        std::vector<GLchar> errorLog(maxLength);
-        glGetShaderInfoLog(m_vertex_shader, maxLength, &maxLength, &errorLog[0]);
+        if (maxLength > 0)
+        {
+            std::vector<GLchar> errorLog(maxLength);
+            glGetShaderInfoLog(m_vertex_shader, maxLength, &maxLength, errorLog.data());
 
-        std::string estr(errorLog.begin(), errorLog.end());
+            std::string estr(errorLog.begin(), errorLog.end());
 
-        qCritical(renderstream) << estr.c_str();
+            qCritical(renderstream) << estr.c_str();
+        }
 
         glDeleteShader(m_vertex_shader);
-        throw std::runtime_error("vertex shader compile failed");;
+        m_vertex_shader = 0;
+        throw std::runtime_error("vertex shader compile failed");
     }
 
     m_fragment_shader = glCreateShader(GL_FRAGMENT_SHADER);
@@ -369,15 +477,21 @@ void RenderStream::init_gl()
         GLint maxLength = 0;
         glGetShaderiv(m_fragment_shader, GL_INFO_LOG_LENGTH, &maxLength);
 
-        std::vector<GLchar> errorLog(maxLength);
-        glGetShaderInfoLog(m_fragment_shader, maxLength, &maxLength, &errorLog[0]);
+        if (maxLength > 0)
+        {
+            std::vector<GLchar> errorLog(maxLength);
+            glGetShaderInfoLog(m_fragment_shader, maxLength, &maxLength, errorLog.data());
 
-        std::string estr(errorLog.begin(), errorLog.end());
+            std::string estr(errorLog.begin(), errorLog.end());
 
-        qCritical(renderstream) << estr.c_str();
+            qCritical(renderstream) << estr.c_str();
+        }
 
         glDeleteShader(m_fragment_shader);
-        throw std::runtime_error("fragment shader compile failed");;
+        m_fragment_shader = 0;
+        glDeleteShader(m_vertex_shader);
+        m_vertex_shader = 0;
+        throw std::runtime_error("fragment shader compile failed");
     }
 
     m_capture_program = glCreateProgram();
@@ -391,6 +505,60 @@ void RenderStream::init_gl()
 
     glLinkProgram(m_capture_program);
     glCheck("glLinkProgram");
+
+    GLint isLinked = 0;
+    glGetProgramiv(m_capture_program, GL_LINK_STATUS, &isLinked);
+    if (isLinked == GL_FALSE)
+    {
+        GLint maxLength = 0;
+        glGetProgramiv(m_capture_program, GL_INFO_LOG_LENGTH, &maxLength);
+        if (maxLength > 0)
+        {
+            std::vector<GLchar> errorLog(maxLength);
+            glGetProgramInfoLog(m_capture_program, maxLength, &maxLength, errorLog.data());
+            qCritical(renderstream) << errorLog.data();
+        }
+        glDeleteProgram(m_capture_program);
+        m_capture_program = 0;
+        glDeleteShader(m_fragment_shader);
+        m_fragment_shader = 0;
+        glDeleteShader(m_vertex_shader);
+        m_vertex_shader = 0;
+        throw std::runtime_error("shader program link failed");
+    }
+
+    static const GLfloat kSquareVertices[] = {
+        -1.0f, -1.0f,
+        1.0f, -1.0f,
+        -1.0f, 1.0f,
+        1.0f, 1.0f};
+
+    static const GLfloat kTexCoords[] = {
+        0.0f, 0.0f,
+        1.0f, 0.0f,
+        0.0f, 1.0f,
+        1.0f, 1.0f};
+
+    glGenVertexArrays(1, &m_vao);
+    glBindVertexArray(m_vao);
+
+    // positions
+    glGenBuffers(1, &m_vbo_positions);
+    glBindBuffer(GL_ARRAY_BUFFER, m_vbo_positions);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(kSquareVertices), kSquareVertices, GL_STATIC_DRAW);
+    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, nullptr);
+    glEnableVertexAttribArray(0);
+
+    // texcoords
+    glGenBuffers(1, &m_vbo_texcoords);
+    glBindBuffer(GL_ARRAY_BUFFER, m_vbo_texcoords);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(kTexCoords), kTexCoords, GL_STATIC_DRAW);
+    glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 0, nullptr);
+    glEnableVertexAttribArray(1);
+
+    // unbind
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glBindVertexArray(0);
 }
 
 void RenderStream::prepare() 
@@ -416,9 +584,12 @@ void RenderStream::prepare()
  */
 void RenderStream::render()
 {
+    //qDebug(renderstream) << "RenderStream::render()";
+
     Q_ASSERT(m_v4l2_m2m_h264_encoder != nullptr);
 
-    m_elapsed_timer.start();
+    m_last_render_ms.store(std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count());
 
     if (!m_init_gl)
     {
@@ -429,9 +600,27 @@ void RenderStream::render()
     Q_ASSERT(m_frame_width != 0);
     Q_ASSERT(m_frame_height != 0);
 
+    QSGTextureProvider *provider = textureProvider();
+    QSGTexture *texture = provider ? provider->texture() : nullptr;
+    if (!texture)
+    {
+        return;
+    }
+
     int ret;
 
-    DMABufBuffer dmabuf_buffer = m_v4l2_m2m_h264_encoder->get_render_buffer();
+    DMABufBuffer dmabuf_buffer;
+    try {
+        dmabuf_buffer = m_v4l2_m2m_h264_encoder->get_render_buffer();
+    } catch (const std::exception &e) {
+        qCritical(renderstream) << e.what();
+        window()->resetOpenGLState();
+        return;
+    }
+
+    if (m_force_keyframe.exchange(false)) {
+        dmabuf_buffer.force_keyframe = true;
+    }
 
     QPlatformNativeInterface *nativeInterface = QGuiApplication::platformNativeInterface();
 
@@ -440,6 +629,17 @@ void RenderStream::render()
 
     EGLContext eglContext = nativeInterface->nativeResourceForContext("eglcontext", QOpenGLContext::currentContext());
     Q_ASSERT(eglContext);
+
+    if (dmabuf_buffer.index < 0)
+    {
+        window()->resetOpenGLState();
+        return;
+    }
+    if (static_cast<size_t>(dmabuf_buffer.index) >= m_cap_framebuffer.size())
+    {
+        m_cap_framebuffer.resize(dmabuf_buffer.index + 1, 0);
+        m_cap_tex.resize(dmabuf_buffer.index + 1, 0);
+    }
 
     if (m_cap_framebuffer[dmabuf_buffer.index] == 0)
     {
@@ -484,6 +684,11 @@ void RenderStream::render()
         if (m_dmabuf_image == EGL_NO_IMAGE)
         {
             qCritical(renderstream) << "eglCreateImage failed";
+            try {
+                m_v4l2_m2m_h264_encoder->queue_render_buffer(dmabuf_buffer);
+            } catch (const std::exception &e) {
+                qCritical(renderstream) << e.what();
+            }
             window()->resetOpenGLState();
             return;
         }    
@@ -530,6 +735,13 @@ void RenderStream::render()
         if (fbstat != GL_FRAMEBUFFER_COMPLETE)
         {
             qCritical(renderstream) << "framebuffer failed to bind: " << fbstat;
+            glDeleteTextures(1, &m_cap_tex[dmabuf_buffer.index]);
+            m_cap_tex[dmabuf_buffer.index] = 0;
+            try {
+                m_v4l2_m2m_h264_encoder->queue_render_buffer(dmabuf_buffer);
+            } catch (const std::exception &e) {
+                qCritical(renderstream) << e.what();
+            }
             window()->resetOpenGLState();
             return;
         }
@@ -552,56 +764,40 @@ void RenderStream::render()
     glUseProgram(m_capture_program);
     glCheck("glUseProgram");
 
-    GLfloat vVertices[] = {
-            -1.0, -1.0, 0.0, 0.0,
-             1.0, -1.0, 0.0, 0.0,
-            -1.0,  1.0, 0.0, 0.0,
-             1.0,  1.0, 0.0, 0.0
-    };
-
-    glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, 0, vVertices);
-    glCheck("glVertexAttribPointer");
-
-    glEnableVertexAttribArray(0);
-    glCheck("glEnableVertexAttribArray");
-
-    GLfloat vTexCoords[] = {
-            1.0f, 1.0f,
-            0.0f, 1.0f,
-            1.0f, 0.0f,
-            0.0f, 0.0f,
-    };
-
-    glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 0, vTexCoords);
-    glCheck("glVertexAttribPointer");
-
-    glEnableVertexAttribArray(1);
-    glCheck("glEnableVertexAttribArray");
-
-    GLuint screenTextureHandle = glGetUniformLocation(m_capture_program, "screenTexture");
+    GLint screenTextureHandle = glGetUniformLocation(m_capture_program, "screenTexture");
     glCheck("glGetUniformLocation(screenTexture)");
 
-    glUniform1i(screenTextureHandle, 0);
-    glCheck("glUniform1i(screenTexture)");
+    if (screenTextureHandle >= 0) {
+        glUniform1i(screenTextureHandle, 0);
+        glCheck("glUniform1i(screenTexture)");
+    }
 
-    QSGTexture *texture = textureProvider()->texture();
     texture->bind();
+    GLuint qTexId = texture->textureId();
+    //qDebug(renderstream) << "QSG texture id:" << qTexId << " width:" << texture->textureSize().width() << " height:" << texture->textureSize().height();
 
     // disable until the rendered quad's vertex order is changed
     //glEnable(GL_CULL_FACE);
     //glCheck("glEnable");
 
+    glBindVertexArray(m_vao);
+    glCheck("glBindVertexArray(m_vao)");
+
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     glCheck("glDrawArrays");
 
-    glInvalidateFramebuffer(GL_FRAMEBUFFER, 4, discard_att);
-    glCheck("glInvalidateFramebuffer");
+    glBindVertexArray(0);
+    glCheck("glBindVertexArray(0)");
 
 #warning TODO: this is bad practice, there should be a way to ensure the render is done before the encoder accesses this buffer
     glFinish();
     glCheck("glFinish");
 
-    m_v4l2_m2m_h264_encoder->queue_render_buffer(dmabuf_buffer);
+    try {
+        m_v4l2_m2m_h264_encoder->queue_render_buffer(dmabuf_buffer);
+    } catch (const std::exception &e) {
+        qCritical(renderstream) << e.what();
+    }
 
     window()->resetOpenGLState();
 }

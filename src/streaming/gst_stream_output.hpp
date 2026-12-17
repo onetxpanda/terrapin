@@ -31,13 +31,15 @@ class GstStreamOutput : public StreamOutput {
     Q_OBJECT
 
 public:
-    explicit GstStreamOutput(StreamDestination destination);
+    explicit GstStreamOutput(StreamDestination destination, QString configKey, AudioType audioType);
 
     ~GstStreamOutput();
 
     // todo: this should not be exposed, it's here because a static callback from
     //       gstreamer needs access to it at the moment
     GstElement *m_rtmpsink= nullptr;
+    GstElement *m_rtspclientsink= nullptr;
+    GstElement *pipeline() const { return m_pipeline; }
 
 public Q_SLOTS:
     /*
@@ -61,6 +63,12 @@ private:
 
     GstElement *m_pipeline = nullptr;
     GstElement *m_appsrc = nullptr;
+
+    QString m_configKey;
+    AudioType m_audioType;
+
+    void createPipeline();
+    void cleanupPipeline();
 };
 
 #endif // _GSTSTREAMOUTPUT_H_

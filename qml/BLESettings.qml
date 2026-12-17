@@ -3,57 +3,94 @@ import QtQuick.Controls 2.15
 import QtQuick.Layouts 1.15
 
 SettingsPanel {
-    comboBoxWidth: 512
+    id: _blePanel
+    property string iconFontFamily: ""
 
-    ComboBoxRow {
-        height: rowHeight
-        width: parent.width - sideMargin
-        anchors.horizontalCenter: parent.horizontalCenter
+    ToggleTile {
+        title: qsTr("Bluetooth LE")
+        subtitle: qsTr("Direct SwitchBot polling")
+        iconGlyph: "\uE0DA"
+        iconFontFamily: _blePanel.iconFontFamily
+        checked: bleSettings.enabled
 
-        title: "Heater"
-        model: sensors.bleAddresses
-        selectionTarget: bleSettings.heaterAddress
+        onToggled: {
+            bleSettings.enabled = value
+        }
+    }
 
-        comboBoxHeight: comboBoxHeight
-        comboBoxWidth: comboBoxWidth
+    Text {
+        Layout.fillWidth: true
+        Layout.topMargin: 8
+        text: qsTr("DEVICE ADDRESSES")
+        color: "#7D8B99"
+        font.pixelSize: 13
+        font.bold: true
+        font.letterSpacing: 1.2
     }
 
     ComboBoxRow {
-        height: rowHeight
-        width: parent.width - sideMargin
-        anchors.horizontalCenter: parent.horizontalCenter
-
-        title: "Light"
+        title: qsTr("Heater")
         model: sensors.bleAddresses
-        selectionTarget: bleSettings.lightAddress
+        selectionTargetValue: bleSettings.heaterAddress
+        enabled: bleSettings.enabled
 
-        comboBoxHeight: comboBoxHeight
-        comboBoxWidth: comboBoxWidth
+        onComboBoxValueChanged: {
+            bleSettings.heaterAddress = value
+        }
     }
 
     ComboBoxRow {
-        height: rowHeight
-        width: parent.width - sideMargin
-        anchors.horizontalCenter: parent.horizontalCenter
-
-        title: "Temperature"
+        title: qsTr("Light")
         model: sensors.bleAddresses
-        selectionTarget: bleSettings.temperatureAddress
+        selectionTargetValue: bleSettings.lightAddress
+        enabled: bleSettings.enabled
 
-        comboBoxHeight: comboBoxHeight
-        comboBoxWidth: comboBoxWidth
+        onComboBoxValueChanged: {
+            bleSettings.lightAddress = value
+        }
     }
 
     ComboBoxRow {
-        height: rowHeight
-        width: parent.width - sideMargin
-        anchors.horizontalCenter: parent.horizontalCenter
-
-        title: "Humidity"
+        title: qsTr("Temperature")
         model: sensors.bleAddresses
-        selectionTarget: bleSettings.humidityAddress
+        selectionTargetValue: bleSettings.temperatureAddress
+        enabled: bleSettings.enabled
 
-        comboBoxHeight: comboBoxHeight
-        comboBoxWidth: comboBoxWidth
+        onComboBoxValueChanged: {
+            bleSettings.temperatureAddress = value
+        }
+    }
+
+    ComboBoxRow {
+        title: qsTr("Humidity")
+        model: sensors.bleAddresses
+        selectionTargetValue: bleSettings.humidityAddress
+        enabled: bleSettings.enabled
+
+        onComboBoxValueChanged: {
+            bleSettings.humidityAddress = value
+        }
+    }
+
+    ComboBoxRow {
+        title: qsTr("Indoor Temperature")
+        model: sensors.bleAddresses
+        selectionTargetValue: bleSettings.indoorTemperatureAddress
+        enabled: bleSettings.enabled
+
+        onComboBoxValueChanged: {
+            bleSettings.indoorTemperatureAddress = value
+        }
+    }
+
+    ComboBoxRow {
+        title: qsTr("Indoor Humidity")
+        model: sensors.bleAddresses
+        selectionTargetValue: bleSettings.indoorHumidityAddress
+        enabled: bleSettings.enabled
+
+        onComboBoxValueChanged: {
+            bleSettings.indoorHumidityAddress = value
+        }
     }
 }

@@ -23,6 +23,8 @@
 #ifndef _STREAMOUTPUT_H_
 #define _STREAMOUTPUT_H_
 
+#include <atomic>
+
 #include <QObject>
 #include <QThread>
 #include <QSettings>
@@ -66,6 +68,10 @@ public:
         return _s;
     };
 
+    bool beginRestart() { return !m_restarting.exchange(true); }
+    void endRestart() { m_restarting.store(false); }
+    bool isRestarting() const { return m_restarting.load(); }
+
 Q_SIGNALS:
     void start();
     void stop();
@@ -92,11 +98,13 @@ protected:
 
     StreamDestination m_destination;
 
-    QTimer *m_watchdog;
+    QTimer *m_watchdog = nullptr;
 
-    QSettings *m_settings;
+    QSettings *m_settings = nullptr;
 
-    QElapsedTimer *m_elapsed_timer;
+    QElapsedTimer *m_elapsed_timer = nullptr;
+
+    std::atomic<bool> m_restarting{false};
 };
 
 #endif // _STREAMOUTPUT_H_

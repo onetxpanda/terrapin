@@ -5,6 +5,7 @@ extern const char *CameraFramerateKey;
 extern const char *CameraBrightnessKey;
 extern const char *CameraAEModeKey;
 extern const char *CameraAFModeKey;
+extern const char *CameraLensPositionKey;
 extern const char *CameraOrientationKey;
 extern const char *CameraHDRKey;
 
@@ -15,6 +16,8 @@ extern const char *HATokenKey;
 
 extern const char *HAHumidityEntityKey;
 extern const char *HATemperatureEntityKey;
+extern const char *HAIndoorHumidityEntityKey;
+extern const char *HAIndoorTemperatureEntityKey;
 extern const char *HAHeaterPowerEntityKey;
 extern const char *HAHeaterSwitchEntityKey;
 extern const char *HALightPowerEntityKey;
@@ -26,12 +29,9 @@ extern const char *HAMDNSService;
 extern const char *BLEEnabledKey;
 extern const char *BLEHumidityAddressKey;
 extern const char *BLETemperatureAddressKey;
+extern const char *BLEIndoorHumidityAddressKey;
+extern const char *BLEIndoorTemperatureAddressKey;
 extern const char *BLEHeaterPowerAddressKey;
 extern const char *BLELightPowerAddressKey;
-
-extern const char *NotifyTwilioOrigin;
-extern const char *NotifyTwilioDestination;
-extern const char *NotifyTwilioUser;
-extern const char *NotifyTwilioPassword;
 
 #endif

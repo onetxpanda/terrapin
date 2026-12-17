@@ -20,6 +20,8 @@ public:
     explicit Avahi(QString service, QObject *parent = nullptr);
     ~Avahi();
 
+    void stop();
+
     AvahiClient *m_client = nullptr;
     AvahiServiceBrowser *m_sb = nullptr;
     AvahiSimplePoll *m_simple_poll = nullptr;

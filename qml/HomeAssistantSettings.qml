@@ -3,83 +3,147 @@ import QtQuick.Controls 2.15
 import QtQuick.Layouts 1.15
 
 SettingsPanel {
-    comboBoxWidth: 720
+    id: _haPanel
+    property string iconFontFamily: ""
 
-    ComboBoxRow {
-        height: rowHeight
-        width: parent.width - sideMargin
-        anchors.horizontalCenter: parent.horizontalCenter
+    GridLayout {
+        Layout.fillWidth: true
+        columns: 2
+        columnSpacing: 12
+        rowSpacing: 12
 
-        title: "Heater Power"
-        model: sensors.homeAssistantEntities
-        selectionTarget: homeAssistantSettings.heaterPowerEntity
+        ToggleTile {
+            title: qsTr("Home Assistant")
+            subtitle: qsTr("WebSocket telemetry")
+            iconGlyph: "\uE2C2"
+            iconFontFamily: _haPanel.iconFontFamily
+            checked: homeAssistantSettings.enabled
 
-        comboBoxHeight: comboBoxHeight
-        comboBoxWidth: comboBoxWidth
+            onToggled: {
+                homeAssistantSettings.enabled = value
+            }
+        }
+
+        ToggleTile {
+            title: qsTr("mDNS Discovery")
+            subtitle: qsTr("Auto-locate server")
+            iconGlyph: "\uE0F2"
+            iconFontFamily: _haPanel.iconFontFamily
+            checked: homeAssistantSettings.mdns
+            enabled: homeAssistantSettings.enabled
+
+            onToggled: {
+                homeAssistantSettings.mdns = value
+            }
+        }
+    }
+
+    Text {
+        Layout.fillWidth: true
+        Layout.topMargin: 8
+        text: qsTr("ENTITY MAPPING")
+        color: "#7D8B99"
+        font.pixelSize: 13
+        font.bold: true
+        font.letterSpacing: 1.2
     }
 
     ComboBoxRow {
-        height: rowHeight
-        width: parent.width - sideMargin
-        anchors.horizontalCenter: parent.horizontalCenter
-
-        title: "Heater Switch"
+        title: qsTr("Heater Power")
         model: sensors.homeAssistantEntities
-        selectionTarget: homeAssistantSettings.heaterSwitchEntity
+        selectionTargetValue: homeAssistantSettings.heaterPowerEntity
+        enabled: homeAssistantSettings.enabled
 
-        comboBoxHeight: comboBoxHeight
-        comboBoxWidth: comboBoxWidth
+        onComboBoxValueChanged: {
+            homeAssistantSettings.heaterPowerEntity = value
+        }
     }
 
     ComboBoxRow {
-        height: rowHeight
-        width: parent.width - sideMargin
-        anchors.horizontalCenter: parent.horizontalCenter
-
-        title: "Light Power"
+        title: qsTr("Heater Switch")
         model: sensors.homeAssistantEntities
-        selectionTarget: homeAssistantSettings.lightPowerEntity
+        selectionTargetValue: homeAssistantSettings.heaterSwitchEntity
+        enabled: homeAssistantSettings.enabled
 
-        comboBoxHeight: comboBoxHeight
-        comboBoxWidth: comboBoxWidth
+        onComboBoxValueChanged: {
+            homeAssistantSettings.heaterSwitchEntity = value
+        }
     }
 
     ComboBoxRow {
-        height: rowHeight
-        width: parent.width - sideMargin
-        anchors.horizontalCenter: parent.horizontalCenter
-
-        title: "Light Switch"
+        title: qsTr("Light Power")
         model: sensors.homeAssistantEntities
-        selectionTarget: homeAssistantSettings.lightSwitchEntity
+        selectionTargetValue: homeAssistantSettings.lightPowerEntity
+        enabled: homeAssistantSettings.enabled
 
-        comboBoxHeight: comboBoxHeight
-        comboBoxWidth: comboBoxWidth
+        onComboBoxValueChanged: {
+            homeAssistantSettings.lightPowerEntity = value
+        }
     }
 
     ComboBoxRow {
-        height: rowHeight
-        width: parent.width - sideMargin
-        anchors.horizontalCenter: parent.horizontalCenter
-
-        title: "Temperature"
+        title: qsTr("Light Switch")
         model: sensors.homeAssistantEntities
-        selectionTarget: homeAssistantSettings.temperatureEntity
+        selectionTargetValue: homeAssistantSettings.lightSwitchEntity
+        enabled: homeAssistantSettings.enabled
 
-        comboBoxHeight: comboBoxHeight
-        comboBoxWidth: comboBoxWidth
+        onComboBoxValueChanged: {
+            homeAssistantSettings.lightSwitchEntity = value
+        }
     }
 
     ComboBoxRow {
-        height: rowHeight
-        width: parent.width - sideMargin
-        anchors.horizontalCenter: parent.horizontalCenter
-
-        title: "Humidity"
+        title: qsTr("Temperature")
         model: sensors.homeAssistantEntities
-        selectionTarget: homeAssistantSettings.humidityEntity
+        selectionTargetValue: homeAssistantSettings.temperatureEntity
+        enabled: homeAssistantSettings.enabled
 
-        comboBoxHeight: comboBoxHeight
-        comboBoxWidth: comboBoxWidth
+        onComboBoxValueChanged: {
+            homeAssistantSettings.temperatureEntity = value
+        }
+    }
+
+    ComboBoxRow {
+        title: qsTr("Humidity")
+        model: sensors.homeAssistantEntities
+        selectionTargetValue: homeAssistantSettings.humidityEntity
+        enabled: homeAssistantSettings.enabled
+
+        onComboBoxValueChanged: {
+            homeAssistantSettings.humidityEntity = value
+        }
+    }
+
+    ComboBoxRow {
+        title: qsTr("Indoor Temperature")
+        model: sensors.homeAssistantEntities
+        selectionTargetValue: homeAssistantSettings.indoorTemperatureEntity
+        enabled: homeAssistantSettings.enabled
+
+        onComboBoxValueChanged: {
+            homeAssistantSettings.indoorTemperatureEntity = value
+        }
+    }
+
+    ComboBoxRow {
+        title: qsTr("Indoor Humidity")
+        model: sensors.homeAssistantEntities
+        selectionTargetValue: homeAssistantSettings.indoorHumidityEntity
+        enabled: homeAssistantSettings.enabled
+
+        onComboBoxValueChanged: {
+            homeAssistantSettings.indoorHumidityEntity = value
+        }
+    }
+
+    ComboBoxRow {
+        title: qsTr("Message")
+        model: sensors.homeAssistantEntities
+        selectionTargetValue: homeAssistantSettings.messageEntity
+        enabled: homeAssistantSettings.enabled
+
+        onComboBoxValueChanged: {
+            homeAssistantSettings.messageEntity = value
+        }
     }
 }

@@ -33,7 +33,7 @@ void Platform::wifiStatus() {
         return;
     }
 
-    QRegularExpression re("(?<iface>\\w+):\\s+(?<status>\\d\\d\\d\\d)\\s+(?<quality>\\d+)\\.\\s+(?<rssi>-?\\d+)\\.");
+    QRegularExpression re("(?<iface>[\\w-]+):\\s+(?<status>[0-9a-fA-F]{4})\\s+(?<quality>\\d+)\\.?\\s+(?<rssi>-?\\d+)\\.?");
 
     QRegularExpressionMatch match = re.match(_b);
     if (match.hasMatch()) {

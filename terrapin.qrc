@@ -5,16 +5,22 @@
         <file>qml/StatsOverlay.qml</file>
         <file>qml/TimeOverlay.qml</file>
         <file>qml/WarningOverlay.qml</file>
+        <file>qml/AlertSettings.qml</file>
         <file>qml/BLESettings.qml</file>
         <file>qml/CameraSettings.qml</file>
         <file>qml/ComboBoxRow.qml</file>
+        <file>qml/DisplaySettings.qml</file>
         <file>qml/HomeAssistantSettings.qml</file>
+        <file>qml/MaskEditorOverlay.qml</file>
+        <file>qml/PrivacyMaskOverlay.qml</file>
+        <file>qml/RemoteStreamView.qml</file>
         <file>qml/SettingsPanel.qml</file>
         <file>qml/SettingsWindow.qml</file>
         <file>qml/SliderRow.qml</file>
+        <file>qml/StatusTile.qml</file>
         <file>qml/SwitchRow.qml</file>
         <file>qml/TextRow.qml</file>
-        <file>qml/SystemSettings.qml</file>
+        <file>qml/ToggleTile.qml</file>
         <file>qml/main.qml</file>
 
     </qresource>

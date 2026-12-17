@@ -74,6 +74,7 @@ private:
     void start(int frequency_msecs = 200)
     {
         m_watchTimer->start(frequency_msecs);
+        QMutexLocker l(&m_mutex);
         m_elapsedTimeSinceLastBeat.start();
     }
 
@@ -90,7 +91,7 @@ private:
 
         if (elapsed > MAX_TIME_BLOCKED)
         {
-            qDebug(uidelays) << "UI is blocked !" << elapsed; // Add custom action here!
+            qWarning(uidelays) << "UI is blocked !" << elapsed; // Add custom action here!
             if ((m_options & OptionDebugBreak))
                 debugBreak();
         }
@@ -124,7 +125,6 @@ public:
         , m_uiTimer(new QTimer(this))
         , m_options(options)
     {
-        QLoggingCategory::setFilterRules("uidelays.debug=false");
         qCDebug(uidelays) << "UiWatchdog created";
         connect(m_uiTimer, &QTimer::timeout, this, &UiWatchdog::onUiBeat);
     }
@@ -145,9 +145,9 @@ public:
         m_worker = new UiWatchdogWorker(m_options);
         m_watchDogThread = new QThread(this);
         m_worker->moveToThread(m_watchDogThread);
-        m_watchDogThread->start();
         connect(m_watchDogThread, &QThread::started, m_worker,
                 [this, frequency_msecs] { m_worker->start(frequency_msecs); });
+        m_watchDogThread->start();
     }
 
     void stop()

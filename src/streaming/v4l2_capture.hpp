@@ -19,6 +19,7 @@
 #ifndef _V4L2CAPTURE_H_
 #define _V4L2CAPTURE_H_
 
+#include <atomic>
 #include <vector>
 
 #include <linux/videodev2.h>
@@ -73,10 +74,10 @@ private Q_SLOTS:
 private:
     Q_DISABLE_COPY(V4L2Capture)
 
-    QElapsedTimer* m_elapsed_timer;
-    QTimer* m_watchdog;
+    QElapsedTimer* m_elapsed_timer = nullptr;
+    QTimer* m_watchdog = nullptr;
 
-    bool m_run = true;
+    std::atomic<bool> m_run{true};
 
     int m_v4l2_h264_encoder = -1;
 
