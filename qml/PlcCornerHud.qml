@@ -1,0 +1,487 @@
+import QtQuick
+import QtQuick.Layouts
+
+Item {
+    id: hud
+
+    property bool isYard: false
+    property bool showClock: true
+
+    property real houseTemp: 0.0
+    property bool hasHouseTemp: false
+    property real houseRh: 0.0
+    property bool hasHouseRh: false
+
+    property real floorTemp: 0.0
+    property bool hasFloorTemp: false
+
+    property real yardTemp: 0.0
+    property bool hasYardTemp: false
+    property real yardRh: 0.0
+    property bool hasYardRh: false
+
+    property string thermostatAction: "idle" // "heating" | "cooling" | "idle"
+    property string preset: ""
+    property real targetLow: 80.0
+    property real targetHigh: 85.0
+    property bool fanOn: false
+    property bool uvOn: false
+    property string weather: ""
+
+    property string clockText: ""
+
+    width: 545
+    implicitHeight: card.implicitHeight
+    height: card.implicitHeight
+
+    function fmtTemp(val, hasVal, suffix) {
+        if (!hasVal) return "--.-" + (suffix || "°")
+        return Number(val).toFixed(1) + (suffix || "°")
+    }
+
+    function fmtRh(val, hasVal) {
+        if (!hasVal) return "--% RH"
+        return Math.round(val) + "% RH"
+    }
+
+    function clampRatio(val) {
+        var minScale = 65.0
+        var maxScale = 95.0
+        var r = (val - minScale) / (maxScale - minScale)
+        if (r < 0.0) return 0.0
+        if (r > 1.0) return 1.0
+        return r
+    }
+
+    function actionLabel(act) {
+        if (act === "heating") return "HEAT"
+        if (act === "cooling") return "COOL"
+        return "IDLE"
+    }
+
+    function actionBg(act) {
+        if (act === "heating") return "#3DF59E0B"
+        if (act === "cooling") return "#3D38BDF8"
+        return "#4764748B"
+    }
+
+    function actionBorder(act) {
+        if (act === "heating") return "#8CF59E0B"
+        if (act === "cooling") return "#8C38BDF8"
+        return "#5994A3B8"
+    }
+
+    function actionFg(act) {
+        if (act === "heating") return "#FCD34D"
+        if (act === "cooling") return "#7DD3FC"
+        return "#CBD5E1"
+    }
+
+    function updateClock() {
+        var now = new Date()
+        clockText = Qt.formatTime(now, "h:mm AP")
+    }
+
+    Component.onCompleted: updateClock()
+
+    Timer {
+        interval: 1000
+        running: hud.visible && hud.showClock
+        repeat: true
+        onTriggered: hud.updateClock()
+    }
+
+    // Soft drop shadow behind card
+    Rectangle {
+        anchors.fill: card
+        anchors.topMargin: 10
+        anchors.leftMargin: 0
+        anchors.rightMargin: 0
+        anchors.bottomMargin: -10
+        radius: card.radius + 4
+        color: "#48000000"
+    }
+
+    // Frosted glass Variant A card
+    Rectangle {
+        id: card
+        width: parent.width
+        implicitHeight: cardCol.implicitHeight + 44
+        height: implicitHeight
+        radius: 25
+        color: "#C20B0F17"
+        border.color: "#22FFFFFF"
+        border.width: 2
+
+        ColumnLayout {
+            id: cardCol
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.margins: 24
+            anchors.leftMargin: 28
+            anchors.rightMargin: 28
+            spacing: 0
+
+            // ── Top header row ──────────────────────────────────────────────
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 12
+
+                Text {
+                    Layout.fillWidth: true
+                    textFormat: Text.RichText
+                    text: {
+                        if (hud.isYard) {
+                            var w = hud.weather.length > 0 ? (" · " + hud.weather) : ""
+                            return "<b style='color:#FFFFFF;'>YARD PEN</b>" + w
+                        } else {
+                            var p = hud.preset.length > 0 ? (" · " + hud.preset) : ""
+                            return "<b style='color:#FFFFFF;'>INSIDE HOUSE</b>" + p
+                        }
+                    }
+                    color: "#CBD5E1"
+                    font.pixelSize: 24
+                    elide: Text.ElideRight
+                }
+
+                Text {
+                    visible: hud.showClock && hud.clockText.length > 0
+                    text: hud.clockText
+                    color: "#CBD5E1"
+                    font.pixelSize: 24
+                    font.weight: Font.Medium
+                }
+            }
+
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.topMargin: 12
+                Layout.bottomMargin: 16
+                height: 2
+                color: "#1AFFFFFF"
+            }
+
+            // ── Main row: Big Temp + RH on left, Status Badges on right ─────
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 16
+
+                ColumnLayout {
+                    Layout.alignment: Qt.AlignTop
+                    spacing: 4
+
+                    Text {
+                        text: hud.isYard
+                              ? hud.fmtTemp(hud.yardTemp, hud.hasYardTemp, "°")
+                              : hud.fmtTemp(hud.houseTemp, hud.hasHouseTemp, "°")
+                        color: "#FFFFFF"
+                        font.pixelSize: 70
+                        font.weight: Font.ExtraBold
+                        font.letterSpacing: -1.5
+                        lineHeight: 0.95
+                    }
+
+                    Text {
+                        text: hud.isYard
+                              ? hud.fmtRh(hud.yardRh, hud.hasYardRh)
+                              : hud.fmtRh(hud.houseRh, hud.hasHouseRh)
+                        color: "#93C5FD"
+                        font.pixelSize: 28
+                        font.weight: Font.DemiBold
+                    }
+                }
+
+                Item { Layout.fillWidth: true }
+
+                ColumnLayout {
+                    Layout.alignment: Qt.AlignTop | Qt.AlignRight
+                    spacing: 12
+
+                    // House mode: HEAT / COOL / IDLE badge
+                    Rectangle {
+                        visible: !hud.isYard
+                        Layout.alignment: Qt.AlignRight
+                        radius: 12
+                        color: hud.actionBg(hud.thermostatAction)
+                        border.color: hud.actionBorder(hud.thermostatAction)
+                        border.width: 2
+                        implicitWidth: actTxt.implicitWidth + 30
+                        implicitHeight: actTxt.implicitHeight + 12
+
+                        Text {
+                            id: actTxt
+                            anchors.centerIn: parent
+                            text: hud.actionLabel(hud.thermostatAction)
+                            color: hud.actionFg(hud.thermostatAction)
+                            font.pixelSize: 24
+                            font.weight: Font.ExtraBold
+                            font.letterSpacing: 1.0
+                        }
+                    }
+
+                    // House mode: Fan icon badge + UV pill
+                    RowLayout {
+                        visible: !hud.isYard
+                        Layout.alignment: Qt.AlignRight
+                        spacing: 12
+
+                        // Fan badge
+                        Rectangle {
+                            radius: 12
+                            color: hud.fanOn ? "#3822C55E" : "#4D475569"
+                            border.color: hud.fanOn ? "#8C22C55E" : "#4764748B"
+                            border.width: 2
+                            implicitWidth: 52
+                            implicitHeight: 42
+
+                            Canvas {
+                                id: fanCanvas
+                                width: 30
+                                height: 30
+                                anchors.centerIn: parent
+                                property color bladeColor: hud.fanOn ? "#86EFAC" : "#64748B"
+                                onBladeColorChanged: requestPaint()
+
+                                onPaint: {
+                                    var ctx = getContext("2d")
+                                    ctx.reset()
+                                    ctx.clearRect(0, 0, width, height)
+                                    ctx.fillStyle = bladeColor
+                                    var cx = width / 2
+                                    var cy = height / 2
+                                    ctx.translate(cx, cy)
+                                    for (var i = 0; i < 4; i++) {
+                                        ctx.save()
+                                        ctx.rotate(i * Math.PI / 2)
+                                        ctx.beginPath()
+                                        ctx.moveTo(0, -2.2)
+                                        ctx.bezierCurveTo(6.5, -12.5, 13.5, -9.5, 11.5, -2.5)
+                                        ctx.bezierCurveTo(9.5, 2.0, 3.0, 1.5, 0, -2.2)
+                                        ctx.closePath()
+                                        ctx.fill()
+                                        ctx.restore()
+                                    }
+                                    ctx.beginPath()
+                                    ctx.arc(0, 0, 3.2, 0, Math.PI * 2)
+                                    ctx.fill()
+                                }
+
+                                RotationAnimator on rotation {
+                                    from: 0
+                                    to: 360
+                                    duration: 1600
+                                    loops: Animation.Infinite
+                                    running: hud.visible && !hud.isYard && hud.fanOn
+                                }
+                            }
+                        }
+
+                        // UV pill
+                        Rectangle {
+                            radius: 12
+                            color: hud.uvOn ? "#4DA855F7" : "#4D475569"
+                            border.color: hud.uvOn ? "#A6C084FC" : "#5264748B"
+                            border.width: 2
+                            implicitWidth: uvTxt.implicitWidth + 28
+                            implicitHeight: 42
+
+                            Text {
+                                id: uvTxt
+                                anchors.centerIn: parent
+                                text: "UV"
+                                color: hud.uvOn ? "#F3E8FF" : "#94A3B8"
+                                font.pixelSize: 24
+                                font.weight: Font.ExtraBold
+                                font.letterSpacing: 1.0
+                            }
+                        }
+                    }
+
+                    // Yard mode: Preset idle pill (Daytime / Night)
+                    Rectangle {
+                        visible: hud.isYard && hud.preset.length > 0
+                        Layout.alignment: Qt.AlignRight
+                        radius: 12
+                        color: "#4764748B"
+                        border.color: "#5994A3B8"
+                        border.width: 2
+                        implicitWidth: presetTxt.implicitWidth + 28
+                        implicitHeight: presetTxt.implicitHeight + 12
+
+                        Text {
+                            id: presetTxt
+                            anchors.centerIn: parent
+                            text: hud.preset.toUpperCase()
+                            color: "#CBD5E1"
+                            font.pixelSize: 23
+                            font.weight: Font.ExtraBold
+                            font.letterSpacing: 0.9
+                        }
+                    }
+                }
+            }
+
+            // ── PLC Target-Band Range Bar (House mode only) ─────────────────
+            ColumnLayout {
+                visible: !hud.isYard
+                Layout.fillWidth: true
+                Layout.topMargin: 18
+                spacing: 8
+
+                Item {
+                    id: rangeTrackWrap
+                    Layout.fillWidth: true
+                    height: 30
+
+                    Rectangle {
+                        id: rangeTrack
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        height: 14
+                        radius: 7
+                        color: "#24FFFFFF"
+
+                        Rectangle {
+                            property real leftFrac: hud.clampRatio(hud.targetLow)
+                            property real rightFrac: hud.clampRatio(hud.targetHigh)
+                            x: rangeTrack.width * leftFrac
+                            width: Math.max(rangeTrack.width * 0.04, rangeTrack.width * (rightFrac - leftFrac))
+                            height: parent.height
+                            radius: parent.radius
+                            gradient: Gradient {
+                                orientation: Gradient.Horizontal
+                                GradientStop { position: 0.0; color: "#8CF59E0B" }
+                                GradientStop { position: 0.5; color: "#9922C55E" }
+                                GradientStop { position: 1.0; color: "#8C38BDF8" }
+                            }
+                        }
+                    }
+
+                    // Marker glow
+                    Rectangle {
+                        visible: hud.hasHouseTemp
+                        width: 38
+                        height: 38
+                        radius: 19
+                        color: "#45FFFFFF"
+                        anchors.verticalCenter: parent.verticalCenter
+                        x: Math.max(0, Math.min(rangeTrackWrap.width - width,
+                            rangeTrackWrap.width * hud.clampRatio(hud.houseTemp) - width / 2))
+                    }
+
+                    // Live temp marker dot
+                    Rectangle {
+                        visible: hud.hasHouseTemp
+                        width: 28
+                        height: 28
+                        radius: 14
+                        color: "#FFFFFF"
+                        border.color: "#0F172A"
+                        border.width: 4
+                        anchors.verticalCenter: parent.verticalCenter
+                        x: Math.max(0, Math.min(rangeTrackWrap.width - width,
+                            rangeTrackWrap.width * hud.clampRatio(hud.houseTemp) - width / 2))
+                    }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+
+                    Text {
+                        text: Math.round(hud.targetLow) + "°"
+                        color: "#94A3B8"
+                        font.pixelSize: 22
+                        font.weight: Font.Medium
+                    }
+
+                    Item { Layout.fillWidth: true }
+
+                    Text {
+                        text: "Target Band"
+                        color: "#94A3B8"
+                        font.pixelSize: 22
+                        font.weight: Font.Medium
+                    }
+
+                    Item { Layout.fillWidth: true }
+
+                    Text {
+                        text: Math.round(hud.targetHigh) + "°"
+                        color: "#94A3B8"
+                        font.pixelSize: 22
+                        font.weight: Font.Medium
+                    }
+                }
+            }
+
+            // ── Footer row ──────────────────────────────────────────────────
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.topMargin: 16
+                Layout.bottomMargin: 14
+                height: 2
+                color: "#1AFFFFFF"
+            }
+
+            // House footer: Floor + Yard
+            RowLayout {
+                visible: !hud.isYard
+                Layout.fillWidth: true
+                spacing: 12
+
+                Text {
+                    textFormat: Text.RichText
+                    text: "Floor: <b style='color:#FFFFFF;'>" + hud.fmtTemp(hud.floorTemp, hud.hasFloorTemp, "°F") + "</b>"
+                    color: "#CBD5E1"
+                    font.pixelSize: 24
+                }
+
+                Item { Layout.fillWidth: true }
+
+                Text {
+                    textFormat: Text.RichText
+                    text: "Yard: <b style='color:#FFFFFF;'>" + hud.fmtTemp(hud.yardTemp, hud.hasYardTemp, "°F") + "</b>"
+                    color: "#CBD5E1"
+                    font.pixelSize: 24
+                }
+            }
+
+            // Yard footer: House temp + Action badge
+            RowLayout {
+                visible: hud.isYard
+                Layout.fillWidth: true
+                spacing: 12
+
+                Text {
+                    textFormat: Text.RichText
+                    text: "House: <b style='color:#FFFFFF;'>" + hud.fmtTemp(hud.houseTemp, hud.hasHouseTemp, "°F") + "</b>"
+                    color: "#CBD5E1"
+                    font.pixelSize: 24
+                }
+
+                Item { Layout.fillWidth: true }
+
+                Rectangle {
+                    radius: 10
+                    color: hud.actionBg(hud.thermostatAction)
+                    border.color: hud.actionBorder(hud.thermostatAction)
+                    border.width: 2
+                    implicitWidth: yardActTxt.implicitWidth + 24
+                    implicitHeight: yardActTxt.implicitHeight + 10
+
+                    Text {
+                        id: yardActTxt
+                        anchors.centerIn: parent
+                        text: hud.actionLabel(hud.thermostatAction)
+                        color: hud.actionFg(hud.thermostatAction)
+                        font.pixelSize: 22
+                        font.weight: Font.ExtraBold
+                        font.letterSpacing: 0.9
+                    }
+                }
+            }
+        }
+    }
+}

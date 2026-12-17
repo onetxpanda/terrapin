@@ -61,6 +61,30 @@ ApplicationWindow {
     property var activeLocalCamera: localCameraRepeater.count > 0 ? localCameraRepeater.itemAt(0) : null
     property int activeCameraIndex: cameraSwitcher.currentIndex
     property string webMaskPeekKey: ""
+    property bool activeCameraIsYard: {
+        var list = window.activeCameras
+        var idx = cameraSwitcher.currentIndex
+        if (idx < 0 || idx >= list.length) {
+            return false
+        }
+        var hay = ((list[idx].title || "") + " " + (list[idx].name || "") + " " + (list[idx].streamName || "")).toLowerCase()
+        return hay.indexOf("yard") >= 0 || hay.indexOf("outdoor") >= 0 || hay.indexOf("porch") >= 0
+    }
+    property string activeCameraKey: {
+        var list = window.activeCameras
+        var idx = cameraSwitcher.currentIndex
+        if (idx < 0 || idx >= list.length) {
+            return ""
+        }
+        return list[idx].name || ""
+    }
+    property var activePipConfig: {
+        var _rev = go2rtc.pipRevision
+        if (!activeCameraKey || activeCameraKey.length === 0) {
+            return { enabled: false, sourceStream: "", corner: "top-right", sizePercent: 24, label: "" }
+        }
+        return go2rtc.pipConfigFor(activeCameraKey)
+    }
     property var activeCameras: {
         var _metaRefresh = go2rtc.filteredStreams
         var list = []
@@ -115,7 +139,33 @@ ApplicationWindow {
         cameraSwitcher.currentIndex = idx
         var list = window.activeCameras
         if (idx >= 0 && idx < list.length) {
+            settings.activeCameraKey = list[idx].name
             sensors.notifyCameraSelected(list[idx].title)
+        }
+    }
+
+    function restoreSavedCamera() {
+        var list = window.activeCameras
+        if (list.length <= 0) {
+            return
+        }
+        var targetIdx = -1
+        var saved = settings.activeCameraKey || ""
+        if (saved.length > 0) {
+            for (var i = 0; i < list.length; i++) {
+                if (list[i].name === saved || list[i].streamName === saved) {
+                    targetIdx = i
+                    break
+                }
+            }
+        }
+        if (targetIdx < 0) {
+            targetIdx = (cameraSwitcher.currentIndex >= 0 && cameraSwitcher.currentIndex < list.length)
+                ? cameraSwitcher.currentIndex : 0
+            settings.activeCameraKey = list[targetIdx].name
+        }
+        if (cameraSwitcher.currentIndex !== targetIdx) {
+            cameraSwitcher.currentIndex = targetIdx
         }
     }
 
@@ -130,7 +180,10 @@ ApplicationWindow {
         sensors.syncCameraOptions(titles, activeTitle)
     }
 
-    onActiveCamerasChanged: syncHaCameraOptions()
+    onActiveCamerasChanged: {
+        restoreSavedCamera()
+        syncHaCameraOptions()
+    }
 
     function execLater(contextObject, delay, callback, args) {
         var timer = Qt.createQmlObject("import QtQml; Timer { }", contextObject);
@@ -161,6 +214,17 @@ ApplicationWindow {
         property string indoorHumidityEntity: ""
         property string thermalImageEntity: ""
         property string messageEntity: ""
+
+        // Variant A PLC Corner HUD entities
+        property string houseTempEntity: "sensor.tortoise_plc_effective_temperature"
+        property string houseHumidityEntity: "sensor.tortoise_plc_humidity"
+        property string thermostatEntity: "climate.tortoise_plc_tortoise_thermostat"
+        property string uvSwitchEntity: "switch.tortoise_plc_uv_light"
+        property string fanEntity: ""
+        property string floorTempEntity: "sensor.p1_center_temperature"
+        property string yardTempEntity: "sensor.back_porch_sensor_temperature"
+        property string yardHumidityEntity: "sensor.back_porch_sensor_humidity"
+        property string weatherEntity: "weather.home"
     }
 
     Settings {
@@ -185,10 +249,11 @@ ApplicationWindow {
         property bool notificationsEnabled: false
         property bool buzzerEnabled: false
         property bool showTimeOverlay: true
-        property bool showEnvironmentalOverlay: false
+        property bool showEnvironmentalOverlay: true
         property bool showStatsOverlay: false
         property bool localCamera0Enabled: true
         property bool localCamera1Enabled: true
+        property string activeCameraKey: ""
 
         property var breakingNewsBeginTime: 0
 
@@ -238,10 +303,8 @@ ApplicationWindow {
         renderStream.run()
         sensors.run()
         openWeather.run()
-
-        //kitchenCameraItem.run()
-        //insideBoxCameraItem.run()
-        //yardCameraItem.run()
+        restoreSavedCamera()
+        syncHaCameraOptions()
     }
 
     Timer {
@@ -315,46 +378,20 @@ ApplicationWindow {
             newsOverlay.headline = sensors.currentMessage
         }
 
-        onCurrentCameraChanged: function(currentCamera) {
-            var name = sensors.currentCamera.toLowerCase()
-            var remoteIdx = -1
-            for (var i = 0; i < go2rtc.activeStreams.length; i++) {
-                if (go2rtc.activeStreams[i].toLowerCase() === name) {
-                    remoteIdx = i
-                    break
-                }
-            }
-            if (remoteIdx >= 0) {
-                window.selectCameraIndex(localCameraRepeater.count + remoteIdx)
-            }
-            else if (sensors.currentCamera == "Kitchen") {
-                window.selectCameraIndex(0)
-            }
-            else if (sensors.currentCamera == "Inside Box") {
-                window.selectCameraIndex(1)
-            }
-            else {
-                window.selectCameraIndex(2)
-            }
-        }
-
         onConnectionStateChanged: function(connectionState) {
             switch (sensors.connectionState) {
                 case SensorTypes.Connection.Connected:
                 {
-                    environmentalOverlay.valid = true;
                     break;
                 }
                 case SensorTypes.Connection.Disconnected:
                 {
-                    environmentalOverlay.valid = false;
                     var warningText = "Disconnected";
                     warningOverlay.text = warningText;
                     reTerminal.setLed(ReTerminal.Led.StaRed, true);
                     break;
                 }
                 default: {
-                    environmentalOverlay.valid = false;
                     break;
                 }
             }
@@ -362,8 +399,12 @@ ApplicationWindow {
 
         onCameraSelectRequested: function(cameraTitle) {
             var list = window.activeCameras
+            var target = (cameraTitle || "").toLowerCase()
             for (var i = 0; i < list.length; i++) {
-                if (list[i].title === cameraTitle || list[i].name === cameraTitle) {
+                if ((list[i].title || "").toLowerCase() === target ||
+                    (list[i].name || "").toLowerCase() === target ||
+                    (list[i].streamName || "").toLowerCase() === target) {
+                    settings.activeCameraKey = list[i].name
                     if (cameraSwitcher.currentIndex !== i) {
                         cameraSwitcher.currentIndex = i
                     }
@@ -620,11 +661,7 @@ ApplicationWindow {
             states: [
                 State {
                     name: "breaking-news"
-                    PropertyChanges { 
-                        target: timeOverlay
-                        visible: false
-                    }
-                    PropertyChanges { 
+                    PropertyChanges {
                         target: newsOverlay
                         visible: true
                     }
@@ -709,109 +746,69 @@ ApplicationWindow {
                 visible: false
             }
 
-            Rectangle {
-                id: blurRect
+            PipOverlay {
+                id: pipOverlay
+                z: 8
+                active: !!(window.activePipConfig && window.activePipConfig.enabled && window.activePipConfig.sourceStream)
+                streamName: (window.activePipConfig && window.activePipConfig.sourceStream) ? window.activePipConfig.sourceStream : ""
+                corner: (window.activePipConfig && window.activePipConfig.corner) ? window.activePipConfig.corner : "top-right"
+                sizePercent: (window.activePipConfig && window.activePipConfig.sizePercent) ? window.activePipConfig.sizePercent : 24
+                label: (window.activePipConfig && window.activePipConfig.label) ? window.activePipConfig.label : ""
+            }
+
+            PlcCornerHud {
+                id: plcCornerHud
                 anchors.top: parent.top
                 anchors.left: parent.left
+                anchors.topMargin: 32
+                anchors.leftMargin: 32
+                z: 10
+
+                visible: settings.showEnvironmentalOverlay
+                isYard: window.activeCameraIsYard
+                showClock: settings.showTimeOverlay
+
+                houseTemp: sensors.houseTemp
+                hasHouseTemp: sensors.hasHouseTemp
+                houseRh: sensors.houseHumidity
+                hasHouseRh: sensors.hasHouseHumidity
+
+                floorTemp: sensors.floorTemp
+                hasFloorTemp: sensors.hasFloorTemp
+
+                yardTemp: sensors.yardTemp
+                hasYardTemp: sensors.hasYardTemp
+                yardRh: sensors.yardHumidity
+                hasYardRh: sensors.hasYardHumidity
+
+                thermostatAction: sensors.thermostatAction
+                preset: sensors.thermostatPreset
+                targetLow: sensors.targetTempLow
+                targetHigh: sensors.targetTempHigh
+                fanOn: sensors.fanOn
+                uvOn: sensors.uvOn
+                weather: sensors.weatherCondition
+            }
+
+            Rectangle {
+                id: warningPill
+                visible: warningOverlay.text.length > 0
+                anchors.top: parent.top
                 anchors.right: parent.right
-                height: 64
-                color: "#AA000000"
-
-                TimeOverlay {
-                    id: timeOverlay
-
-                    anchors.top: parent.top
-                    anchors.left: parent.left
-                    anchors.bottom: parent.bottom
-
-                    visible: settings.showTimeOverlay
-
-                    timeFontSize: 36
-                    z: 10
-                }
+                anchors.margins: 32
+                radius: 16
+                color: "#CC0B0F17"
+                border.color: "#88E76F6F"
+                border.width: 2
+                implicitWidth: warningOverlay.implicitWidth + 32
+                implicitHeight: warningOverlay.implicitHeight + 16
+                z: 20
 
                 WarningOverlay {
                     id: warningOverlay
-
-                    anchors.top: parent.top
-                    anchors.left: parent.left
-                    anchors.leftMargin: 240
-                    anchors.bottom: parent.bottom
-
-                    warningFontSize: 36
-
+                    anchors.centerIn: parent
+                    warningFontSize: 28
                     text: ""
-                    z: 20
-                }
-
-                EnvironmentalOverlay {
-                    id: environmentalOverlay
-
-                    anchors.top: parent.top
-                    anchors.right: parent.right
-
-                    visible: settings.showEnvironmentalOverlay
-
-                    environmentalFontSize: 36
-
-                    showHeater: cameraSwitcher.currentIndex == 1
-                    showLight: cameraSwitcher.currentIndex == 0
-
-                    temperature: {
-                        if (cameraSwitcher.currentIndex == 0) {
-                            return sensors.indoorTemperature.toFixed(0)
-                        }
-                        else if (cameraSwitcher.currentIndex == 1) {
-                            return sensors.temperature.toFixed(0)
-                        }
-                        else {
-                            return openWeather.temperature.toFixed(0)
-                        }
-                    }
-                    humidity: {
-                        if (cameraSwitcher.currentIndex == 0) {
-                            return sensors.indoorHumidity.toFixed(0)
-                        }
-                        else if (cameraSwitcher.currentIndex == 1) {
-                            return sensors.humidity.toFixed(0)
-                        }
-                        else {
-                            return openWeather.humidity.toFixed(0)
-                        }
-                    }
-
-                    temperatureState: {
-                        if (cameraSwitcher.currentIndex == 0) {
-                            return sensors.indoorTemperatureState
-                        }
-                        else if (cameraSwitcher.currentIndex == 1) {
-                            return sensors.temperatureState
-                        }
-                        else {
-                            return openWeather.temperatureState
-                        }
-                    }
-                    humidityState: {
-                        if (cameraSwitcher.currentIndex == 0) {
-                            return sensors.indoorHumidityState
-                        }
-                        else if (cameraSwitcher.currentIndex == 1) {
-                            return sensors.humidityState
-                        }
-                        else {
-                            return openWeather.humidityState
-                        }
-                    }
-                    heaterPowerState: {
-                        sensors.heaterPowerState
-                    }
-                    lightPowerState: {
-                        sensors.lightPowerState
-                    }
-                    humidifierState: {
-                        sensors.humidifierState
-                    }
-                    //uvState: sensors.uvState
                 }
             }
         }

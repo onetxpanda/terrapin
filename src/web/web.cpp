@@ -117,6 +117,13 @@ void Web::refreshStateCache() {
             o.insert("maskEnabled", m_maskManager->isEnabled(name));
             o.insert("maskSummary", m_maskManager->summary(name));
         }
+        if (m_go2rtc && !name.isEmpty()) {
+            QVariantMap pip = m_go2rtc->pipConfigFor(name);
+            bool pipOn = pip.value("enabled").toBool() && !pip.value("sourceStream").toString().isEmpty();
+            o.insert("pipEnabled", pipOn);
+            o.insert("pipSummary", pip.value("summary").toString());
+            o.insert("pipSource", pip.value("sourceStream").toString());
+        }
         arr.append(o);
     }
 
@@ -388,9 +395,18 @@ QJsonObject Web::buildCamerasConfigJson() const {
                 gObj.insert("maskInverted", m_maskManager->isInverted(gKey));
                 gObj.insert("maskSummary", m_maskManager->summary(gKey));
             }
+            if (!gKey.isEmpty()) {
+                gObj.insert("pip", QJsonObject::fromVariantMap(m_go2rtc->pipConfigFor(gKey)));
+            }
             groups.append(gObj);
         }
         out.insert("cameraGroups", groups);
+
+        QJsonArray allStreams;
+        for (const QVariant &sv : m_go2rtc->allStreamsInfo()) {
+            allStreams.append(QJsonObject::fromVariantMap(sv.toMap()));
+        }
+        out.insert("allStreams", allStreams);
     }
 
     QJsonArray locals;
@@ -411,6 +427,9 @@ QJsonObject Web::buildCamerasConfigJson() const {
             if (m_maskManager) {
                 lo.insert("maskEnabled", m_maskManager->isEnabled(key));
                 lo.insert("maskSummary", m_maskManager->summary(key));
+            }
+            if (m_go2rtc) {
+                lo.insert("pip", QJsonObject::fromVariantMap(m_go2rtc->pipConfigFor(key)));
             }
             locals.append(lo);
         }
@@ -485,9 +504,11 @@ QJsonObject Web::buildSettingsJson() const {
         ha.insert("mdns", m_haSettings->property("mdns").toBool());
         QJsonObject mapping;
         static const char *kMapKeys[] = {
+            "houseTempEntity", "houseHumidityEntity", "thermostatEntity", "uvSwitchEntity",
+            "fanEntity", "floorTempEntity", "yardTempEntity", "yardHumidityEntity",
+            "weatherEntity", "messageEntity",
             "heaterPowerEntity", "heaterSwitchEntity", "lightPowerEntity", "lightSwitchEntity",
-            "temperatureEntity", "humidityEntity", "indoorTemperatureEntity", "indoorHumidityEntity",
-            "messageEntity"
+            "temperatureEntity", "humidityEntity", "indoorTemperatureEntity", "indoorHumidityEntity"
         };
         for (const char *k : kMapKeys) {
             mapping.insert(QString::fromLatin1(k), m_haSettings->property(k).toString());
@@ -502,6 +523,26 @@ QJsonObject Web::buildSettingsJson() const {
             ents.append(e);
         }
         ha.insert("entities", ents);
+
+        QJsonObject tel;
+        tel.insert("houseTemp", m_sensors->property("houseTemp").toDouble());
+        tel.insert("hasHouseTemp", m_sensors->property("hasHouseTemp").toBool());
+        tel.insert("houseHumidity", m_sensors->property("houseHumidity").toDouble());
+        tel.insert("hasHouseHumidity", m_sensors->property("hasHouseHumidity").toBool());
+        tel.insert("floorTemp", m_sensors->property("floorTemp").toDouble());
+        tel.insert("hasFloorTemp", m_sensors->property("hasFloorTemp").toBool());
+        tel.insert("yardTemp", m_sensors->property("yardTemp").toDouble());
+        tel.insert("hasYardTemp", m_sensors->property("hasYardTemp").toBool());
+        tel.insert("yardHumidity", m_sensors->property("yardHumidity").toDouble());
+        tel.insert("hasYardHumidity", m_sensors->property("hasYardHumidity").toBool());
+        tel.insert("thermostatAction", m_sensors->property("thermostatAction").toString());
+        tel.insert("thermostatPreset", m_sensors->property("thermostatPreset").toString());
+        tel.insert("targetTempLow", m_sensors->property("targetTempLow").toDouble());
+        tel.insert("targetTempHigh", m_sensors->property("targetTempHigh").toDouble());
+        tel.insert("uvOn", m_sensors->property("uvOn").toBool());
+        tel.insert("fanOn", m_sensors->property("fanOn").toBool());
+        tel.insert("weatherCondition", m_sensors->property("weatherCondition").toString());
+        root.insert("telemetry", tel);
     }
     root.insert("homeassistant", ha);
 
@@ -702,6 +743,56 @@ void Web::serve() {
         sendJson(res, out);
     });
 
+    m_server->Get("/api/pip", [this](const httplib::Request &req, httplib::Response &res) {
+        m_lastViewerMs.store(nowMs());
+        QString camKey = req.has_param("camera") ? QString::fromStdString(req.get_param_value("camera")) : QString();
+        QJsonObject out;
+        if (!runOnUiThread([&]() {
+            if (m_go2rtc) {
+                out = QJsonObject::fromVariantMap(m_go2rtc->pipConfigFor(camKey));
+                out.insert("cameraKey", camKey);
+                QJsonArray allStreams;
+                for (const QVariant &sv : m_go2rtc->allStreamsInfo()) {
+                    allStreams.append(QJsonObject::fromVariantMap(sv.toMap()));
+                }
+                out.insert("allStreams", allStreams);
+            }
+        })) {
+            sendJson(res, QJsonObject{{"error", "UI thread timeout"}}, 503);
+            return;
+        }
+        sendJson(res, out);
+    });
+
+    m_server->Post("/api/pip", [this](const httplib::Request &req, httplib::Response &res) {
+        m_lastViewerMs.store(nowMs());
+        QJsonDocument doc = QJsonDocument::fromJson(QByteArray::fromStdString(req.body));
+        if (!doc.isObject()) {
+            sendJson(res, QJsonObject{{"error", "invalid body"}}, 400);
+            return;
+        }
+        QJsonObject obj = doc.object();
+        QString camKey = obj.value("cameraKey").toString().trimmed();
+        if (camKey.isEmpty()) {
+            sendJson(res, QJsonObject{{"error", "missing cameraKey"}}, 400);
+            return;
+        }
+        QJsonObject out;
+        if (!runOnUiThread([&]() {
+            if (m_go2rtc) {
+                m_go2rtc->setPipConfig(camKey, obj.toVariantMap());
+                out = QJsonObject::fromVariantMap(m_go2rtc->pipConfigFor(camKey));
+                out.insert("cameraKey", camKey);
+            }
+            refreshStateCache();
+            requestGrab();
+        })) {
+            sendJson(res, QJsonObject{{"error", "UI thread timeout"}}, 503);
+            return;
+        }
+        sendJson(res, out);
+    });
+
     m_server->Get("/api/settings", [this](const httplib::Request &, httplib::Response &res) {
         m_lastViewerMs.store(nowMs());
         QJsonObject out;
@@ -769,14 +860,22 @@ void Web::serve() {
                     if (ha.contains("mapping") && ha.value("mapping").isObject()) {
                         QJsonObject mp = ha.value("mapping").toObject();
                         static const char *kMapKeys[] = {
+                            "houseTempEntity", "houseHumidityEntity", "thermostatEntity", "uvSwitchEntity",
+                            "fanEntity", "floorTempEntity", "yardTempEntity", "yardHumidityEntity",
+                            "weatherEntity", "messageEntity",
                             "heaterPowerEntity", "heaterSwitchEntity", "lightPowerEntity", "lightSwitchEntity",
-                            "temperatureEntity", "humidityEntity", "indoorTemperatureEntity", "indoorHumidityEntity",
-                            "messageEntity"
+                            "temperatureEntity", "humidityEntity", "indoorTemperatureEntity", "indoorHumidityEntity"
                         };
                         for (const char *k : kMapKeys) {
                             if (mp.contains(QLatin1String(k))) {
-                                m_haSettings->setProperty(k, mp.value(QLatin1String(k)).toString());
+                                QString v = mp.value(QLatin1String(k)).toString().trimmed();
+                                m_haSettings->setProperty(k, v);
+                                qs.setValue(QStringLiteral("homeassistant/") + QString::fromLatin1(k), v);
                             }
+                        }
+                        qs.sync();
+                        if (m_sensors) {
+                            QMetaObject::invokeMethod(m_sensors, "reloadEntityMappings");
                         }
                     }
                 }

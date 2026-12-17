@@ -31,6 +31,7 @@
     youtube: '<svg width="22" height="20" viewBox="0 0 24 24"><path fill="#FF0000" d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.6 12 3.6 12 3.6s-7.5 0-9.4.5A3 3 0 0 0 .5 6.2 31.6 31.6 0 0 0 0 12a31.6 31.6 0 0 0 .5 5.8 3 3 0 0 0 2.1 2.1C4.5 20.4 12 20.4 12 20.4s7.5 0 9.4-.5a3 3 0 0 0 2.1-2.1A31.6 31.6 0 0 0 24 12a31.6 31.6 0 0 0-.5-5.8z"/><polygon fill="#fff" points="9.6,15.6 15.8,12 9.6,8.4"/></svg>',
     settings: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>',
     mask: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><rect x="7" y="7" width="10" height="10" fill="currentColor" opacity="0.35"/></svg>',
+    pip: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><rect x="12" y="7" width="7" height="5" rx="1" fill="currentColor" opacity="0.45"/></svg>',
     broadcast: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9"/><path d="M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5"/><circle cx="12" cy="12" r="2"/><path d="M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5"/><path d="M19.1 4.9C23 8.8 23 15.1 19.1 19"/></svg>',
     clock: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>',
     thermometer: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 14.76V3.5a2.5 2.5 0 0 0-5 0v11.26a4.5 4.5 0 1 0 5 0z"/></svg>',
@@ -118,6 +119,7 @@
     showStreamKey: false,
 
     maskModal: null,         // { cameraKey, title, enabled, inverted, zones: [], selectedIdx: -1 }
+    pipModal: null,          // { cameraKey, title, enabled, sourceStream, corner, sizePercent, label, allStreams: [] }
     toast: null,
     toastTimer: null,
   };
@@ -360,6 +362,7 @@
         ? '<span class="cam-state">Switching…</span>'
         : (isActive ? '<span class="live-dot">On air</span>' : '');
       const maskPill = c.maskEnabled ? `<span>· ${esc(c.maskSummary || 'Mask On')}</span>` : '';
+      const pipPill = c.pipEnabled ? `<span style="color:var(--accent);">· PiP: ${esc(c.pipSummary || 'On')}</span>` : '';
       return `
         <div class="camera-row${cls}" data-idx="${c.index}" role="button" tabindex="0">
           <div class="cam-icon-box">${ICONS.video}</div>
@@ -368,10 +371,12 @@
             <div class="cam-sub">
               ${statusHtml}
               ${c.detail ? `<span>${esc(c.detail)}</span>` : ''}
+              ${pipPill}
               ${maskPill}
             </div>
           </div>
           <div class="cam-actions">
+            <button type="button" class="btn btn-ghost btn-icon${c.pipEnabled ? ' btn-primary' : ''}" data-pip-key="${esc(c.name)}" data-pip-idx="${c.index}" data-pip-title="${esc(c.title || c.name)}" title="Picture-in-Picture">${ICONS.pip}</button>
             <button type="button" class="btn btn-ghost btn-icon" data-mask-key="${esc(c.name)}" data-mask-idx="${c.index}" data-mask-title="${esc(c.title || c.name)}" title="Privacy Mask">${ICONS.mask}</button>
           </div>
         </div>
@@ -386,6 +391,12 @@
           e.preventDefault();
           selectCamera(idx);
         }
+      });
+    });
+    listEl.querySelectorAll('[data-pip-key]').forEach(btn => {
+      btn.addEventListener('click', e => {
+        e.stopPropagation();
+        openPipModal(btn.dataset.pipKey, btn.dataset.pipTitle, parseInt(btn.dataset.pipIdx, 10));
       });
     });
     listEl.querySelectorAll('[data-mask-key]').forEach(btn => {
@@ -447,7 +458,7 @@
   // ── Screen.jpg 3fps preloader ──────────────────────────────────────────────
   async function fetchScreenFrame() {
     if (state.hidden || state.screenFetching) return;
-    const needPreview = state.tab === 'cameras' || !!state.maskModal;
+    const needPreview = state.tab === 'cameras' || !!state.maskModal || !!state.pipModal;
     if (!needPreview) return;
     state.screenFetching = true;
     try {
@@ -463,6 +474,8 @@
         if (imgEl) imgEl.src = url;
         const maskImg = document.getElementById('maskPreviewImg');
         if (maskImg) maskImg.src = url;
+        const pipImg = document.getElementById('pipPreviewImg');
+        if (pipImg) pipImg.src = url;
         if (prevUrl) setTimeout(() => URL.revokeObjectURL(prevUrl), 500);
         updatePreviewOverlayDom();
       }
@@ -705,6 +718,168 @@
     const endDrag = () => { drag = null; };
     stage.addEventListener('pointerup', endDrag);
     stage.addEventListener('pointercancel', endDrag);
+  }
+
+  // ── Per-Camera Picture-in-Picture Modal ────────────────────────────────────
+  async function openPipModal(cameraKey, title, camIndex) {
+    if (typeof camIndex === 'number' && !isNaN(camIndex) && camIndex >= 0) {
+      await selectCamera(camIndex);
+    }
+    try {
+      const data = await apiJson(`/api/pip?camera=${encodeURIComponent(cameraKey)}`);
+      state.pipModal = {
+        cameraKey,
+        title: title || cameraKey,
+        enabled: !!data.enabled,
+        sourceStream: data.sourceStream || '',
+        corner: data.corner || 'top-right',
+        sizePercent: Number(data.sizePercent || 24),
+        label: data.label || '',
+        allStreams: data.allStreams || [],
+      };
+      renderPipModal();
+      fetchScreenFrame();
+    } catch (e) {
+      showToast(e.message || 'Failed to load PiP config', false);
+    }
+  }
+
+  function closePipModal() {
+    state.pipModal = null;
+    elModalRoot.innerHTML = '';
+  }
+
+  function renderPipModal() {
+    const p = state.pipModal;
+    if (!p) { elModalRoot.innerHTML = ''; return; }
+    const streams = p.allStreams || [];
+    const corners = [
+      { id: 'top-right', label: 'Top-Right' },
+      { id: 'bottom-right', label: 'Bottom-Right' },
+      { id: 'bottom-left', label: 'Bottom-Left' },
+      { id: 'top-left', label: 'Top-Left' },
+    ];
+
+    elModalRoot.innerHTML = `
+      <div class="modal-backdrop" id="pipBackdrop">
+        <div class="modal" role="dialog" aria-modal="true">
+          <div class="modal-head">
+            <div>
+              <h3>Picture-in-Picture — ${esc(p.title)}</h3>
+              <div style="font-size:12px;color:var(--muted);margin-top:2px;">Applies only when <strong>${esc(p.title)}</strong> is the active camera. Lists all go2rtc streams (including thermal &amp; low-res).</div>
+            </div>
+            <button type="button" class="btn btn-ghost btn-small" id="btnPipClose">Close</button>
+          </div>
+
+          <div class="mask-stage" style="cursor:default;margin-bottom:14px;">
+            <img id="pipPreviewImg" alt="" ${state.lastScreenUrl ? `src="${state.lastScreenUrl}"` : ''}>
+          </div>
+
+          <div class="form-grid" style="margin-bottom:12px;">
+            <div class="field field-full">
+              <label class="toggle-row" style="margin:0;">
+                <span style="font-size:14px;font-weight:600;">Enable PiP Overlay on ${esc(p.title)}</span>
+                <span class="toggle"><input type="checkbox" id="chkPipEnabled" ${p.enabled ? 'checked' : ''}><span class="toggle-slider"></span></span>
+              </label>
+            </div>
+
+            <div class="field field-full">
+              <label class="flabel" for="selPipSource">PiP Camera / Stream (all go2rtc sources)</label>
+              <select id="selPipSource">
+                <option value="">— Select stream —</option>
+                ${streams.map(s => {
+                  const lbl = `${s.title || s.name} (${s.name}${s.detail ? ' · ' + s.detail : ''})`;
+                  return `<option value="${esc(s.name)}" ${p.sourceStream === s.name ? 'selected' : ''}>${esc(lbl)}</option>`;
+                }).join('')}
+                ${p.sourceStream && !streams.some(s => s.name === p.sourceStream)
+                  ? `<option value="${esc(p.sourceStream)}" selected>${esc(p.sourceStream)}</option>` : ''}
+              </select>
+            </div>
+
+            <div class="field">
+              <label class="flabel" for="selPipCorner">Corner Position</label>
+              <select id="selPipCorner">
+                ${corners.map(c => `<option value="${c.id}" ${p.corner === c.id ? 'selected' : ''}>${c.label}</option>`).join('')}
+              </select>
+            </div>
+
+            <div class="field">
+              <label class="flabel" for="inPipLabel">Corner Label (optional)</label>
+              <input id="inPipLabel" type="text" value="${esc(p.label || '')}" placeholder="e.g. Thermal (leave blank for none)">
+            </div>
+
+            <div class="field field-full">
+              <div class="slider-card" style="padding:10px 12px;">
+                <div class="slider-head">
+                  <span class="slider-title">PiP Width</span>
+                  <span class="slider-val" id="valPipSize">${p.sizePercent}%</span>
+                </div>
+                <input type="range" id="rngPipSize" min="15" max="45" step="1" value="${p.sizePercent}">
+              </div>
+            </div>
+          </div>
+
+          <div class="modal-footer">
+            <button type="button" class="btn btn-ghost" id="btnPipCancel">Cancel</button>
+            <button type="button" class="btn btn-primary" id="btnPipSave">Apply &amp; Save</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const applyPip = async (closeAfter) => {
+      const enabled = document.getElementById('chkPipEnabled').checked;
+      const sourceStream = document.getElementById('selPipSource').value;
+      const corner = document.getElementById('selPipCorner').value;
+      const sizePercent = parseInt(document.getElementById('rngPipSize').value, 10) || 24;
+      const label = document.getElementById('inPipLabel').value.trim();
+      p.enabled = enabled;
+      p.sourceStream = sourceStream;
+      p.corner = corner;
+      p.sizePercent = sizePercent;
+      p.label = label;
+      try {
+        await apiJson('/api/pip', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            cameraKey: p.cameraKey,
+            enabled,
+            sourceStream,
+            corner,
+            sizePercent,
+            label,
+          }),
+        });
+        await Promise.all([loadState(), loadCamerasConfig()]);
+        if (closeAfter) {
+          closePipModal();
+          showToast(enabled && sourceStream ? 'PiP overlay saved' : 'PiP overlay disabled', true);
+        } else {
+          fetchScreenFrame();
+        }
+      } catch (e) {
+        showToast(e.message || 'Save failed', false);
+      }
+    };
+
+    document.getElementById('btnPipClose').onclick = closePipModal;
+    document.getElementById('btnPipCancel').onclick = closePipModal;
+    document.getElementById('pipBackdrop').onclick = e => { if (e.target.id === 'pipBackdrop') closePipModal(); };
+    document.getElementById('btnPipSave').onclick = () => applyPip(true);
+
+    // Live apply when toggling or changing source/corner/size so user sees it live in preview
+    document.getElementById('chkPipEnabled').onchange = () => applyPip(false);
+    document.getElementById('selPipSource').onchange = () => {
+      if (document.getElementById('selPipSource').value) {
+        document.getElementById('chkPipEnabled').checked = true;
+      }
+      applyPip(false);
+    };
+    document.getElementById('selPipCorner').onchange = () => applyPip(false);
+    const rng = document.getElementById('rngPipSize');
+    rng.oninput = () => { document.getElementById('valPipSize').textContent = `${rng.value}%`; };
+    rng.onchange = () => applyPip(false);
   }
 
   // ── YouTube Tab (ha-rtsp-switcher + Terrapin RTMP tiles) ───────────────────
@@ -1140,6 +1315,15 @@
                 <button type="button" class="btn btn-ghost btn-small" data-edit-mask="${esc(g.groupKey)}" data-edit-title="${esc(g.title)}" data-edit-idx="${g.activeIndex ?? -1}">${ICONS.mask} Edit Mask</button>
               </div>
             </div>
+            <div class="cam-group-footer" style="border-top:none;padding-top:4px;margin-top:0;">
+              <span style="font-size:12px;color:var(--muted);">PiP Overlay: <strong style="color:${g.pip && g.pip.enabled && g.pip.sourceStream ? 'var(--accent)' : 'var(--muted)'};">${esc((g.pip && g.pip.summary) || 'Off')}</strong></span>
+              <div style="display:flex;gap:6px;">
+                ${g.pip && g.pip.enabled && g.pip.sourceStream
+                  ? `<button type="button" class="btn btn-ghost btn-small" data-pip-off="${esc(g.groupKey)}">Disable PiP</button>`
+                  : ''}
+                <button type="button" class="btn btn-ghost btn-small" data-edit-pip="${esc(g.groupKey)}" data-edit-title="${esc(g.title)}" data-edit-idx="${g.activeIndex ?? -1}">${ICONS.pip} Configure PiP</button>
+              </div>
+            </div>
           </div>
         `).join('')}
       </div>
@@ -1237,6 +1421,22 @@
     container.querySelectorAll('[data-edit-mask]').forEach(btn => {
       btn.onclick = () => openMaskModal(btn.dataset.editMask, btn.dataset.editTitle, parseInt(btn.dataset.editIdx, 10));
     });
+
+    container.querySelectorAll('[data-pip-off]').forEach(btn => {
+      btn.onclick = async () => {
+        await apiJson('/api/pip', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ cameraKey: btn.dataset.pipOff, enabled: false }),
+        });
+        await Promise.all([loadState(), loadCamerasConfig()]);
+        renderSettingsCameras(container);
+      };
+    });
+
+    container.querySelectorAll('[data-edit-pip]').forEach(btn => {
+      btn.onclick = () => openPipModal(btn.dataset.editPip, btn.dataset.editTitle, parseInt(btn.dataset.editIdx, 10));
+    });
   }
 
   function renderSettingsOverlays(container) {
@@ -1253,8 +1453,8 @@
         <button type="button" class="toggle-tile${ov.showTimeOverlay ? ' on' : ''}" data-ov="showTimeOverlay">
           <div class="tile-icon">${ICONS.clock}</div>
           <div class="tile-body">
-            <div class="tile-title">Time</div>
-            <div class="tile-sub">Clock overlay</div>
+            <div class="tile-title">Clock</div>
+            <div class="tile-sub">Time in HUD header</div>
           </div>
           <span class="pill-badge${ov.showTimeOverlay ? ' on' : ''}">${ov.showTimeOverlay ? 'ON' : 'OFF'}</span>
         </button>
@@ -1262,8 +1462,8 @@
         <button type="button" class="toggle-tile${ov.showEnvironmentalOverlay ? ' on' : ''}" data-ov="showEnvironmentalOverlay">
           <div class="tile-icon">${ICONS.thermometer}</div>
           <div class="tile-body">
-            <div class="tile-title">Environment</div>
-            <div class="tile-sub">Temp, RH &amp; power</div>
+            <div class="tile-title">Habitat HUD</div>
+            <div class="tile-sub">PLC corner thermostat card</div>
           </div>
           <span class="pill-badge${ov.showEnvironmentalOverlay ? ' on' : ''}">${ov.showEnvironmentalOverlay ? 'ON' : 'OFF'}</span>
         </button>
@@ -1423,15 +1623,16 @@
     const entities = ha.entities || [];
 
     const mapFields = [
-      { key: 'heaterPowerEntity', label: 'Heater Power' },
-      { key: 'heaterSwitchEntity', label: 'Heater Switch' },
-      { key: 'lightPowerEntity', label: 'Light Power' },
-      { key: 'lightSwitchEntity', label: 'Light Switch' },
-      { key: 'temperatureEntity', label: 'Habitat Temperature' },
-      { key: 'humidityEntity', label: 'Habitat Humidity' },
-      { key: 'indoorTemperatureEntity', label: 'Indoor Temperature' },
-      { key: 'indoorHumidityEntity', label: 'Indoor Humidity' },
-      { key: 'messageEntity', label: 'Breaking News Message' },
+      { key: 'houseTempEntity', label: 'House Air Temp', ph: 'sensor.tortoise_plc_effective_temperature' },
+      { key: 'houseHumidityEntity', label: 'House Humidity', ph: 'sensor.tortoise_plc_humidity' },
+      { key: 'thermostatEntity', label: 'PLC Thermostat (climate)', ph: 'climate.tortoise_plc_tortoise_thermostat' },
+      { key: 'uvSwitchEntity', label: 'UV Light Switch', ph: 'switch.tortoise_plc_uv_light' },
+      { key: 'floorTempEntity', label: 'Floor Temp (Thermal)', ph: 'sensor.p1_center_temperature' },
+      { key: 'yardTempEntity', label: 'Yard Temp', ph: 'sensor.back_porch_sensor_temperature' },
+      { key: 'yardHumidityEntity', label: 'Yard Humidity', ph: 'sensor.back_porch_sensor_humidity' },
+      { key: 'weatherEntity', label: 'Yard Weather', ph: 'weather.home' },
+      { key: 'fanEntity', label: 'Cooling Fan (optional)', ph: 'Auto from thermostat cooling' },
+      { key: 'messageEntity', label: 'Breaking News Message', ph: 'input_select.tortoise_message' },
     ];
 
     container.innerHTML = `
@@ -1478,12 +1679,12 @@
       </div>
 
       <div class="card">
-        <h2>Overlay Entity Mapping</h2>
+        <h2>PLC Corner HUD Entity Mapping</h2>
         <div class="form-grid" style="margin-bottom:14px;">
           ${mapFields.map(f => `
             <div class="field">
               <label class="flabel" for="mp_${f.key}">${f.label}</label>
-              <input id="mp_${f.key}" type="text" list="haEntityDatalist" value="${esc(mp[f.key] || '')}" placeholder="Search entity…">
+              <input id="mp_${f.key}" type="text" list="haEntityDatalist" value="${esc(mp[f.key] || '')}" placeholder="${esc(f.ph || 'Search entity…')}">
             </div>
           `).join('')}
         </div>
@@ -1537,6 +1738,7 @@
     const s = state.settings || {};
     const disp = s.display || {};
     const ha = s.homeassistant || {};
+    const tel = s.telemetry || {};
     const cams = live.cameras || [];
     const activeCam = cams.find(c => c.index === live.activeIndex) || null;
     const enc = live.encoderBackend || rtmp.encoder_backend || 'Unknown';
@@ -1596,6 +1798,32 @@
           <div class="diag-row">
             <span class="diag-label">Last Preview Frame</span>
             <span class="diag-val">${esc(frameAge)}</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Live Habitat Telemetry (Variant A HUD)</h2>
+        <div class="diag-list">
+          <div class="diag-row">
+            <span class="diag-label">House Air / RH</span>
+            <span class="diag-val ${tel.hasHouseTemp ? 'ok' : ''}">${tel.hasHouseTemp ? `${Number(tel.houseTemp).toFixed(1)}°F` : '--'} · ${tel.hasHouseHumidity ? `${Math.round(tel.houseHumidity)}% RH` : '--'}</span>
+          </div>
+          <div class="diag-row">
+            <span class="diag-label">Thermostat</span>
+            <span class="diag-val">${esc((tel.thermostatAction || 'idle').toUpperCase())}${tel.thermostatPreset ? ` · ${esc(tel.thermostatPreset)}` : ''} · ${Math.round(tel.targetTempLow ?? 80)}–${Math.round(tel.targetTempHigh ?? 85)}°F</span>
+          </div>
+          <div class="diag-row">
+            <span class="diag-label">Fan / UV Lamp</span>
+            <span class="diag-val">Fan: ${tel.fanOn ? 'ON' : 'OFF'} · UV: ${tel.uvOn ? 'ON' : 'OFF'}</span>
+          </div>
+          <div class="diag-row">
+            <span class="diag-label">Floor Temp</span>
+            <span class="diag-val ${tel.hasFloorTemp ? 'ok' : ''}">${tel.hasFloorTemp ? `${Number(tel.floorTemp).toFixed(1)}°F` : '--'}</span>
+          </div>
+          <div class="diag-row">
+            <span class="diag-label">Yard / Weather</span>
+            <span class="diag-val ${tel.hasYardTemp ? 'ok' : ''}">${tel.hasYardTemp ? `${Number(tel.yardTemp).toFixed(1)}°F` : '--'} · ${tel.hasYardHumidity ? `${Math.round(tel.yardHumidity)}% RH` : '--'}${tel.weatherCondition ? ` · ${esc(tel.weatherCondition)}` : ''}</span>
           </div>
         </div>
       </div>

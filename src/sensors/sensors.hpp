@@ -39,6 +39,7 @@ public:
     Q_INVOKABLE void toggleLightState(SensorTypes::ControlType controlType, QString id);
     Q_INVOKABLE void syncCameraOptions(const QStringList &options, const QString &activeCamera);
     Q_INVOKABLE void notifyCameraSelected(const QString &cameraTitle);
+    Q_INVOKABLE void reloadEntityMappings();
 
     Q_PROPERTY(QStringList homeAssistantEntities MEMBER m_home_assistant_entities NOTIFY homeAssistantEntitiesChanged)
     Q_PROPERTY(QStringList bleAddresses MEMBER m_ble_addresses NOTIFY bleAddressesChanged)
@@ -85,6 +86,25 @@ public:
     Q_PROPERTY(SensorTypes::State indoorHumidityState MEMBER m_indoorHumidityState NOTIFY indoorHumidityStateChanged)
     Q_PROPERTY(SensorTypes::State messageState MEMBER m_messageState NOTIFY messageStateChanged)
     Q_PROPERTY(SensorTypes::State humidifierState MEMBER m_humidifierState NOTIFY humidifierStateChanged)
+
+    // Variant A PLC Corner HUD telemetry
+    Q_PROPERTY(double houseTemp MEMBER m_house_temp NOTIFY hudTelemetryChanged)
+    Q_PROPERTY(bool hasHouseTemp MEMBER m_has_house_temp NOTIFY hudTelemetryChanged)
+    Q_PROPERTY(double houseHumidity MEMBER m_house_humidity NOTIFY hudTelemetryChanged)
+    Q_PROPERTY(bool hasHouseHumidity MEMBER m_has_house_humidity NOTIFY hudTelemetryChanged)
+    Q_PROPERTY(double floorTemp MEMBER m_floor_temp NOTIFY hudTelemetryChanged)
+    Q_PROPERTY(bool hasFloorTemp MEMBER m_has_floor_temp NOTIFY hudTelemetryChanged)
+    Q_PROPERTY(double yardTemp MEMBER m_yard_temp NOTIFY hudTelemetryChanged)
+    Q_PROPERTY(bool hasYardTemp MEMBER m_has_yard_temp NOTIFY hudTelemetryChanged)
+    Q_PROPERTY(double yardHumidity MEMBER m_yard_humidity NOTIFY hudTelemetryChanged)
+    Q_PROPERTY(bool hasYardHumidity MEMBER m_has_yard_humidity NOTIFY hudTelemetryChanged)
+    Q_PROPERTY(QString thermostatAction MEMBER m_thermostat_action NOTIFY hudTelemetryChanged)
+    Q_PROPERTY(QString thermostatPreset MEMBER m_thermostat_preset NOTIFY hudTelemetryChanged)
+    Q_PROPERTY(double targetTempLow MEMBER m_target_temp_low NOTIFY hudTelemetryChanged)
+    Q_PROPERTY(double targetTempHigh MEMBER m_target_temp_high NOTIFY hudTelemetryChanged)
+    Q_PROPERTY(bool uvOn MEMBER m_uv_on NOTIFY hudTelemetryChanged)
+    Q_PROPERTY(bool fanOn MEMBER m_fan_on NOTIFY hudTelemetryChanged)
+    Q_PROPERTY(QString weatherCondition MEMBER m_weather_condition NOTIFY hudTelemetryChanged)
 
 private Q_SLOTS:
     void process(SensorValue sensorValue);
@@ -143,12 +163,15 @@ Q_SIGNALS:
 
     void currentCameraChanged();
     void cameraOptionsChanged();
+    void hudTelemetryChanged();
 
 
 private:
     Q_DISABLE_COPY(Sensors)
 
     void stateCheck();
+    bool isHaActive() const;
+    QString configuredEntity(const char *key, const char *defaultEntity) const;
 
     QElapsedTimer m_elapsedTimer;
 
@@ -226,6 +249,25 @@ private:
     SensorTypes::State m_messageState = SensorTypes::State::Unknown;
     SensorTypes::State m_humidifierState = SensorTypes::State::Unknown;
     SensorTypes::State m_cameraState = SensorTypes::State::Unknown;
+
+    double m_house_temp = 0.0;
+    bool m_has_house_temp = false;
+    double m_house_humidity = 0.0;
+    bool m_has_house_humidity = false;
+    double m_floor_temp = 0.0;
+    bool m_has_floor_temp = false;
+    double m_yard_temp = 0.0;
+    bool m_has_yard_temp = false;
+    double m_yard_humidity = 0.0;
+    bool m_has_yard_humidity = false;
+    QString m_thermostat_action = QStringLiteral("idle");
+    QString m_thermostat_preset;
+    double m_target_temp_low = 80.0;
+    double m_target_temp_high = 85.0;
+    bool m_uv_on = false;
+    bool m_fan_on = false;
+    bool m_fan_explicit = false;
+    QString m_weather_condition;
 };
 
 #endif // SENSORS_H

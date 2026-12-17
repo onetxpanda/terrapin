@@ -7,6 +7,7 @@
 #include <QThread>
 #include <QTimer>
 #include <QSet>
+#include <QHash>
 #include <QSettings>
 #include <QStringList>
 #include <QtWebSockets/QtWebSockets>
@@ -35,6 +36,7 @@ public Q_SLOTS:
     void toggleLightState(QString entity_id);
     void setCameraOptions(QStringList options, QString activeCamera);
     void selectCameraOption(QString cameraTitle);
+    void reapplyCachedStates();
 
     // QtWebsockets
     void onWSConnected();
@@ -96,6 +98,7 @@ private:
 
     QStringList m_entities;
     QSet<QString> m_entitySet;
+    QHash<QString, QVariantMap> m_stateCache;
     QStringList m_cameraOptions;
     QString m_activeCamera;
 

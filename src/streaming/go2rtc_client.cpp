@@ -32,6 +32,7 @@ static const char *Go2RtcMinResKey = "go2rtc/minResolutionHeight";
 static const char *Go2RtcDecodePolicyKey = "go2rtc/decodePolicy";
 static const char *Go2RtcEnabledStreamsKey = "go2rtc/enabledStreams";
 static const char *Go2RtcPreferredVariantsKey = "go2rtc/preferredVariants";
+static const char *Go2RtcPipConfigsKey = "go2rtc/pipConfigs";
 
 namespace {
 
@@ -398,6 +399,7 @@ Go2RtcClient::Go2RtcClient(QQuickItem *parent)
 {
     detectHwDecoders();
     loadPreferredVariants();
+    loadPipConfigs();
 
     if (m_settings.contains(Go2RtcEnabledStreamsKey)) {
         m_enabledStreams = m_settings.value(Go2RtcEnabledStreamsKey).toStringList();
@@ -538,6 +540,128 @@ void Go2RtcClient::savePreferredVariants() {
         obj.insert(it.key(), it.value());
     }
     m_settings.setValue(Go2RtcPreferredVariantsKey, QJsonDocument(obj).toJson(QJsonDocument::Compact));
+}
+
+void Go2RtcClient::loadPipConfigs() {
+    m_pipConfigs.clear();
+    QByteArray raw = m_settings.value(Go2RtcPipConfigsKey).toByteArray();
+    if (raw.isEmpty()) {
+        return;
+    }
+    QJsonDocument doc = QJsonDocument::fromJson(raw);
+    if (!doc.isObject()) {
+        return;
+    }
+    const QJsonObject obj = doc.object();
+    for (auto it = obj.constBegin(); it != obj.constEnd(); ++it) {
+        if (it.value().isObject()) {
+            m_pipConfigs.insert(it.key(), it.value().toObject().toVariantMap());
+        }
+    }
+}
+
+void Go2RtcClient::savePipConfigs() {
+    QJsonObject root;
+    for (auto it = m_pipConfigs.constBegin(); it != m_pipConfigs.constEnd(); ++it) {
+        root.insert(it.key(), QJsonObject::fromVariantMap(it.value()));
+    }
+    m_settings.setValue(Go2RtcPipConfigsKey, QJsonDocument(root).toJson(QJsonDocument::Compact));
+    m_settings.sync();
+}
+
+QVariantList Go2RtcClient::allStreamsInfo() const {
+    QVariantList list;
+    for (const QString &name : m_availableStreams) {
+        list.append(streamInfo(name));
+    }
+    return list;
+}
+
+QVariantMap Go2RtcClient::pipConfigFor(const QString &cameraKey) const {
+    QVariantMap cfg;
+    cfg.insert(QStringLiteral("enabled"), false);
+    cfg.insert(QStringLiteral("sourceStream"), QString());
+    cfg.insert(QStringLiteral("corner"), QStringLiteral("top-right"));
+    cfg.insert(QStringLiteral("sizePercent"), 24);
+    cfg.insert(QStringLiteral("label"), QString());
+
+    auto it = m_pipConfigs.constFind(cameraKey);
+    if (it != m_pipConfigs.constEnd()) {
+        const QVariantMap &saved = it.value();
+        cfg.insert(QStringLiteral("enabled"), saved.value(QStringLiteral("enabled"), false).toBool());
+        cfg.insert(QStringLiteral("sourceStream"), saved.value(QStringLiteral("sourceStream"), QString()).toString());
+        QString corner = saved.value(QStringLiteral("corner"), QStringLiteral("top-right")).toString();
+        if (corner != QStringLiteral("top-right") && corner != QStringLiteral("bottom-right") &&
+            corner != QStringLiteral("bottom-left") && corner != QStringLiteral("top-left")) {
+            corner = QStringLiteral("top-right");
+        }
+        cfg.insert(QStringLiteral("corner"), corner);
+        int sz = saved.value(QStringLiteral("sizePercent"), 24).toInt();
+        if (sz < 12) sz = 12;
+        if (sz > 50) sz = 50;
+        cfg.insert(QStringLiteral("sizePercent"), sz);
+        cfg.insert(QStringLiteral("label"), saved.value(QStringLiteral("label"), QString()).toString().trimmed());
+    }
+    cfg.insert(QStringLiteral("summary"), pipSummary(cameraKey));
+    return cfg;
+}
+
+void Go2RtcClient::setPipConfig(const QString &cameraKey, const QVariantMap &cfg) {
+    if (cameraKey.isEmpty()) {
+        return;
+    }
+    QVariantMap cur = pipConfigFor(cameraKey);
+    cur.remove(QStringLiteral("summary"));
+
+    if (cfg.contains(QStringLiteral("enabled"))) {
+        cur.insert(QStringLiteral("enabled"), cfg.value(QStringLiteral("enabled")).toBool());
+    }
+    if (cfg.contains(QStringLiteral("sourceStream"))) {
+        cur.insert(QStringLiteral("sourceStream"), cfg.value(QStringLiteral("sourceStream")).toString().trimmed());
+    }
+    if (cfg.contains(QStringLiteral("corner"))) {
+        QString corner = cfg.value(QStringLiteral("corner")).toString().trimmed();
+        if (corner == QStringLiteral("top-right") || corner == QStringLiteral("bottom-right") ||
+            corner == QStringLiteral("bottom-left") || corner == QStringLiteral("top-left")) {
+            cur.insert(QStringLiteral("corner"), corner);
+        }
+    }
+    if (cfg.contains(QStringLiteral("sizePercent"))) {
+        int sz = cfg.value(QStringLiteral("sizePercent")).toInt();
+        if (sz < 12) sz = 12;
+        if (sz > 50) sz = 50;
+        cur.insert(QStringLiteral("sizePercent"), sz);
+    }
+    if (cfg.contains(QStringLiteral("label"))) {
+        cur.insert(QStringLiteral("label"), cfg.value(QStringLiteral("label")).toString().trimmed());
+    }
+
+    m_pipConfigs.insert(cameraKey, cur);
+    savePipConfigs();
+    ++m_pipRevision;
+    Q_EMIT pipConfigsChanged();
+}
+
+QString Go2RtcClient::pipSummary(const QString &cameraKey) const {
+    auto it = m_pipConfigs.constFind(cameraKey);
+    if (it == m_pipConfigs.constEnd()) {
+        return QStringLiteral("Off");
+    }
+    const QVariantMap &saved = it.value();
+    const bool enabled = saved.value(QStringLiteral("enabled"), false).toBool();
+    const QString src = saved.value(QStringLiteral("sourceStream"), QString()).toString().trimmed();
+    if (!enabled || src.isEmpty()) {
+        return QStringLiteral("Off");
+    }
+    const QString lbl = saved.value(QStringLiteral("label"), QString()).toString().trimmed();
+    const QString title = !lbl.isEmpty() ? lbl : displayNameFor(src);
+    QString corner = saved.value(QStringLiteral("corner"), QStringLiteral("top-right")).toString();
+    if (corner == QStringLiteral("top-right")) corner = QStringLiteral("Top-Right");
+    else if (corner == QStringLiteral("bottom-right")) corner = QStringLiteral("Bottom-Right");
+    else if (corner == QStringLiteral("bottom-left")) corner = QStringLiteral("Bottom-Left");
+    else if (corner == QStringLiteral("top-left")) corner = QStringLiteral("Top-Left");
+    const int sz = saved.value(QStringLiteral("sizePercent"), 24).toInt();
+    return QStringLiteral("%1 \u00B7 %2 (%3%)").arg(title, corner).arg(sz);
 }
 
 QString Go2RtcClient::extractGroupKey(const QString &streamName) {
@@ -840,7 +964,8 @@ QString Go2RtcClient::rtspPipelineFor(const QString &name) const {
         meta = it.value();
     }
     const QString codec = meta.codec.toUpper();
-    const bool hw = canHardwareDecode(meta);
+    const bool tinyStream = (meta.width > 0 && meta.width < 320);
+    const bool hw = !tinyStream && canHardwareDecode(meta);
     const QString glTail = QStringLiteral(
         " ! queue max-size-buffers=2 leaky=downstream ! glupload ! glcolorconvert ! "
         "video/x-raw(memory:GLMemory),format=RGBA,texture-target=2D ! "

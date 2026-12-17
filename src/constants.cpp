@@ -25,6 +25,16 @@ const char *HALightPowerEntityKey = "homeassistant/lightPowerEntity";
 const char *HALightSwitchEntityKey = "homeassistant/lightSwitchEntity";
 const char *HAMessageEntityKey = "homeassistant/messageEntity";
 
+const char *HAHouseTempEntityKey = "homeassistant/houseTempEntity";
+const char *HAHouseHumidityEntityKey = "homeassistant/houseHumidityEntity";
+const char *HAThermostatEntityKey = "homeassistant/thermostatEntity";
+const char *HAUvSwitchEntityKey = "homeassistant/uvSwitchEntity";
+const char *HAFanEntityKey = "homeassistant/fanEntity";
+const char *HAFloorTempEntityKey = "homeassistant/floorTempEntity";
+const char *HAYardTempEntityKey = "homeassistant/yardTempEntity";
+const char *HAYardHumidityEntityKey = "homeassistant/yardHumidityEntity";
+const char *HAWeatherEntityKey = "homeassistant/weatherEntity";
+
 const char *HAMDNSService = "_home-assistant._tcp";
 
 const char *BLEEnabledKey = "ble/enabled";

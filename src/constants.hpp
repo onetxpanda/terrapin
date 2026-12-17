@@ -24,6 +24,16 @@ extern const char *HALightPowerEntityKey;
 extern const char *HALightSwitchEntityKey;
 extern const char *HAMessageEntityKey;
 
+extern const char *HAHouseTempEntityKey;
+extern const char *HAHouseHumidityEntityKey;
+extern const char *HAThermostatEntityKey;
+extern const char *HAUvSwitchEntityKey;
+extern const char *HAFanEntityKey;
+extern const char *HAFloorTempEntityKey;
+extern const char *HAYardTempEntityKey;
+extern const char *HAYardHumidityEntityKey;
+extern const char *HAWeatherEntityKey;
+
 extern const char *HAMDNSService;
 
 extern const char *BLEEnabledKey;

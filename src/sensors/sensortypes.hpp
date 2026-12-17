@@ -29,7 +29,9 @@ public:
         Bot,
         ThermalImage,
         TextSelection,
-        CameraSwitcher
+        CameraSwitcher,
+        Climate,
+        Weather
     };
     Q_ENUM(SensorType)
 
@@ -75,6 +77,11 @@ public:
     std::optional<QList<QString> > message_options;
     std::optional<QString> current_camera;
     std::optional<QList<QString> > camera_options;
+    std::optional<QString> hvac_action;
+    std::optional<QString> preset_mode;
+    std::optional<double> target_temp_low;
+    std::optional<double> target_temp_high;
+    std::optional<QString> weather_condition;
 };
 
 Q_DECLARE_METATYPE(SensorValue)

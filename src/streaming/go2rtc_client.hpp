@@ -45,6 +45,7 @@ class Go2RtcClient : public QQuickItem {
     Q_PROPERTY(QVariantList cameraGroups READ cameraGroups NOTIFY cameraGroupsChanged)
     Q_PROPERTY(QStringList enabledStreams READ enabledStreams WRITE setEnabledStreams NOTIFY enabledStreamsChanged)
     Q_PROPERTY(QStringList activeStreams READ activeStreams NOTIFY activeStreamsChanged)
+    Q_PROPERTY(int pipRevision READ pipRevision NOTIFY pipConfigsChanged)
 
 public:
     explicit Go2RtcClient(QQuickItem *parent = nullptr);
@@ -66,6 +67,10 @@ public:
     Q_INVOKABLE QString displayNameFor(const QString &name) const;
     Q_INVOKABLE QString detailFor(const QString &name) const;
     Q_INVOKABLE QVariantMap streamInfo(const QString &name) const;
+    Q_INVOKABLE QVariantList allStreamsInfo() const;
+    Q_INVOKABLE QVariantMap pipConfigFor(const QString &cameraKey) const;
+    Q_INVOKABLE void setPipConfig(const QString &cameraKey, const QVariantMap &cfg);
+    Q_INVOKABLE QString pipSummary(const QString &cameraKey) const;
 
     QString host() const;
     void setHost(const QString &host);
@@ -91,6 +96,7 @@ public:
     QStringList enabledStreams() const { return m_enabledStreams; }
     void setEnabledStreams(const QStringList &streams);
     QStringList activeStreams() const { return m_activeStreams; }
+    int pipRevision() const { return m_pipRevision; }
 
 Q_SIGNALS:
     void hostChanged();
@@ -105,6 +111,7 @@ Q_SIGNALS:
     void cameraGroupsChanged();
     void enabledStreamsChanged();
     void activeStreamsChanged();
+    void pipConfigsChanged();
 
 private Q_SLOTS:
     void handleReply(QNetworkReply *reply);
@@ -122,6 +129,8 @@ private:
     void detectHwDecoders();
     void loadPreferredVariants();
     void savePreferredVariants();
+    void loadPipConfigs();
+    void savePipConfigs();
     static QString extractGroupKey(const QString &streamName);
     static QString formatTitle(const QString &name);
 
@@ -145,6 +154,8 @@ private:
     QStringList m_activeStreams;
     QMap<QString, Go2RtcStreamMeta> m_meta;
     QMap<QString, QString> m_preferredVariants;
+    QMap<QString, QVariantMap> m_pipConfigs;
+    int m_pipRevision = 0;
 
     std::atomic<bool> m_probeCancel{false};
     std::atomic<uint64_t> m_probeGeneration{0};

@@ -218,9 +218,39 @@ void HomeAssistant::selectCameraOption(QString cameraTitle) {
     sendCommand(cmd);
 }
 
+static QString formatWeatherCondition(const QString &raw) {
+    const QString s = raw.trimmed().toLower();
+    if (s.isEmpty() || s == "unknown" || s == "unavailable") return QString();
+    if (s == "sunny") return QStringLiteral("Sunny");
+    if (s == "clear-night" || s == "clear") return QStringLiteral("Clear");
+    if (s == "partlycloudy") return QStringLiteral("Partly Cloudy");
+    if (s == "cloudy") return QStringLiteral("Cloudy");
+    if (s == "rainy") return QStringLiteral("Rainy");
+    if (s == "pouring") return QStringLiteral("Pouring");
+    if (s == "lightning") return QStringLiteral("Lightning");
+    if (s == "lightning-rainy") return QStringLiteral("Storms");
+    if (s == "snowy") return QStringLiteral("Snowy");
+    if (s == "snowy-rainy") return QStringLiteral("Sleet");
+    if (s == "fog") return QStringLiteral("Fog");
+    if (s == "hail") return QStringLiteral("Hail");
+    if (s == "windy" || s == "windy-variant") return QStringLiteral("Windy");
+    QString out = s;
+    out.replace('-', ' ');
+    if (!out.isEmpty()) {
+        out[0] = out[0].toUpper();
+    }
+    return out;
+}
+
+void HomeAssistant::reapplyCachedStates() {
+    for (auto it = m_stateCache.constBegin(); it != m_stateCache.constEnd(); ++it) {
+        handleNewStateData(it.key(), it.value(), true);
+    }
+}
+
 void HomeAssistant::handleNewStateData(QString entity_id, QVariantMap state, bool deferEntityEmit) {
     QString camEntity = cameraSelectEntity();
-    if (!camEntity.isEmpty() && entity_id == camEntity) {
+    if (!deferEntityEmit && !camEntity.isEmpty() && entity_id == camEntity) {
         QString selected = state.value("state").toString();
         if (!selected.isEmpty() && selected != QStringLiteral("unknown") && selected != QStringLiteral("unavailable")) {
             m_activeCamera = selected;
@@ -235,95 +265,134 @@ void HomeAssistant::handleNewStateData(QString entity_id, QVariantMap state, boo
     sensorValue.id = entity_id;
 
     bool entitiesUpdated = false;
-    if (!entity_id.isEmpty() && !m_entitySet.contains(entity_id)) {
-        m_entitySet.insert(entity_id);
-        m_entities.append(entity_id);
-        entitiesUpdated = true;
+    if (!entity_id.isEmpty()) {
+        m_stateCache.insert(entity_id, state);
+        if (!m_entitySet.contains(entity_id)) {
+            m_entitySet.insert(entity_id);
+            m_entities.append(entity_id);
+            entitiesUpdated = true;
+        }
     }
 
     if (state.contains("last_updated")) {
         sensorValue.last_update = state.value("last_updated").toDateTime();
     }
 
-    if (state.contains("attributes")) {
-        auto attributes = state.value("attributes").toMap();
+    const QVariantMap attributes = state.value("attributes").toMap();
+    const QString stateStr = state.value("state").toString();
 
-        if (attributes.contains("device_class")) {
-            auto device_class = attributes.value("device_class").toString();
+    if (entity_id.startsWith(QStringLiteral("climate."))) {
+        sensorValue.sensor_type = SensorTypes::SensorType::Climate;
+        QString action = attributes.value("hvac_action").toString().trimmed().toLower();
+        if (action.isEmpty() || action == QStringLiteral("unknown") || action == QStringLiteral("unavailable")) {
+            action = QStringLiteral("idle");
+        }
+        sensorValue.hvac_action = action;
+        QString preset = attributes.value("preset_mode").toString().trimmed();
+        if (preset == QStringLiteral("none") || preset == QStringLiteral("unknown") || preset == QStringLiteral("unavailable")) {
+            preset.clear();
+        }
+        sensorValue.preset_mode = preset;
+        bool ok = false;
+        double low = attributes.value("target_temp_low").toDouble(&ok);
+        if (ok) {
+            sensorValue.target_temp_low = low;
+        }
+        double high = attributes.value("target_temp_high").toDouble(&ok);
+        if (ok) {
+            sensorValue.target_temp_high = high;
+        }
+        double cur = attributes.value("current_temperature").toDouble(&ok);
+        if (ok) {
+            sensorValue.temperature = cur;
+        }
+    } else if (entity_id.startsWith(QStringLiteral("weather."))) {
+        sensorValue.sensor_type = SensorTypes::SensorType::Weather;
+        QString cond = formatWeatherCondition(stateStr);
+        if (!cond.isEmpty()) {
+            sensorValue.weather_condition = cond;
+        }
+        bool ok = false;
+        double t = attributes.value("temperature").toDouble(&ok);
+        if (ok) {
+            sensorValue.temperature = t;
+        }
+        double h = attributes.value("humidity").toDouble(&ok);
+        if (ok) {
+            sensorValue.humidity = h;
+        }
+    } else if (attributes.contains("device_class")) {
+        auto device_class = attributes.value("device_class").toString();
 
-            if (device_class == "humidity") {
-                sensorValue.sensor_type = SensorTypes::SensorType::Humidity;
-                if (state.contains("state")) {
-                    bool ok = false;
-                    double val = state.value("state").toDouble(&ok);
-                    if (ok) {
-                        sensorValue.humidity = val;
-                    }
-                }
-            } else if (device_class == "temperature") {
-                sensorValue.sensor_type = SensorTypes::SensorType::Temperature;
-                if (state.contains("state")) {
-                    bool ok = false;
-                    double val = state.value("state").toDouble(&ok);
-                    if (ok) {
-                        sensorValue.temperature = val;
-                    }
-                }
-            } else if (device_class == "switch" || device_class == "outlet") { 
+        if (device_class == "humidity") {
+            sensorValue.sensor_type = SensorTypes::SensorType::Humidity;
+            bool ok = false;
+            double val = stateStr.toDouble(&ok);
+            if (ok) {
+                sensorValue.humidity = val;
+            }
+        } else if (device_class == "temperature") {
+            sensorValue.sensor_type = SensorTypes::SensorType::Temperature;
+            bool ok = false;
+            double val = stateStr.toDouble(&ok);
+            if (ok) {
+                sensorValue.temperature = val;
+            }
+        } else if (device_class == "switch" || device_class == "outlet") {
+            sensorValue.sensor_type = SensorTypes::SensorType::Power;
+            if (stateStr == "on" || stateStr == "off") {
+                sensorValue.state = (stateStr == "on");
+            }
+        } else if (device_class == "power") {
+            sensorValue.sensor_type = SensorTypes::SensorType::Power;
+            bool ok = false;
+            double val = stateStr.toDouble(&ok);
+            if (ok) {
+                sensorValue.current_power = val;
+            }
+        }
+    } else {
+        if (entity_id.startsWith(QStringLiteral("switch.")) ||
+            entity_id.startsWith(QStringLiteral("fan.")) ||
+            entity_id.startsWith(QStringLiteral("binary_sensor."))) {
+            if (stateStr == "on" || stateStr == "off") {
                 sensorValue.sensor_type = SensorTypes::SensorType::Power;
-                if (state.contains("state")) {
-                    QString s = state.value("state").toString();
-                    if (s == "on" || s == "off") {
-                        sensorValue.state = (s == "on");
-                    }
-                }
-            } else if (device_class == "power") { 
-                sensorValue.sensor_type = SensorTypes::SensorType::Power;
-                if (state.contains("state")) {
-                    bool ok = false;
-                    double val = state.value("state").toDouble(&ok);
-                    if (ok) {
-                        sensorValue.current_power = val;
-                    }
-                }
-            } else {
-                #if defined(QT_DEBUG)
-                //qDebug(homeassistant) << "Unknown device class:" << state;
-                #endif
+                sensorValue.state = (stateStr == "on");
             }
-
-        } else {
-            if (sensorValue.id == "input_select.tortoise_camera_view") {
-                sensorValue.sensor_type = SensorTypes::SensorType::CameraSwitcher;
-                if (state.contains("state")) {
-                    sensorValue.current_camera = state.value("state").toString();
-                }
-                if (attributes.contains("options")) {
-                    sensorValue.camera_options = attributes.value("options").toStringList();
-                }
+        } else if (sensorValue.id == "input_select.tortoise_camera_view") {
+            sensorValue.sensor_type = SensorTypes::SensorType::CameraSwitcher;
+            if (state.contains("state")) {
+                sensorValue.current_camera = stateStr;
             }
-            else if (sensorValue.id == "input_select.tortoise_message") {
-                sensorValue.sensor_type = SensorTypes::SensorType::TextSelection;
-                if (state.contains("state")) {
-                    sensorValue.current_message = state.value("state").toString();
-                }
-                if (attributes.contains("options")) {
-                    sensorValue.message_options = attributes.value("options").toStringList();
-                }
+            if (attributes.contains("options")) {
+                sensorValue.camera_options = attributes.value("options").toStringList();
             }
-            else if (sensorValue.id == "input_boolean.tortoise_humidifier_low") {
-                sensorValue.sensor_type = SensorTypes::SensorType::Humidifier;
-                if (state.contains("state")) {
-                    QString s = state.value("state").toString();
-                    if (s == "on" || s == "off") {
-                        sensorValue.state = (s == "on");
-                    }
-                }
+        } else if (sensorValue.id == "input_select.tortoise_message") {
+            sensorValue.sensor_type = SensorTypes::SensorType::TextSelection;
+            if (state.contains("state")) {
+                sensorValue.current_message = stateStr;
             }
-            else {
-                #if defined(QT_DEBUG)
-                //qDebug(homeassistant) << "No device class in state:" << state;
-                #endif
+            if (attributes.contains("options")) {
+                sensorValue.message_options = attributes.value("options").toStringList();
+            }
+        } else if (sensorValue.id == "input_boolean.tortoise_humidifier_low") {
+            sensorValue.sensor_type = SensorTypes::SensorType::Humidifier;
+            if (stateStr == "on" || stateStr == "off") {
+                sensorValue.state = (stateStr == "on");
+            }
+        } else if (entity_id.startsWith(QStringLiteral("sensor."))) {
+            bool ok = false;
+            double val = stateStr.toDouble(&ok);
+            if (ok) {
+                const QString unit = attributes.value("unit_of_measurement").toString();
+                if (unit.contains(QStringLiteral("°")) || unit == QStringLiteral("F") || unit == QStringLiteral("C") ||
+                    entity_id.contains(QStringLiteral("temp"), Qt::CaseInsensitive)) {
+                    sensorValue.sensor_type = SensorTypes::SensorType::Temperature;
+                    sensorValue.temperature = val;
+                } else if (unit == QStringLiteral("%") && entity_id.contains(QStringLiteral("humid"), Qt::CaseInsensitive)) {
+                    sensorValue.sensor_type = SensorTypes::SensorType::Humidity;
+                    sensorValue.humidity = val;
+                }
             }
         }
     }

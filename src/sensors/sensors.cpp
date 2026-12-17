@@ -168,6 +168,29 @@ void Sensors::notifyCameraSelected(const QString &cameraTitle) {
     }
 }
 
+void Sensors::reloadEntityMappings() {
+    m_settings.sync();
+    m_fan_explicit = !configuredEntity(HAFanEntityKey, "").isEmpty();
+    if (m_home_assistant) {
+        QMetaObject::invokeMethod(m_home_assistant, "reapplyCachedStates", Qt::QueuedConnection);
+    }
+}
+
+bool Sensors::isHaActive() const {
+    if (!qEnvironmentVariable("SUPERVISOR_TOKEN").trimmed().isEmpty()) {
+        return true;
+    }
+    return m_settings.value(HAEnabledKey, false).toBool();
+}
+
+QString Sensors::configuredEntity(const char *key, const char *defaultEntity) const {
+    QString val = m_settings.value(key, QString()).toString().trimmed();
+    if (!val.isEmpty()) {
+        return val.toLower();
+    }
+    return QString::fromLatin1(defaultEntity).toLower();
+}
+
 void Sensors::toggleLightState(SensorTypes::ControlType controlType, QString id) {
     switch (controlType) {
         case SensorTypes::ControlType::None: {
@@ -212,12 +235,115 @@ void Sensors::bleAddressDiscovered(QString address) {
 
 void Sensors::process(SensorValue sensorValue) {
     bool bleEnabled = m_settings.value(BLEEnabledKey, false).toBool();
-    bool haEnabled = m_settings.value(HAEnabledKey, false).toBool();
+    bool haEnabled = isHaActive();
 
     m_elapsedTimer.start();
     
     m_connectionState = SensorTypes::Connection::Connected;
     Q_EMIT connectionStateChanged();
+
+    const QString idLower = sensorValue.id.toLower();
+    bool hudChanged = false;
+
+    if (haEnabled) {
+        const QString houseTempEnt = configuredEntity(HAHouseTempEntityKey, "sensor.tortoise_plc_effective_temperature");
+        const QString houseHumEnt = configuredEntity(HAHouseHumidityEntityKey, "sensor.tortoise_plc_humidity");
+        const QString floorTempEnt = configuredEntity(HAFloorTempEntityKey, "sensor.p1_center_temperature");
+        const QString yardTempEnt = configuredEntity(HAYardTempEntityKey, "sensor.back_porch_sensor_temperature");
+        const QString yardHumEnt = configuredEntity(HAYardHumidityEntityKey, "sensor.back_porch_sensor_humidity");
+        const QString thermostatEnt = configuredEntity(HAThermostatEntityKey, "climate.tortoise_plc_tortoise_thermostat");
+        const QString uvEnt = configuredEntity(HAUvSwitchEntityKey, "switch.tortoise_plc_uv_light");
+        const QString fanEnt = configuredEntity(HAFanEntityKey, "");
+        const QString weatherEnt = configuredEntity(HAWeatherEntityKey, "weather.home");
+
+        if (sensorValue.temperature.has_value()) {
+            const double t = sensorValue.temperature.value();
+            if (idLower == houseTempEnt) {
+                m_house_temp = t;
+                m_has_house_temp = true;
+                hudChanged = true;
+            }
+            if (idLower == floorTempEnt) {
+                m_floor_temp = t;
+                m_has_floor_temp = true;
+                hudChanged = true;
+            }
+            if (idLower == yardTempEnt) {
+                m_yard_temp = t;
+                m_has_yard_temp = true;
+                hudChanged = true;
+            }
+        }
+        if (sensorValue.humidity.has_value()) {
+            const double h = sensorValue.humidity.value();
+            if (idLower == houseHumEnt) {
+                m_house_humidity = h;
+                m_has_house_humidity = true;
+                hudChanged = true;
+            }
+            if (idLower == yardHumEnt) {
+                m_yard_humidity = h;
+                m_has_yard_humidity = true;
+                hudChanged = true;
+            }
+        }
+        if (sensorValue.sensor_type == SensorTypes::SensorType::Climate && idLower == thermostatEnt) {
+            if (sensorValue.hvac_action.has_value()) {
+                m_thermostat_action = sensorValue.hvac_action.value();
+                if (!m_fan_explicit) {
+                    m_fan_on = (m_thermostat_action == QStringLiteral("cooling"));
+                }
+                hudChanged = true;
+            }
+            if (sensorValue.preset_mode.has_value()) {
+                m_thermostat_preset = sensorValue.preset_mode.value();
+                hudChanged = true;
+            }
+            if (sensorValue.target_temp_low.has_value()) {
+                m_target_temp_low = sensorValue.target_temp_low.value();
+                hudChanged = true;
+            }
+            if (sensorValue.target_temp_high.has_value()) {
+                m_target_temp_high = sensorValue.target_temp_high.value();
+                hudChanged = true;
+            }
+            if (!m_has_house_temp && sensorValue.temperature.has_value()) {
+                m_house_temp = sensorValue.temperature.value();
+                m_has_house_temp = true;
+                hudChanged = true;
+            }
+        }
+        if (sensorValue.state.has_value()) {
+            if (idLower == uvEnt) {
+                m_uv_on = sensorValue.state.value();
+                hudChanged = true;
+            }
+            if (!fanEnt.isEmpty() && idLower == fanEnt) {
+                m_fan_explicit = true;
+                m_fan_on = sensorValue.state.value();
+                hudChanged = true;
+            }
+        }
+        if (sensorValue.sensor_type == SensorTypes::SensorType::Weather && idLower == weatherEnt) {
+            if (sensorValue.weather_condition.has_value()) {
+                m_weather_condition = sensorValue.weather_condition.value();
+                hudChanged = true;
+            }
+            if (!m_has_yard_temp && sensorValue.temperature.has_value()) {
+                m_yard_temp = sensorValue.temperature.value();
+                m_has_yard_temp = true;
+                hudChanged = true;
+            }
+            if (!m_has_yard_humidity && sensorValue.humidity.has_value()) {
+                m_yard_humidity = sensorValue.humidity.value();
+                m_has_yard_humidity = true;
+                hudChanged = true;
+            }
+        }
+        if (hudChanged) {
+            Q_EMIT hudTelemetryChanged();
+        }
+    }
 
     switch (sensorValue.sensor_type) {
         case SensorTypes::SensorType::None: {
@@ -541,7 +667,7 @@ void Sensors::process(SensorValue sensorValue) {
 
 void Sensors::watchdog() {
     bool bleEnabled = m_settings.value(BLEEnabledKey, false).toBool();
-    bool haEnabled = m_settings.value(HAEnabledKey, false).toBool();
+    bool haEnabled = isHaActive();
 
     if (bleEnabled || haEnabled) {
         if (m_elapsedTimer.elapsed() >= SENSORS_WATCHDOG_TIMEOUT_SEC * 1000) {
