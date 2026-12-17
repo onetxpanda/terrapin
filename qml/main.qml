@@ -39,6 +39,8 @@ import OpenWeather 1.0
 ApplicationWindow {
     id: window
     visible: true
+    width: headlessMode ? 1280 : Screen.width
+    height: headlessMode ? 720 : Screen.height
 
     property var breaking_news_states: [
         "",
@@ -106,7 +108,24 @@ ApplicationWindow {
             idx = cameraSwitcher.count - 1
         }
         cameraSwitcher.currentIndex = idx
+        var list = window.activeCameras
+        if (idx >= 0 && idx < list.length) {
+            sensors.notifyCameraSelected(list[idx].title)
+        }
     }
+
+    function syncHaCameraOptions() {
+        var list = window.activeCameras
+        var titles = []
+        for (var i = 0; i < list.length; i++) {
+            titles.push(list[i].title)
+        }
+        var activeTitle = (cameraSwitcher.currentIndex >= 0 && cameraSwitcher.currentIndex < titles.length)
+            ? titles[cameraSwitcher.currentIndex] : ""
+        sensors.syncCameraOptions(titles, activeTitle)
+    }
+
+    onActiveCamerasChanged: syncHaCameraOptions()
 
     function execLater(contextObject, delay, callback, args) {
         var timer = Qt.createQmlObject("import QtQml; Timer { }", contextObject);
@@ -329,6 +348,18 @@ ApplicationWindow {
             }
         }
 
+        onCameraSelectRequested: function(cameraTitle) {
+            var list = window.activeCameras
+            for (var i = 0; i < list.length; i++) {
+                if (list[i].title === cameraTitle || list[i].name === cameraTitle) {
+                    if (cameraSwitcher.currentIndex !== i) {
+                        cameraSwitcher.currentIndex = i
+                    }
+                    break
+                }
+            }
+        }
+
         onHumidifierStateChanged: function(state) {
             switch (sensors.humidifierState) {
                 case SensorTypes.State.Low: {
@@ -427,11 +458,11 @@ ApplicationWindow {
     Item {
         id: rootObject
         objectName: "rootObject"
-        width: Screen.width < Screen.height ? window.height : window.width
-        height: Screen.width < Screen.height ? window.width : window.height
+        width: (!headlessMode && Screen.width < Screen.height) ? window.height : window.width
+        height: (!headlessMode && Screen.width < Screen.height) ? window.width : window.height
 
         transform: Rotation {
-            angle: Screen.width < Screen.height ? 90 : 0
+            angle: (!headlessMode && Screen.width < Screen.height) ? 90 : 0
             origin.x: window.width / 2
             origin.y: window.width / 2
         }
@@ -549,12 +580,16 @@ ApplicationWindow {
 
         RenderStream {
             id: renderStream
+            objectName: "renderStream"
 
             width: 1920
             height: 1080
 
             layer.enabled: true
-            layer.textureSize: Qt.size(1920, 1080)
+            layer.textureSize: Qt.size(
+                renderStream.outputWidth > 0 ? renderStream.outputWidth : (headlessStreamWidth > 0 ? headlessStreamWidth : 1920),
+                renderStream.outputHeight > 0 ? renderStream.outputHeight : (headlessStreamHeight > 0 ? headlessStreamHeight : 1080)
+            )
             layer.smooth: true
             transformOrigin: Item.TopLeft
             scale: Math.min(rootObject.width / width, rootObject.height / height)

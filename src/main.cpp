@@ -7,6 +7,7 @@
 #include "platform/platform.hpp"
 #include "platform/reterminal.hpp"
 #include "streaming/renderstream.hpp"
+#include "streaming/youtube_manager.hpp"
 #include "streaming/go2rtc_client.hpp"
 #include "streaming/maskmanager.hpp"
 #include "camera/cameraitem.hpp"
@@ -30,13 +31,37 @@
 #include <gst/gst.h>
 
 int main(int argc, char *argv[]) {
-    qputenv("QT_QPA_PLATFORM", "eglfs");
-    qputenv("QT_QPA_EGLFS_HIDECURSOR", "1");
-    qputenv("QT_QPA_EGLFS_KMS_ATOMIC", "1");
-    qputenv("QT_QPA_EGLFS_ALWAYS_SET_MODE", "1");
+    bool headless = qEnvironmentVariableIntValue("TERRAPIN_HEADLESS") != 0 ||
+                    !qEnvironmentVariable("SUPERVISOR_TOKEN").trimmed().isEmpty();
+    for (int i = 1; i < argc; ++i) {
+        if (QString::fromLocal8Bit(argv[i]) == QStringLiteral("--headless")) {
+            headless = true;
+        }
+    }
+
+    if (headless) {
+        if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) {
+            if (!qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY")) {
+                qputenv("QT_QPA_PLATFORM", "wayland");
+            } else if (!qEnvironmentVariableIsEmpty("DISPLAY")) {
+                qputenv("QT_QPA_PLATFORM", "xcb");
+            } else {
+                qputenv("QT_QPA_PLATFORM", "eglfs");
+            }
+        }
+    } else {
+        if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) {
+            qputenv("QT_QPA_PLATFORM", "eglfs");
+        }
+        qputenv("QT_QPA_EGLFS_HIDECURSOR", "1");
+        qputenv("QT_QPA_EGLFS_KMS_ATOMIC", "1");
+        qputenv("QT_QPA_EGLFS_ALWAYS_SET_MODE", "1");
+    }
     //qputenv("QSG_FIXED_ANIMATION_STEP", "1");
 
-    qputenv("XDG_RUNTIME_DIR", getRuntimeDir().absolutePath().toUtf8());
+    if (qEnvironmentVariableIsEmpty("XDG_RUNTIME_DIR")) {
+        qputenv("XDG_RUNTIME_DIR", getRuntimeDir().absolutePath().toUtf8());
+    }
 
     /* 
      * Workaround for an apparent OpenGL driver bug on the VC4/V3D used in
@@ -75,7 +100,7 @@ int main(int argc, char *argv[]) {
     app.setOrganizationName("terrapin");
     app.setApplicationName("terrapin");
 
-    QString settingsPath = "/var/lib";
+    QString settingsPath = qEnvironmentVariable("TERRAPIN_CONFIG_DIR", QStringLiteral("/var/lib"));
     QSettings::setPath(QSettings::defaultFormat(), QSettings::UserScope, settingsPath);
     QSettings::setPath(QSettings::defaultFormat(), QSettings::SystemScope, settingsPath);
 
@@ -94,6 +119,12 @@ int main(int argc, char *argv[]) {
 
     QQmlApplicationEngine engine;
 
+    int headlessW = qEnvironmentVariableIntValue("TERRAPIN_WIDTH");
+    int headlessH = qEnvironmentVariableIntValue("TERRAPIN_HEIGHT");
+    engine.rootContext()->setContextProperty(QStringLiteral("headlessMode"), headless);
+    engine.rootContext()->setContextProperty(QStringLiteral("headlessStreamWidth"), headlessW);
+    engine.rootContext()->setContextProperty(QStringLiteral("headlessStreamHeight"), headlessH);
+
     engine.load(QUrl(QStringLiteral("qrc:/qml/main.qml")));
     if (engine.rootObjects().isEmpty()) {
         return -1;
@@ -104,9 +135,14 @@ int main(int argc, char *argv[]) {
     
     QQuickWindow *rootWindow = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
     QQuickItem *rootItem = rootWindow ? rootWindow->findChild<QQuickItem*>("rootObject") : nullptr;
+    RenderStream *renderStream = rootWindow ? rootWindow->findChild<RenderStream*>("renderStream") : nullptr;
+
+    YouTubeManager youtubeManager(renderStream);
+    engine.rootContext()->setContextProperty(QStringLiteral("youtubeManager"), &youtubeManager);
+    youtubeManager.start();
 
     QThread m_web_thread;
-    Web *m_web = new Web(rootWindow, rootItem);
+    Web *m_web = new Web(rootWindow, rootItem, renderStream, &youtubeManager);
     m_web_thread.setObjectName(m_web->metaObject()->className());
     m_web->moveToThread(&m_web_thread);
     QObject::connect(&m_web_thread, &QThread::started, m_web, &Web::serve);
@@ -114,6 +150,7 @@ int main(int argc, char *argv[]) {
 
     int ret = app.exec();
 
+    youtubeManager.stop();
     m_web->stop();
     m_web_thread.quit();
     m_web_thread.wait();

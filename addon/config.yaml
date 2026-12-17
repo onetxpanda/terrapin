@@ -1,0 +1,49 @@
+name: "Terrapin Live Compositor"
+description: "GPU-composited camera switcher with overlays, privacy masks, YouTube Live management, and RTMP streaming."
+version: "1.0.0"
+slug: "terrapin"
+init: false
+arch:
+  - amd64
+  - aarch64
+startup: application
+boot: manual
+
+ingress: true
+ingress_port: 8099
+panel_icon: mdi:youtube
+panel_title: "Terrapin Live"
+
+full_access: true
+homeassistant_api: true
+
+map:
+  - config:rw
+
+options:
+  go2rtc_host: "192.168.1.12"
+  go2rtc_api_port: 1984
+  go2rtc_rtsp_port: 8554
+  ha_entity_id: "input_select.tortoise_camera_view"
+  output_width: 2560
+  output_height: 1440
+  output_framerate: 30
+  video_bitrate_kbps: 10000
+  rtmp_enabled: false
+  rtmp_url: "rtmp://a.rtmp.youtube.com/live2"
+  rtmp_stream_key: ""
+  encoder_backend: "auto"
+
+schema:
+  go2rtc_host: str
+  go2rtc_api_port: int
+  go2rtc_rtsp_port: int
+  ha_entity_id: str
+  output_width: int
+  output_height: int
+  output_framerate: int
+  video_bitrate_kbps: int
+  rtmp_enabled: bool
+  rtmp_url: str
+  rtmp_stream_key: password?
+  encoder_backend: list(auto|va|nvenc|v4l2|software)

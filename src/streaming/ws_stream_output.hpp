@@ -7,6 +7,8 @@
 #ifndef _WSSTREAMOUTPUT_H_
 #define _WSSTREAMOUTPUT_H_
 
+#include <QHash>
+
 #include "stream_output.hpp"
 
 QT_FORWARD_DECLARE_CLASS(QWebSocketServer)
@@ -28,6 +30,9 @@ public Q_SLOTS:
 
     void run() override;
 
+Q_SIGNALS:
+    void keyframeRequested();
+
 private Q_SLOTS:
     void watchdog() override;
     void handleStart() override;
@@ -46,6 +51,8 @@ private:
 
     QWebSocketServer *m_pWebSocketServer;
     QList<QWebSocket *> m_clients;
+    QHash<QWebSocket *, bool> m_clientNeedsKey;
+    QByteArray m_cachedSpsPps;
 };
 
 #endif // _WSSTREAMOUTPUT_H_

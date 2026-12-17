@@ -70,6 +70,7 @@ void Sensors::run() {
     m_home_assistant->moveToThread(&m_home_assistant_thread);
     QObject::connect(m_home_assistant, &HomeAssistant::entitiesChanged, this, &Sensors::entitiesChanged);
     QObject::connect(m_home_assistant, &HomeAssistant::sensorDataReceived, this, &Sensors::process);
+    QObject::connect(m_home_assistant, &HomeAssistant::cameraSelectRequested, this, &Sensors::cameraSelectRequested);
     QObject::connect(&m_home_assistant_thread, &QThread::started, m_home_assistant, &HomeAssistant::setup);
 
     m_avahi = new Avahi(HAMDNSService);
@@ -153,6 +154,20 @@ void Sensors::stateCheck() {
  * in their own thread, so it's necessary to schedule the method call on their own
  * event loop rather than calling them directly.
  */
+void Sensors::syncCameraOptions(const QStringList &options, const QString &activeCamera) {
+    if (m_home_assistant) {
+        QMetaObject::invokeMethod(m_home_assistant, "setCameraOptions", Qt::QueuedConnection,
+                                  Q_ARG(QStringList, options), Q_ARG(QString, activeCamera));
+    }
+}
+
+void Sensors::notifyCameraSelected(const QString &cameraTitle) {
+    if (m_home_assistant) {
+        QMetaObject::invokeMethod(m_home_assistant, "selectCameraOption", Qt::QueuedConnection,
+                                  Q_ARG(QString, cameraTitle));
+    }
+}
+
 void Sensors::toggleLightState(SensorTypes::ControlType controlType, QString id) {
     switch (controlType) {
         case SensorTypes::ControlType::None: {

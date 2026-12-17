@@ -31,6 +31,7 @@ pkg_check_modules(GLESV2 glesv2 REQUIRED)
 pkg_check_modules(GL gl REQUIRED)
 pkg_check_modules(EGL egl REQUIRED)
 pkg_check_modules(LIBDRM libdrm REQUIRED)
+pkg_check_modules(GBM gbm REQUIRED)
 pkg_check_modules(LIBCAMERA REQUIRED IMPORTED_TARGET libcamera)
 pkg_check_modules(DBUS dbus-1 REQUIRED)
 
@@ -86,6 +87,11 @@ set(SRC_LIST
     src/streaming/ws_stream_output.cpp
     src/streaming/v4l2_m2m_h264_encoder.hpp
     src/streaming/v4l2_m2m_h264_encoder.cpp
+    src/streaming/video_encoder.hpp
+    src/streaming/va_h264_encoder.hpp
+    src/streaming/va_h264_encoder.cpp
+    src/streaming/youtube_manager.hpp
+    src/streaming/youtube_manager.cpp
     src/streaming/v4l2_capture.hpp
     src/streaming/v4l2_capture.cpp
     src/streaming/renderstream.hpp
@@ -118,6 +124,7 @@ target_link_libraries(terrapin
     ${EGL_LIBRARIES}
     ${GL_LIBRARIES}
     ${LIBDRM_LIBRARIES}
+    ${GBM_LIBRARIES}
     Qt6::Core
     Qt6::Widgets
     Qt6::Qml

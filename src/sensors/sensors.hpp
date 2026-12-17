@@ -37,6 +37,8 @@ public:
     Q_INVOKABLE void run();
 
     Q_INVOKABLE void toggleLightState(SensorTypes::ControlType controlType, QString id);
+    Q_INVOKABLE void syncCameraOptions(const QStringList &options, const QString &activeCamera);
+    Q_INVOKABLE void notifyCameraSelected(const QString &cameraTitle);
 
     Q_PROPERTY(QStringList homeAssistantEntities MEMBER m_home_assistant_entities NOTIFY homeAssistantEntitiesChanged)
     Q_PROPERTY(QStringList bleAddresses MEMBER m_ble_addresses NOTIFY bleAddressesChanged)
@@ -96,6 +98,7 @@ private Q_SLOTS:
 Q_SIGNALS:
     void homeAssistantEntitiesChanged(QStringList entities);
     void bleAddressesChanged(QStringList addresses);
+    void cameraSelectRequested(QString cameraTitle);
 
     void temperatureChanged();
     void temperatureMinChanged();

@@ -28,5 +28,6 @@
     <qresource prefix="/">
         <file>images/breaking-news.png</file>
         <file>fonts/Phosphor.ttf</file>
+        <file>web/index.html</file>
     </qresource>
 </RCC>

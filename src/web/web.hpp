@@ -16,6 +16,9 @@
 #include <QQuickWindow>
 #include <QTimer>
 
+class RenderStream;
+class YouTubeManager;
+
 namespace httplib {
 class Server;
 }
@@ -25,7 +28,11 @@ class Web : public QObject
     Q_OBJECT
 
 public:
-    explicit Web(QQuickWindow *window, QQuickItem *rootItem, QObject *parent = nullptr);
+    explicit Web(QQuickWindow *window,
+                 QQuickItem *rootItem,
+                 RenderStream *renderStream = nullptr,
+                 YouTubeManager *youtubeManager = nullptr,
+                 QObject *parent = nullptr);
     ~Web() override;
 
     void stop();
@@ -46,9 +53,16 @@ private:
     void refreshStateCache();
     int64_t nowMs() const;
 
+    QString renderHtmlPage(const QString &ingressPath, bool embed) const;
+
     QPointer<QQuickWindow> m_window;
     QPointer<QQuickItem> m_rootItem;
+    QPointer<RenderStream> m_renderStream;
+    QPointer<YouTubeManager> m_youtubeManager;
     QPointer<QTimer> m_captureTimer;
+    bool m_enforceIngress = false;
+    int m_port = 8080;
+    int m_wsPort = 8081;
 
     std::unique_ptr<httplib::Server> m_server;
 

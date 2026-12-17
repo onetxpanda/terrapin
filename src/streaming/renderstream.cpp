@@ -150,6 +150,9 @@ static const char *RtmpUrlKey = "rtmp/url";
 static const char *RtmpStreamKeyKey = "rtmp/streamKey";
 static const char *RtmpAudioModeKey = "rtmp/audioMode";
 static const char *RtmpBitrateKbpsKey = "rtmp/bitrateKbps";
+static const char *OutputWidthKey = "rtmp/outputWidth";
+static const char *OutputHeightKey = "rtmp/outputHeight";
+static const char *OutputFramerateKey = "rtmp/outputFramerate";
 
 RenderStream::RenderStream(QQuickItem *parent): QQuickItem{parent}
 {
@@ -252,16 +255,87 @@ void RenderStream::setRtmpBitrateKbps(int kbps) {
     }
     m_settings.setValue(RtmpBitrateKbpsKey, kbps);
     Q_EMIT rtmpBitrateKbpsChanged();
-    if (m_v4l2_m2m_h264_encoder) {
+    if (m_encoder) {
         try {
-            m_v4l2_m2m_h264_encoder->set_bitrate(kbps * 1000);
+            m_encoder->set_bitrate(kbps * 1000);
         } catch (const std::exception &e) {
             qWarning(renderstream) << "Failed to update encoder bitrate:" << e.what();
         }
     }
 }
 
+int RenderStream::outputWidth() const {
+    return m_settings.value(OutputWidthKey, 0).toInt();
+}
+
+void RenderStream::setOutputWidth(int w) {
+    if (w < 0) w = 0;
+    if (outputWidth() == w) return;
+    m_settings.setValue(OutputWidthKey, w);
+    Q_EMIT outputWidthChanged();
+}
+
+int RenderStream::outputHeight() const {
+    return m_settings.value(OutputHeightKey, 0).toInt();
+}
+
+void RenderStream::setOutputHeight(int h) {
+    if (h < 0) h = 0;
+    if (outputHeight() == h) return;
+    m_settings.setValue(OutputHeightKey, h);
+    Q_EMIT outputHeightChanged();
+}
+
+int RenderStream::outputFramerate() const {
+    int fps = m_settings.value(OutputFramerateKey, 30).toInt();
+    return (fps >= 10 && fps <= 60) ? fps : 30;
+}
+
+void RenderStream::setOutputFramerate(int fps) {
+    if (fps < 10) fps = 10;
+    if (fps > 60) fps = 60;
+    if (outputFramerate() == fps) return;
+    m_settings.setValue(OutputFramerateKey, fps);
+    m_target_fps = fps;
+    Q_EMIT outputFramerateChanged();
+}
+
+void RenderStream::requestKeyframe() {
+    m_force_keyframe.store(true);
+}
+
+bool RenderStream::rtmpSendingActive() const {
+    if (m_rtmpStatus != QStringLiteral("Live")) {
+        return false;
+    }
+    int64_t now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    int64_t last = m_last_h264_ms.load();
+    return last > 0 && (now_ms - last) < 3500;
+}
+
+double RenderStream::rtmpStableSec() const {
+    if (!rtmpSendingActive()) {
+        return 0.0;
+    }
+    int64_t since = m_rtmp_live_since_ms.load();
+    if (since <= 0) {
+        return 0.0;
+    }
+    int64_t now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    return std::max(0.0, static_cast<double>(now_ms - since) / 1000.0);
+}
+
 void RenderStream::setRtmpStatus(const QString &status) {
+    if (status == QStringLiteral("Live")) {
+        if (m_rtmp_live_since_ms.load() <= 0) {
+            m_rtmp_live_since_ms.store(std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now().time_since_epoch()).count());
+        }
+    } else {
+        m_rtmp_live_since_ms.store(0);
+    }
     if (m_rtmpStatus == status) {
         return;
     }
@@ -292,8 +366,8 @@ void RenderStream::stopSubmitThread() {
         if (pending.fence_fd >= 0) {
             close(pending.fence_fd);
         }
-        if (m_v4l2_m2m_h264_encoder) {
-            m_v4l2_m2m_h264_encoder->return_unused_buffer(pending.buf.index);
+        if (m_encoder) {
+            m_encoder->return_unused_buffer(pending.buf.index);
         }
     }
 }
@@ -398,8 +472,8 @@ RenderStream::~RenderStream() {
     }
     m_streams.clear();
 
-    delete m_v4l2_m2m_h264_encoder;
-    m_v4l2_m2m_h264_encoder = nullptr;
+    delete m_encoder;
+    m_encoder = nullptr;
 
     cleanup_gl();
 }
@@ -439,20 +513,23 @@ void RenderStream::run()
 
     Q_ASSERT(isTextureProvider());
 
-    /* 
-     * 1:1 screen pixels to rendered video pixels keeps things simple,
-     * but may require reconsideration. There are ways to render at a
-     * different resolution than the element size.
-     */
-    m_frame_width = width();
-    m_frame_height = height();
+    int cfgW = outputWidth();
+    int cfgH = outputHeight();
+    int envW = qEnvironmentVariableIntValue("TERRAPIN_WIDTH");
+    int envH = qEnvironmentVariableIntValue("TERRAPIN_HEIGHT");
+    m_frame_width = (cfgW > 0) ? cfgW : ((envW > 0) ? envW : static_cast<int>(width()));
+    m_frame_height = (cfgH > 0) ? cfgH : ((envH > 0) ? envH : static_cast<int>(height()));
+    m_frame_width &= ~1;
+    m_frame_height &= ~1;
+    m_target_fps = outputFramerate();
 
     Q_ASSERT(m_frame_width > 0);
     Q_ASSERT(m_frame_height > 0);
 
     m_running = true;
 
-    init_v4l2();
+    init_encoder();
+    startWsOutput();
     m_last_render_ms.store(std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now().time_since_epoch()).count());
     m_encoding.store(true);
@@ -474,31 +551,71 @@ void RenderStream::run()
     }
 }
 
-void RenderStream::init_v4l2()
+void RenderStream::init_encoder()
 {
-    if (m_v4l2_m2m_h264_encoder) {
+    if (m_encoder) {
         return;
     }
 
-    m_v4l2_m2m_h264_encoder = new V4l2m2mh264(m_frame_width,
-                                              m_frame_height,
-                                              30,
-                                              rtmpBitrateKbps() * 1000);
+    const QString pref = qEnvironmentVariable("TERRAPIN_ENCODER", QStringLiteral("auto")).trimmed().toLower();
+    const int bitrate = rtmpBitrateKbps() * 1000;
 
-    m_v4l2_capture = new V4L2Capture;
-    m_v4l2_capture->setH264Encoder(m_v4l2_m2m_h264_encoder->get_encoder_fd());
-    m_v4l2_capture->setMMAPBuffers(m_v4l2_m2m_h264_encoder->getMMAPBuffers());
-    m_v4l2_capture->setActive(true);
+    bool useV4l2 = false;
+    if (pref == QStringLiteral("v4l2")) {
+        useV4l2 = true;
+    } else if (pref == QStringLiteral("auto") || pref.isEmpty()) {
+        useV4l2 = V4l2m2mh264::isAvailable();
+    }
 
-    m_v4l2_capture_thread = new QThread();
-    m_v4l2_capture_thread->setObjectName(m_v4l2_capture->metaObject()->className());
-    m_v4l2_capture->moveToThread(m_v4l2_capture_thread);
-    QObject::connect(m_v4l2_capture_thread, &QThread::started, m_v4l2_capture, &V4L2Capture::loop);
-    m_v4l2_capture_thread->start();
+    if (useV4l2) {
+        auto *v4l2 = new V4l2m2mh264(m_frame_width, m_frame_height, m_target_fps, bitrate);
+        m_encoder = v4l2;
+
+        m_v4l2_capture = new V4L2Capture;
+        m_v4l2_capture->setH264Encoder(v4l2->get_encoder_fd());
+        m_v4l2_capture->setMMAPBuffers(v4l2->getMMAPBuffers());
+        m_v4l2_capture->setActive(true);
+
+        QObject::connect(m_v4l2_capture, &V4L2Capture::h264DataReady, m_encoder, &VideoEncoder::h264DataReady);
+
+        m_v4l2_capture_thread = new QThread();
+        m_v4l2_capture_thread->setObjectName(m_v4l2_capture->metaObject()->className());
+        m_v4l2_capture->moveToThread(m_v4l2_capture_thread);
+        QObject::connect(m_v4l2_capture_thread, &QThread::started, m_v4l2_capture, &V4L2Capture::loop);
+        m_v4l2_capture_thread->start();
+    } else {
+        m_encoder = new VaH264Encoder(m_frame_width, m_frame_height, m_target_fps, bitrate, pref);
+    }
+
+    m_encoderBackend = m_encoder->backendName();
+    Q_EMIT encoderBackendChanged();
+    qInfo(renderstream) << "Active encoder backend:" << m_encoderBackend
+                        << m_frame_width << "x" << m_frame_height << "@" << m_target_fps << "fps";
+
+    QObject::connect(m_encoder, &VideoEncoder::h264DataReady, this, [this](QByteArray, struct timeval) {
+        m_last_h264_ms.store(std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count());
+    }, Qt::DirectConnection);
 
     if (!m_submit_running.exchange(true)) {
         m_submit_thread = std::thread(&RenderStream::submitLoop, this);
     }
+}
+
+void RenderStream::startWsOutput()
+{
+    if (m_streams.find("ws") != m_streams.end() || !m_encoder) {
+        return;
+    }
+    auto *wsOut = new WSStreamOutput(StreamDestination::WS);
+    auto *thread = new QThread();
+    thread->setObjectName(wsOut->metaObject()->className());
+    wsOut->moveToThread(thread);
+    QObject::connect(thread, &QThread::started, wsOut, &StreamOutput::run);
+    QObject::connect(m_encoder, &VideoEncoder::h264DataReady, wsOut, &StreamOutput::h264DataReceived);
+    QObject::connect(wsOut, &WSStreamOutput::keyframeRequested, this, &RenderStream::requestKeyframe, Qt::DirectConnection);
+    m_streams["ws"] = std::pair(thread, wsOut);
+    thread->start();
 }
 
 void RenderStream::submitLoop()
@@ -526,22 +643,22 @@ void RenderStream::submitLoop()
             close(pending.fence_fd);
             if (pret <= 0) {
                 qWarning(renderstream) << "Native fence wait timed out or failed";
-                if (m_v4l2_m2m_h264_encoder) {
-                    m_v4l2_m2m_h264_encoder->return_unused_buffer(pending.buf.index);
+                if (m_encoder) {
+                    m_encoder->return_unused_buffer(pending.buf.index);
                 }
                 continue;
             }
         }
 
-        if (!m_submit_running.load() || !m_encoding.load() || !m_v4l2_m2m_h264_encoder) {
-            if (m_v4l2_m2m_h264_encoder) {
-                m_v4l2_m2m_h264_encoder->return_unused_buffer(pending.buf.index);
+        if (!m_submit_running.load() || !m_encoding.load() || !m_encoder) {
+            if (m_encoder) {
+                m_encoder->return_unused_buffer(pending.buf.index);
             }
             continue;
         }
 
         try {
-            m_v4l2_m2m_h264_encoder->queue_render_buffer(pending.buf);
+            m_encoder->queue_render_buffer(pending.buf);
         } catch (const std::exception &e) {
             qCritical(renderstream) << e.what();
         }
@@ -552,7 +669,7 @@ void RenderStream::startRtmpOutput()
 {
     stopRtmpOutput();
 
-    init_v4l2();
+    init_encoder();
 
     AudioType audio = (rtmpAudioMode() == 1) ? AudioType::None : AudioType::AAC;
     GstStreamOutput *output = new GstStreamOutput(StreamDestination::RTMP, QStringLiteral("rtmp"), audio);
@@ -560,7 +677,7 @@ void RenderStream::startRtmpOutput()
     thread->setObjectName(output->metaObject()->className());
     output->moveToThread(thread);
     QObject::connect(thread, &QThread::started, output, &StreamOutput::run);
-    QObject::connect(m_v4l2_capture, &V4L2Capture::h264DataReady, output, &StreamOutput::h264DataReceived);
+    QObject::connect(m_encoder, &VideoEncoder::h264DataReady, output, &StreamOutput::h264DataReceived);
     QObject::connect(output, &GstStreamOutput::statusChanged, this, &RenderStream::setRtmpStatus, Qt::QueuedConnection);
     setRtmpStatus(QStringLiteral("Connecting"));
     m_streams["rtmp"] = std::pair(thread, output);
@@ -575,8 +692,8 @@ void RenderStream::stopRtmpOutput()
         QThread *thread = it->second.first;
         StreamOutput *stream = it->second.second;
         m_streams.erase(it);
-        if (m_v4l2_capture && stream) {
-            QObject::disconnect(m_v4l2_capture, &V4L2Capture::h264DataReady, stream, &StreamOutput::h264DataReceived);
+        if (m_encoder && stream) {
+            QObject::disconnect(m_encoder, &VideoEncoder::h264DataReady, stream, &StreamOutput::h264DataReceived);
         }
         if (thread) {
             if (thread->isRunning()) {
@@ -852,7 +969,7 @@ bool RenderStream::ensureSlotFbos(EGLDisplay eglDisplay, const DMABufBuffer &buf
 
 void RenderStream::render()
 {
-    if (!m_encoding.load() || !m_v4l2_m2m_h264_encoder) {
+    if (!m_encoding.load() || !m_encoder) {
         return;
     }
 
@@ -860,7 +977,8 @@ void RenderStream::render()
         std::chrono::steady_clock::now().time_since_epoch()).count();
     m_last_render_ms.store(now_ms);
 
-    if (m_last_submit_ms > 0 && (now_ms - m_last_submit_ms) < 30) {
+    int64_t minIntervalMs = std::max<int64_t>(14, (1000 / std::max(10, m_target_fps)) - 3);
+    if (m_last_submit_ms > 0 && (now_ms - m_last_submit_ms) < minIntervalMs) {
         return;
     }
 
@@ -879,7 +997,7 @@ void RenderStream::render()
     }
 
     DMABufBuffer dmabuf_buffer;
-    if (!m_v4l2_m2m_h264_encoder->try_get_render_buffer(dmabuf_buffer)) {
+    if (!m_encoder->try_get_render_buffer(dmabuf_buffer)) {
         return;
     }
 
@@ -889,7 +1007,7 @@ void RenderStream::render()
 
     EGLDisplay eglDisplay = eglGetCurrentDisplay();
     if (eglDisplay == EGL_NO_DISPLAY || dmabuf_buffer.index < 0) {
-        m_v4l2_m2m_h264_encoder->return_unused_buffer(dmabuf_buffer.index);
+        m_encoder->return_unused_buffer(dmabuf_buffer.index);
         return;
     }
 
@@ -906,7 +1024,7 @@ void RenderStream::render()
 
     if (!ensureSlotFbos(eglDisplay, dmabuf_buffer)) {
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
-        m_v4l2_m2m_h264_encoder->return_unused_buffer(dmabuf_buffer.index);
+        m_encoder->return_unused_buffer(dmabuf_buffer.index);
         return;
     }
 
@@ -964,7 +1082,7 @@ void RenderStream::render()
 
     glFinish();
     try {
-        m_v4l2_m2m_h264_encoder->queue_render_buffer(dmabuf_buffer);
+        m_encoder->queue_render_buffer(dmabuf_buffer);
     } catch (const std::exception &e) {
         qCritical(renderstream) << e.what();
     }

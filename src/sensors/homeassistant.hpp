@@ -32,6 +32,8 @@ public:
 
 public Q_SLOTS:
     void toggleLightState(QString entity_id);
+    void setCameraOptions(QStringList options, QString activeCamera);
+    void selectCameraOption(QString cameraTitle);
 
     // QtWebsockets
     void onWSConnected();
@@ -52,6 +54,7 @@ private Q_SLOTS:
 Q_SIGNALS:
     void sensorDataReceived(SensorValue sensorValue);
     void entitiesChanged(QStringList entities);
+    void cameraSelectRequested(QString cameraTitle);
 
     void shouldReconnect();
 
@@ -65,8 +68,11 @@ private:
 
     QUrl getUrl();
     QString getToken();
+    QString cameraSelectEntity();
     bool haEnabled();
     bool mdnsEnabled();
+    bool usingSupervisor() const;
+    void syncCameraOptionsLocked();
     
     void reconnect();
 
@@ -88,6 +94,8 @@ private:
     QString m_location_name;
 
     QStringList m_entities;
+    QStringList m_cameraOptions;
+    QString m_activeCamera;
 
     QSettings m_settings;
 };

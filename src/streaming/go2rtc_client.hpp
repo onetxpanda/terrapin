@@ -131,6 +131,11 @@ private:
 
     bool m_hwH264Available = false;
     bool m_hwH265Available = false;
+    QString m_hwH264Element;
+    QString m_hwH265Element;
+    QString m_hwBackendTag;
+    int m_hwH264MaxWidth = 1920;
+    int m_hwH264MaxHeight = 1088;
     bool m_online = false;
     bool m_probing = false;
     QStringList m_availableStreams;

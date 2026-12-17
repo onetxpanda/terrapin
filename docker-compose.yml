@@ -1,0 +1,19 @@
+services:
+  terrapin:
+    build:
+      context: .
+      dockerfile: addon/Dockerfile
+    restart: unless-stopped
+    network_mode: host
+    devices:
+      - /dev/dri/renderD128:/dev/dri/renderD128
+    volumes:
+      - ./data:/config
+    environment:
+      - TERRAPIN_HEADLESS=1
+      - TERRAPIN_WEB_PORT=8099
+      - TERRAPIN_WIDTH=2560
+      - TERRAPIN_HEIGHT=1440
+      - TERRAPIN_ENCODER=auto
+      - LIBVA_DRIVER_NAME=iHD
+      - LIBVA_DRM_DEVICE=/dev/dri/renderD128

@@ -4,6 +4,7 @@
 
 #include <QBuffer>
 #include <QCoreApplication>
+#include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -15,15 +16,29 @@
 #include <QVariantMap>
 
 #include "../httplib.h"
+#include "../streaming/renderstream.hpp"
+#include "../streaming/youtube_manager.hpp"
 
 Q_DECLARE_LOGGING_CATEGORY(web)
 Q_LOGGING_CATEGORY(web, "web")
 
-Web::Web(QQuickWindow *window, QQuickItem *rootItem, QObject *parent)
+Web::Web(QQuickWindow *window,
+         QQuickItem *rootItem,
+         RenderStream *renderStream,
+         YouTubeManager *youtubeManager,
+         QObject *parent)
     : QObject{parent},
       m_window(window),
-      m_rootItem(rootItem)
+      m_rootItem(rootItem),
+      m_renderStream(renderStream),
+      m_youtubeManager(youtubeManager)
 {
+    m_enforceIngress = !qEnvironmentVariable("SUPERVISOR_TOKEN").trimmed().isEmpty();
+    int envPort = qEnvironmentVariableIntValue("TERRAPIN_WEB_PORT");
+    m_port = (envPort > 0) ? envPort : (m_enforceIngress ? 8099 : 8080);
+    int envWsPort = qEnvironmentVariableIntValue("TERRAPIN_WS_PORT");
+    m_wsPort = (envWsPort > 0) ? envWsPort : 8081;
+
     m_encodeThread = std::thread(&Web::encodeLoop, this);
     startCaptureLoop();
 }
@@ -87,6 +102,13 @@ void Web::refreshStateCache() {
     QJsonObject root;
     root.insert("activeIndex", activeIdx);
     root.insert("cameras", arr);
+    root.insert("wsPort", m_wsPort);
+    if (m_renderStream) {
+        root.insert("rtmpEnabled", m_renderStream->rtmpEnabled());
+        root.insert("rtmpStatus", m_renderStream->rtmpStatus());
+        root.insert("rtmpSending", m_renderStream->rtmpSendingActive());
+        root.insert("encoderBackend", m_renderStream->encoderBackend());
+    }
 
     QByteArray json = QJsonDocument(root).toJson(QJsonDocument::Compact);
     std::lock_guard<std::mutex> lock(m_stateMutex);
@@ -275,305 +297,60 @@ void Web::stop() {
     }
 }
 
+QString Web::renderHtmlPage(const QString &ingressPath, bool embed) const {
+    QFile f(QStringLiteral(":/web/index.html"));
+    if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        return QStringLiteral("<html><body>Terrapin web UI resource missing</body></html>");
+    }
+    QString html = QString::fromUtf8(f.readAll());
+    QString escapedPath = QString::fromUtf8(QJsonDocument(QJsonArray{ingressPath}).toJson(QJsonDocument::Compact));
+    escapedPath = escapedPath.mid(1, escapedPath.size() - 2);
+    QString boot = QStringLiteral("<script>window.INGRESS_PATH=%1;window.EMBED_MODE=%2;</script>")
+                       .arg(escapedPath, embed ? QStringLiteral("true") : QStringLiteral("false"));
+    html.replace(QStringLiteral("<!--TERRAPIN_BOOT-->"), boot);
+    return html;
+}
+
+static void sendJson(httplib::Response &res, const QJsonObject &obj, int status = 200) {
+    QByteArray bytes = QJsonDocument(obj).toJson(QJsonDocument::Compact);
+    res.status = status;
+    res.set_header("Cache-Control", "no-store, no-cache, must-revalidate");
+    res.set_content(bytes.constData(), bytes.size(), "application/json");
+}
+
 void Web::serve() {
     m_server = std::make_unique<httplib::Server>();
 
-    m_server->Get("/", [this](const httplib::Request &, httplib::Response &res) {
-        m_lastViewerMs.store(nowMs());
-        if (m_window) {
-            QMetaObject::invokeMethod(m_window, [this]() { requestGrab(); }, Qt::QueuedConnection);
+    m_server->set_pre_routing_handler([this](const httplib::Request &req, httplib::Response &res) {
+        if (m_enforceIngress) {
+            const std::string &addr = req.remote_addr;
+            if (addr != "172.30.32.2" && addr != "127.0.0.1" && addr != "::1") {
+                res.status = 403;
+                res.set_content("Forbidden: HA Ingress proxy required", "text/plain");
+                return httplib::Server::HandlerResponse::Handled;
+            }
         }
-
-        res.set_content(R"html(<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-  <title>Terrapin Remote Display</title>
-  <style>
-    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
-    html, body {
-      margin: 0;
-      padding: 0;
-      min-height: 100vh;
-      background: #070A0E;
-      color: #F0F4F8;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      gap: 12px;
-      padding: 14px;
-    }
-    .bar {
-      width: 100%;
-      max-width: 1120px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      flex-wrap: wrap;
-      gap: 10px;
-    }
-    .status {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      font-size: 14px;
-      color: #98A8B8;
-    }
-    .dot {
-      width: 10px;
-      height: 10px;
-      border-radius: 50%;
-      background: #2ECC71;
-    }
-    .dot.stale { background: #E74C3C; }
-    .actions {
-      display: flex;
-      gap: 8px;
-      flex-wrap: wrap;
-    }
-    button {
-      background: #17202A;
-      color: #E4ECF4;
-      border: 1px solid #2C3947;
-      border-radius: 8px;
-      padding: 8px 14px;
-      font-size: 14px;
-      cursor: pointer;
-    }
-    button:hover { background: #1F2B38; border-color: #3D5063; }
-    button:active { background: #1D3B32; border-color: #2CA67A; }
-    button.primary { background: #1D3B32; border-color: #2CA67A; color: #4CD4A4; }
-    button.cam-active { background: #1D3B32; border-color: #4CD4A4; color: #F0F4F8; }
-    button .sub { display: block; font-size: 11px; color: #8A9BAE; margin-top: 2px; }
-    button.cam-active .sub { color: #7BE0BC; }
-    .stage {
-      position: relative;
-      width: 100%;
-      max-width: 1120px;
-      aspect-ratio: 16 / 9;
-      background: #0D1218;
-      border: 1px solid #25303C;
-      border-radius: 14px;
-      overflow: hidden;
-      touch-action: none;
-      cursor: crosshair;
-      box-shadow: 0 20px 60px rgba(0,0,0,0.65);
-    }
-    #screenImg {
-      width: 100%;
-      height: 100%;
-      object-fit: contain;
-      display: block;
-      pointer-events: none;
-    }
-    .ripple {
-      position: absolute;
-      width: 28px;
-      height: 28px;
-      margin-left: -14px;
-      margin-top: -14px;
-      border-radius: 50%;
-      border: 2px solid #4CD4A4;
-      background: rgba(76, 212, 164, 0.25);
-      pointer-events: none;
-      animation: fadeout 450ms ease-out forwards;
-    }
-    @keyframes fadeout {
-      from { transform: scale(0.7); opacity: 1; }
-      to { transform: scale(1.8); opacity: 0; }
-    }
-  </style>
-</head>
-<body>
-  <div class="bar">
-    <div class="status">
-      <div id="dot" class="dot"></div>
-      <span id="statusText">Connecting...</span>
-    </div>
-    <div class="actions">
-      <div id="camButtons" class="actions"></div>
-      <button class="primary" id="btnHoldSettings">Hold for Settings</button>
-      <button onclick="sendKey('F')">Backlight</button>
-    </div>
-  </div>
-  <div id="stage" class="stage">
-    <img id="screenImg" alt="Terrapin screen">
-  </div>
-  <script>
-    const stage = document.getElementById("stage");
-    const img = document.getElementById("screenImg");
-    const dot = document.getElementById("dot");
-    const statusText = document.getElementById("statusText");
-    const camButtons = document.getElementById("camButtons");
-
-    let refreshTimer = null;
-    let loading = false;
-    let lastStateSig = "";
-
-    async function fetchState() {
-      try {
-        const res = await fetch("/api/state?t=" + Date.now(), { cache: "no-store" });
-        if (!res.ok) return;
-        const st = await res.json();
-        const sig = JSON.stringify(st);
-        if (sig === lastStateSig) return;
-        lastStateSig = sig;
-        camButtons.innerHTML = "";
-        const cams = Array.isArray(st.cameras) ? st.cameras : [];
-        cams.forEach((c) => {
-          const btn = document.createElement("button");
-          if (c.index === st.activeIndex) btn.className = "cam-active";
-          btn.title = c.detail || c.name || "";
-          const label = document.createElement("span");
-          label.textContent = c.title || c.name || ("Camera " + (c.index + 1));
-          btn.appendChild(label);
-          if (c.detail) {
-            const sub = document.createElement("span");
-            sub.className = "sub";
-            sub.textContent = c.detail;
-            btn.appendChild(sub);
-          }
-          btn.addEventListener("click", () => selectCamera(c.index));
-          camButtons.appendChild(btn);
-        });
-      } catch (e) {}
-    }
-
-    async function selectCamera(index) {
-      try {
-        await fetch("/api/camera", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ index })
-        });
-        setTimeout(() => { fetchState(); fetchFrame(); }, 180);
-      } catch (e) {}
-    }
-
-    async function fetchFrame() {
-      if (loading) return;
-      loading = true;
-      try {
-        const res = await fetch("/api/screen.jpg?t=" + Date.now(), { cache: "no-store" });
-        if (res.status === 200) {
-          const blob = await res.blob();
-          const url = URL.createObjectURL(blob);
-          const prev = img.dataset.objUrl;
-          img.src = url;
-          img.dataset.objUrl = url;
-          if (prev) URL.revokeObjectURL(prev);
-          dot.classList.remove("stale");
-          statusText.textContent = "Live · 3 FPS · " + new Date().toLocaleTimeString();
-        } else if (res.status === 204) {
-          statusText.textContent = "Waiting for first frame...";
-          loading = false;
-          scheduleNext(200);
-          return;
-        } else {
-          dot.classList.add("stale");
-          statusText.textContent = "HTTP " + res.status;
-        }
-      } catch (e) {
-        dot.classList.add("stale");
-        statusText.textContent = "Disconnected";
-      }
-      loading = false;
-      scheduleNext(330);
-    }
-
-    function scheduleNext(ms) {
-      if (refreshTimer) clearTimeout(refreshTimer);
-      refreshTimer = setTimeout(fetchFrame, ms);
-    }
-
-    function showRipple(clientX, clientY) {
-      const rect = stage.getBoundingClientRect();
-      const el = document.createElement("div");
-      el.className = "ripple";
-      el.style.left = (clientX - rect.left) + "px";
-      el.style.top = (clientY - rect.top) + "px";
-      stage.appendChild(el);
-      setTimeout(() => el.remove(), 460);
-    }
-
-    function normCoords(e) {
-      const rect = stage.getBoundingClientRect();
-      return {
-        x: Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)),
-        y: Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height))
-      };
-    }
-
-    async function sendPointer(action, x, y) {
-      try {
-        await fetch("/api/pointer", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action, x, y })
-        });
-      } catch (e) {}
-    }
-
-    async function sendKey(key) {
-      try {
-        await fetch("/api/key", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ key })
-        });
-        scheduleNext(180);
-      } catch (e) {}
-    }
-
-    let isDown = false;
-    let lastMove = 0;
-
-    stage.addEventListener("pointerdown", (e) => {
-      e.preventDefault();
-      stage.setPointerCapture(e.pointerId);
-      isDown = true;
-      const p = normCoords(e);
-      showRipple(e.clientX, e.clientY);
-      sendPointer("press", p.x, p.y);
+        return httplib::Server::HandlerResponse::Unhandled;
     });
 
-    stage.addEventListener("pointermove", (e) => {
-      if (!isDown) return;
-      const now = Date.now();
-      if (now - lastMove < 60) return;
-      lastMove = now;
-      const p = normCoords(e);
-      sendPointer("move", p.x, p.y);
-    });
+    auto servePage = [this](bool embed) {
+        return [this, embed](const httplib::Request &req, httplib::Response &res) {
+            m_lastViewerMs.store(nowMs());
+            if (m_window) {
+                QMetaObject::invokeMethod(m_window, [this]() { requestGrab(); }, Qt::QueuedConnection);
+            }
+            QString ingressPath;
+            if (req.has_header("X-Ingress-Path")) {
+                ingressPath = QString::fromStdString(req.get_header_value("X-Ingress-Path"));
+            }
+            QByteArray html = renderHtmlPage(ingressPath, embed).toUtf8();
+            res.set_header("Cache-Control", "no-cache");
+            res.set_content(html.constData(), html.size(), "text/html; charset=utf-8");
+        };
+    };
 
-    function endPointer(e) {
-      if (!isDown) return;
-      isDown = false;
-      const p = normCoords(e);
-      sendPointer("release", p.x, p.y);
-      scheduleNext(180);
-    }
-    stage.addEventListener("pointerup", endPointer);
-    stage.addEventListener("pointercancel", endPointer);
-
-    document.getElementById("btnHoldSettings").addEventListener("click", async () => {
-      await sendPointer("press", 0.5, 0.5);
-      setTimeout(async () => {
-        await sendPointer("release", 0.5, 0.5);
-        scheduleNext(180);
-      }, 900);
-    });
-
-    fetchState();
-    setInterval(fetchState, 2500);
-    fetchFrame();
-  </script>
-</body>
-</html>)html", "text/html");
-    });
+    m_server->Get("/", servePage(false));
+    m_server->Get("/embed", servePage(true));
 
     m_server->Get("/api/state", [this](const httplib::Request &, httplib::Response &res) {
         m_lastViewerMs.store(nowMs());
@@ -605,7 +382,7 @@ void Web::serve() {
             return;
         }
         selectCamera(idx);
-        res.set_content("{\"ok\":true}", "application/json");
+        sendJson(res, QJsonObject{{"ok", true}});
     });
 
     m_server->Get("/api/screen.jpg", [this](const httplib::Request &, httplib::Response &res) {
@@ -642,7 +419,7 @@ void Web::serve() {
             return;
         }
         dispatchPointer(action, x, y);
-        res.set_content("{\"ok\":true}", "application/json");
+        sendJson(res, QJsonObject{{"ok", true}});
     });
 
     m_server->Post("/api/key", [this](const httplib::Request &req, httplib::Response &res) {
@@ -658,8 +435,164 @@ void Web::serve() {
             return;
         }
         dispatchKey(key);
-        res.set_content("{\"ok\":true}", "application/json");
+        sendJson(res, QJsonObject{{"ok", true}});
     });
 
-    m_server->listen("0.0.0.0", 8080);
+    m_server->Get("/api/rtmp/config", [this](const httplib::Request &, httplib::Response &res) {
+        if (!m_renderStream) {
+            sendJson(res, QJsonObject{{"error", "RenderStream unavailable"}}, 503);
+            return;
+        }
+        QJsonObject o;
+        o.insert("enabled", m_renderStream->rtmpEnabled());
+        o.insert("url", m_renderStream->rtmpUrl());
+        o.insert("has_stream_key", !m_renderStream->rtmpStreamKey().isEmpty());
+        o.insert("audio_mode", m_renderStream->rtmpAudioMode());
+        o.insert("bitrate_kbps", m_renderStream->rtmpBitrateKbps());
+        o.insert("status", m_renderStream->rtmpStatus());
+        o.insert("sending", m_renderStream->rtmpSendingActive());
+        o.insert("encoder_backend", m_renderStream->encoderBackend());
+        sendJson(res, o);
+    });
+
+    m_server->Post("/api/rtmp/config", [this](const httplib::Request &req, httplib::Response &res) {
+        if (!m_renderStream) {
+            sendJson(res, QJsonObject{{"error", "RenderStream unavailable"}}, 503);
+            return;
+        }
+        QJsonDocument doc = QJsonDocument::fromJson(QByteArray::fromStdString(req.body));
+        if (!doc.isObject()) {
+            sendJson(res, QJsonObject{{"error", "invalid body"}}, 400);
+            return;
+        }
+        QJsonObject obj = doc.object();
+        QPointer<RenderStream> rs = m_renderStream;
+        QMetaObject::invokeMethod(rs, [this, rs, obj]() {
+            if (!rs) return;
+            if (obj.contains("url")) {
+                rs->setRtmpUrl(obj.value("url").toString());
+            }
+            if (obj.contains("stream_key")) {
+                QString key = obj.value("stream_key").toString().trimmed();
+                if (!key.isEmpty()) {
+                    rs->setRtmpStreamKey(key);
+                }
+            }
+            if (obj.contains("audio_mode")) {
+                rs->setRtmpAudioMode(obj.value("audio_mode").toInt());
+            }
+            if (obj.contains("bitrate_kbps")) {
+                rs->setRtmpBitrateKbps(obj.value("bitrate_kbps").toInt());
+            }
+            if (obj.contains("enabled")) {
+                rs->setRtmpEnabled(obj.value("enabled").toBool());
+            }
+            refreshStateCache();
+        }, Qt::QueuedConnection);
+        sendJson(res, QJsonObject{{"ok", true}});
+    });
+
+    m_server->Get("/api/youtube/status", [this](const httplib::Request &, httplib::Response &res) {
+        if (!m_youtubeManager) {
+            sendJson(res, QJsonObject{{"configured", false}, {"live", false}});
+            return;
+        }
+        sendJson(res, m_youtubeManager->statusJson());
+    });
+
+    m_server->Get("/api/youtube/config", [this](const httplib::Request &, httplib::Response &res) {
+        if (!m_youtubeManager) {
+            sendJson(res, QJsonObject{{"error", "YouTubeManager unavailable"}}, 503);
+            return;
+        }
+        sendJson(res, m_youtubeManager->configJson());
+    });
+
+    m_server->Post("/api/youtube/config", [this](const httplib::Request &req, httplib::Response &res) {
+        if (!m_youtubeManager) {
+            sendJson(res, QJsonObject{{"error", "YouTubeManager unavailable"}}, 503);
+            return;
+        }
+        QJsonDocument doc = QJsonDocument::fromJson(QByteArray::fromStdString(req.body));
+        if (!doc.isObject()) {
+            sendJson(res, QJsonObject{{"error", "invalid body"}}, 400);
+            return;
+        }
+        QString err;
+        if (!m_youtubeManager->updateConfig(doc.object(), err)) {
+            sendJson(res, QJsonObject{{"error", err}}, 400);
+            return;
+        }
+        sendJson(res, QJsonObject{{"ok", true}});
+    });
+
+    m_server->Post("/api/youtube/auth/start", [this](const httplib::Request &, httplib::Response &res) {
+        if (!m_youtubeManager) {
+            sendJson(res, QJsonObject{{"error", "YouTubeManager unavailable"}}, 503);
+            return;
+        }
+        QJsonObject out;
+        QString err;
+        if (!m_youtubeManager->startDeviceAuth(out, err)) {
+            sendJson(res, QJsonObject{{"error", err}}, 400);
+            return;
+        }
+        sendJson(res, out);
+    });
+
+    m_server->Post("/api/youtube/auth/poll", [this](const httplib::Request &, httplib::Response &res) {
+        if (!m_youtubeManager) {
+            sendJson(res, QJsonObject{{"error", "YouTubeManager unavailable"}}, 503);
+            return;
+        }
+        QJsonObject out;
+        QString err;
+        if (!m_youtubeManager->pollDeviceAuth(out, err)) {
+            sendJson(res, QJsonObject{{"error", err}}, 400);
+            return;
+        }
+        sendJson(res, out);
+    });
+
+    m_server->Post("/api/youtube/auth/revoke", [this](const httplib::Request &, httplib::Response &res) {
+        if (!m_youtubeManager) {
+            sendJson(res, QJsonObject{{"error", "YouTubeManager unavailable"}}, 503);
+            return;
+        }
+        m_youtubeManager->revokeAuth();
+        sendJson(res, QJsonObject{{"ok", true}});
+    });
+
+    m_server->Post("/api/youtube/restart", [this](const httplib::Request &, httplib::Response &res) {
+        if (!m_youtubeManager) {
+            sendJson(res, QJsonObject{{"error", "YouTubeManager unavailable"}}, 503);
+            return;
+        }
+        QString msg;
+        bool ok = m_youtubeManager->restartBroadcast(msg);
+        sendJson(res, QJsonObject{{"ok", ok}, {"message", msg}}, ok ? 200 : 409);
+    });
+
+    m_server->Post("/api/youtube/poll", [this](const httplib::Request &, httplib::Response &res) {
+        if (!m_youtubeManager) {
+            sendJson(res, QJsonObject{{"error", "YouTubeManager unavailable"}}, 503);
+            return;
+        }
+        m_youtubeManager->forcePoll();
+        sendJson(res, QJsonObject{{"ok", true}});
+    });
+
+    m_server->Post("/api/youtube/auto_restart", [this](const httplib::Request &req, httplib::Response &res) {
+        if (!m_youtubeManager) {
+            sendJson(res, QJsonObject{{"error", "YouTubeManager unavailable"}}, 503);
+            return;
+        }
+        QJsonDocument doc = QJsonDocument::fromJson(QByteArray::fromStdString(req.body));
+        bool enabled = doc.isObject() && doc.object().value("enabled").toBool(false);
+        m_youtubeManager->setAutoRestart(enabled);
+        sendJson(res, QJsonObject{{"ok", true}});
+    });
+
+    qInfo(web) << "Web server listening on 0.0.0.0:" << m_port << "(ingressOnly=" << m_enforceIngress << ")";
+    m_server->listen("0.0.0.0", m_port);
 }

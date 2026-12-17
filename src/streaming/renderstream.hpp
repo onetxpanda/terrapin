@@ -45,7 +45,9 @@
 #include "gst_stream_output.hpp"
 #include "ws_stream_output.hpp"
 #include "v4l2_capture.hpp"
+#include "video_encoder.hpp"
 #include "v4l2_m2m_h264_encoder.hpp"
+#include "va_h264_encoder.hpp"
 
 class QThread;
 class QQuickItem;
@@ -67,6 +69,10 @@ class RenderStream : public QQuickItem {
     Q_PROPERTY(int rtmpAudioMode READ rtmpAudioMode WRITE setRtmpAudioMode NOTIFY rtmpAudioModeChanged)
     Q_PROPERTY(int rtmpBitrateKbps READ rtmpBitrateKbps WRITE setRtmpBitrateKbps NOTIFY rtmpBitrateKbpsChanged)
     Q_PROPERTY(QString rtmpStatus READ rtmpStatus NOTIFY rtmpStatusChanged)
+    Q_PROPERTY(QString encoderBackend READ encoderBackend NOTIFY encoderBackendChanged)
+    Q_PROPERTY(int outputWidth READ outputWidth WRITE setOutputWidth NOTIFY outputWidthChanged)
+    Q_PROPERTY(int outputHeight READ outputHeight WRITE setOutputHeight NOTIFY outputHeightChanged)
+    Q_PROPERTY(int outputFramerate READ outputFramerate WRITE setOutputFramerate NOTIFY outputFramerateChanged)
 
 public:
     explicit RenderStream(QQuickItem *parent = nullptr);
@@ -79,6 +85,7 @@ public:
 
     Q_INVOKABLE void run();
     Q_INVOKABLE void restartRtmp();
+    Q_INVOKABLE void requestKeyframe();
 
     bool rtmpEnabled() const;
     void setRtmpEnabled(bool enabled);
@@ -95,7 +102,19 @@ public:
     int rtmpBitrateKbps() const;
     void setRtmpBitrateKbps(int kbps);
 
+    int outputWidth() const;
+    void setOutputWidth(int w);
+
+    int outputHeight() const;
+    void setOutputHeight(int h);
+
+    int outputFramerate() const;
+    void setOutputFramerate(int fps);
+
     QString rtmpStatus() const { return m_rtmpStatus; }
+    QString encoderBackend() const { return m_encoderBackend; }
+    bool rtmpSendingActive() const;
+    double rtmpStableSec() const;
 
 Q_SIGNALS:
     void forceKeyframe();
@@ -105,6 +124,10 @@ Q_SIGNALS:
     void rtmpAudioModeChanged();
     void rtmpBitrateKbpsChanged();
     void rtmpStatusChanged();
+    void encoderBackendChanged();
+    void outputWidthChanged();
+    void outputHeightChanged();
+    void outputFramerateChanged();
 
 public Q_SLOTS:
     void render();
@@ -124,7 +147,8 @@ private:
     };
 
     void init_gl();
-    void init_v4l2();
+    void init_encoder();
+    void startWsOutput();
     bool ensureSlotFbos(EGLDisplay eglDisplay, const DMABufBuffer &buf);
     void submitLoop();
     void stopSubmitThread();
@@ -137,14 +161,18 @@ private:
     bool m_running = false;
     std::atomic<bool> m_encoding{false};
     QString m_rtmpStatus = QStringLiteral("Off");
+    QString m_encoderBackend;
 
     std::atomic<int64_t> m_last_render_ms{0};
+    std::atomic<int64_t> m_last_h264_ms{0};
+    std::atomic<int64_t> m_rtmp_live_since_ms{0};
     int64_t m_last_submit_ms = 0;
+    int m_target_fps = 30;
     QTimer m_watchdog;
     QThread *m_v4l2_capture_thread = nullptr;
 
     V4L2Capture *m_v4l2_capture = nullptr;
-    V4l2m2mh264 *m_v4l2_m2m_h264_encoder = nullptr;
+    VideoEncoder *m_encoder = nullptr;
 
     std::mutex m_submit_mutex;
     std::condition_variable m_submit_cv;

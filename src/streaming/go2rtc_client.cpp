@@ -418,25 +418,45 @@ Go2RtcClient::~Go2RtcClient() {
 }
 
 void Go2RtcClient::detectHwDecoders() {
-    GstElementFactory *h264 = gst_element_factory_find("v4l2h264dec");
-    if (h264) {
-        m_hwH264Available = true;
-        gst_object_unref(h264);
-    }
-    GstElementFactory *h265 = gst_element_factory_find("v4l2slh265dec");
-    if (h265) {
-        m_hwH265Available = true;
-        gst_object_unref(h265);
+    auto findFirst = [](std::initializer_list<const char *> names) -> QString {
+        for (const char *name : names) {
+            GstElementFactory *f = gst_element_factory_find(name);
+            if (f) {
+                gst_object_unref(f);
+                return QString::fromLatin1(name);
+            }
+        }
+        return QString();
+    };
+
+    m_hwH264Element = findFirst({"vah264dec", "nvh264dec", "v4l2h264dec"});
+    m_hwH265Element = findFirst({"vah265dec", "nvh265dec", "v4l2slh265dec"});
+    m_hwH264Available = !m_hwH264Element.isEmpty();
+    m_hwH265Available = !m_hwH265Element.isEmpty();
+
+    if (m_hwH264Element == QStringLiteral("vah264dec") || m_hwH264Element == QStringLiteral("nvh264dec")) {
+        m_hwH264MaxWidth = 4096;
+        m_hwH264MaxHeight = 2160;
+        m_hwBackendTag = (m_hwH264Element == QStringLiteral("vah264dec")) ? QStringLiteral("VA") : QStringLiteral("NV");
+    } else {
+        m_hwH264MaxWidth = 1920;
+        m_hwH264MaxHeight = 1088;
+        m_hwBackendTag = QString();
     }
 }
 
 QString Go2RtcClient::hwDecodeSummary() const {
     QStringList caps;
     if (m_hwH264Available) {
-        caps.append(QStringLiteral("H264 \u22641080p"));
+        QString limit = (m_hwH264MaxWidth >= 3840) ? QStringLiteral("\u22644K") : QStringLiteral("\u22641080p");
+        caps.append(m_hwBackendTag.isEmpty()
+            ? QStringLiteral("H264 ") + limit
+            : QStringLiteral("H264 %1 (%2)").arg(limit, m_hwBackendTag));
     }
     if (m_hwH265Available) {
-        caps.append(QStringLiteral("H265 \u22644K"));
+        caps.append(m_hwBackendTag.isEmpty()
+            ? QStringLiteral("H265 \u22644K")
+            : QStringLiteral("H265 \u22644K (%1)").arg(m_hwBackendTag));
     }
     if (caps.isEmpty()) {
         return QStringLiteral("Software decode only");
@@ -451,7 +471,8 @@ bool Go2RtcClient::canHardwareDecode(const Go2RtcStreamMeta &m) const {
     const QString c = m.codec.toUpper();
     const int64_t pixels = static_cast<int64_t>(m.width) * m.height;
     if (c == QStringLiteral("H264")) {
-        return m_hwH264Available && m.width <= 1920 && m.height <= 1920 && pixels <= 1920LL * 1088LL;
+        int64_t maxPx = static_cast<int64_t>(m_hwH264MaxWidth) * m_hwH264MaxHeight;
+        return m_hwH264Available && m.width <= m_hwH264MaxWidth && m.height <= m_hwH264MaxWidth && pixels <= maxPx;
     }
     if (c == QStringLiteral("H265") || c == QStringLiteral("HEVC")) {
         return m_hwH265Available && m.width <= 4096 && m.height <= 4096 && pixels <= 4096LL * 2160LL;
@@ -827,7 +848,7 @@ QString Go2RtcClient::rtspPipelineFor(const QString &name) const {
     );
 
     if (codec == QStringLiteral("H265") || codec == QStringLiteral("HEVC")) {
-        const QString dec = hw ? QStringLiteral("v4l2slh265dec") : QStringLiteral("avdec_h265");
+        const QString dec = (hw && !m_hwH265Element.isEmpty()) ? m_hwH265Element : QStringLiteral("avdec_h265");
         return QString(
             "rtspsrc protocols=tcp latency=300 location=\"rtsp://%1:%2/%3\" ! "
             "application/x-rtp,media=video ! queue max-size-buffers=2 leaky=downstream ! "
@@ -842,7 +863,7 @@ QString Go2RtcClient::rtspPipelineFor(const QString &name) const {
         ).arg(host()).arg(rtspPort()).arg(name).arg(glTail);
     }
 
-    const QString dec = hw ? QStringLiteral("v4l2h264dec") : QStringLiteral("avdec_h264");
+    const QString dec = (hw && !m_hwH264Element.isEmpty()) ? m_hwH264Element : QStringLiteral("avdec_h264");
     return QString(
         "rtspsrc protocols=tcp latency=300 location=\"rtsp://%1:%2/%3\" ! "
         "application/x-rtp,media=video ! queue max-size-buffers=2 leaky=downstream ! "

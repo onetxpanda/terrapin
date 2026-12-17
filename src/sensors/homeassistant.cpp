@@ -24,7 +24,14 @@ HomeAssistant::~HomeAssistant() {}
 
 void HomeAssistant::watchdog() {}
 
+bool HomeAssistant::usingSupervisor() const {
+    return !qEnvironmentVariable("SUPERVISOR_TOKEN").trimmed().isEmpty();
+}
+
 QUrl HomeAssistant::getUrl() {
+    if (usingSupervisor()) {
+        return QUrl(QStringLiteral("ws://supervisor/core/websocket"));
+    }
     m_settings.sync();
 
     QUrl url;
@@ -38,21 +45,39 @@ QUrl HomeAssistant::getUrl() {
 }
 
 bool HomeAssistant::haEnabled() {
+    if (usingSupervisor()) {
+        return true;
+    }
     m_settings.sync();
 
     return m_settings.value(HAEnabledKey, false).toBool();
 }
 
 bool HomeAssistant::mdnsEnabled() {
+    if (usingSupervisor()) {
+        return false;
+    }
     m_settings.sync();
 
     return m_settings.value(HAMDNSKey, true).toBool();
 }
 
 QString HomeAssistant::getToken() {
+    if (usingSupervisor()) {
+        return qEnvironmentVariable("SUPERVISOR_TOKEN").trimmed();
+    }
     m_settings.sync();
 
     return m_settings.value(HATokenKey).toString();
+}
+
+QString HomeAssistant::cameraSelectEntity() {
+    QString env = qEnvironmentVariable("TERRAPIN_HA_ENTITY_ID").trimmed();
+    if (!env.isEmpty()) {
+        return env;
+    }
+    m_settings.sync();
+    return m_settings.value(QStringLiteral("homeassistant/cameraSelectEntity")).toString().trimmed();
 }
 
 void HomeAssistant::setup() {
@@ -100,19 +125,16 @@ void HomeAssistant::reconnect() {
 
     QUrl url = getUrl();
     if (!url.isEmpty()) {
-        url.setPath("/api/websocket");
-        if (url.scheme() == "https" || url.scheme() == "wss") {
-            url.setScheme("wss");
-        } else {
-            url.setScheme("ws");
+        if (!usingSupervisor()) {
+            url.setPath("/api/websocket");
+            if (url.scheme() == "https" || url.scheme() == "wss") {
+                url.setScheme("wss");
+            } else {
+                url.setScheme("ws");
+            }
         }
 
-        //qDebug(homeassistant).nospace().noquote() << "connecting: " << url.host() << ":" << url.port();
-
         m_websocket->open(url);
-        //qDebug(homeassistant).nospace().noquote() << "connection in progress";
-    } else {
-        //qDebug(homeassistant) << "no URL found";
     }
 }
 
@@ -137,7 +159,75 @@ void HomeAssistant::toggleLightState(QString entity_id) {
     sendCommand(call_service);
 }
 
+void HomeAssistant::setCameraOptions(QStringList options, QString activeCamera) {
+    m_cameraOptions = options;
+    m_activeCamera = activeCamera;
+    syncCameraOptionsLocked();
+}
+
+void HomeAssistant::syncCameraOptionsLocked() {
+    if (m_ha_connection_state != HAConnectionState::Connected || m_cameraOptions.isEmpty()) {
+        return;
+    }
+    QString entityId = cameraSelectEntity();
+    if (entityId.isEmpty()) {
+        return;
+    }
+
+    QVariantMap serviceData;
+    serviceData.insert("options", m_cameraOptions);
+    QVariantMap target;
+    target.insert("entity_id", entityId);
+
+    QVariantMap cmd;
+    cmd.insert("id", m_last_ha_request);
+    cmd.insert("type", "call_service");
+    cmd.insert("domain", "input_select");
+    cmd.insert("service", "set_options");
+    cmd.insert("service_data", serviceData);
+    cmd.insert("target", target);
+    sendCommand(cmd);
+
+    if (!m_activeCamera.isEmpty() && m_cameraOptions.contains(m_activeCamera)) {
+        selectCameraOption(m_activeCamera);
+    }
+}
+
+void HomeAssistant::selectCameraOption(QString cameraTitle) {
+    m_activeCamera = cameraTitle;
+    if (m_ha_connection_state != HAConnectionState::Connected || cameraTitle.isEmpty()) {
+        return;
+    }
+    QString entityId = cameraSelectEntity();
+    if (entityId.isEmpty()) {
+        return;
+    }
+
+    QVariantMap serviceData;
+    serviceData.insert("option", cameraTitle);
+    QVariantMap target;
+    target.insert("entity_id", entityId);
+
+    QVariantMap cmd;
+    cmd.insert("id", m_last_ha_request);
+    cmd.insert("type", "call_service");
+    cmd.insert("domain", "input_select");
+    cmd.insert("service", "select_option");
+    cmd.insert("service_data", serviceData);
+    cmd.insert("target", target);
+    sendCommand(cmd);
+}
+
 void HomeAssistant::handleNewStateData(QString entity_id, QVariantMap state) {
+    QString camEntity = cameraSelectEntity();
+    if (!camEntity.isEmpty() && entity_id == camEntity) {
+        QString selected = state.value("state").toString();
+        if (!selected.isEmpty() && selected != QStringLiteral("unknown") && selected != QStringLiteral("unavailable")) {
+            m_activeCamera = selected;
+            Q_EMIT cameraSelectRequested(selected);
+        }
+    }
+
     SensorValue sensorValue;
 
     sensorValue.sensor_type = SensorTypes::SensorType::None;
@@ -368,6 +458,7 @@ void HomeAssistant::onWSTextMessageReceived(QString message) {
                 sendCommand(get_states);
 
                 m_ha_connection_state = HAConnectionState::Connected;
+                syncCameraOptionsLocked();
                 return;
             }
             else if (resp_type == "auth_invalid") {

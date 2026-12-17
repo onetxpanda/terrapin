@@ -16,13 +16,43 @@ V4l2m2mh264::V4l2m2mh264(int width,
                          int height,
                          int framerate,
                          int bitrate)
-    : QObject{nullptr},
+    : VideoEncoder{nullptr},
       m_frame_width(width),
       m_frame_height(height),
       m_framerate(framerate),
       m_bitrate(bitrate)
 {
     init();
+}
+
+bool V4l2m2mh264::isAvailable() {
+    const std::string path = "/sys/class/video4linux/";
+    std::error_code ec;
+    if (!std::filesystem::exists(path, ec)) {
+        return false;
+    }
+    for (const auto &entry : std::filesystem::directory_iterator(path, ec)) {
+        auto device_file = std::filesystem::path("/dev") / entry.path().filename();
+        int fd = open(device_file.c_str(), O_RDWR | O_NONBLOCK);
+        if (fd < 0) continue;
+        struct v4l2_capability cap = {};
+        if (ioctl(fd, VIDIOC_QUERYCAP, &cap) != -1 &&
+            (cap.capabilities & V4L2_CAP_VIDEO_M2M_MPLANE) &&
+            (cap.capabilities & V4L2_CAP_STREAMING)) {
+            for (int i = 0;; ++i) {
+                struct v4l2_fmtdesc desc = {};
+                desc.type = V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE;
+                desc.index = i;
+                if (ioctl(fd, VIDIOC_ENUM_FMT, &desc) == -1) break;
+                if (desc.pixelformat == V4L2_PIX_FMT_H264) {
+                    close(fd);
+                    return true;
+                }
+            }
+        }
+        close(fd);
+    }
+    return false;
 }
 
 V4l2m2mh264::~V4l2m2mh264() {

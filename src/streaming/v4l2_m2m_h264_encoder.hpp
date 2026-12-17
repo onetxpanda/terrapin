@@ -17,23 +17,27 @@
 #include "util.hpp"
 
 #include "dmabuf_buffer.hpp"
+#include "video_encoder.hpp"
 
-class V4l2m2mh264 : public QObject {
+class V4l2m2mh264 : public VideoEncoder {
     Q_OBJECT
     
 public:
     explicit V4l2m2mh264(int width, int height, int framerate, int bitrate);
 
-    ~V4l2m2mh264();
+    ~V4l2m2mh264() override;
+
+    static bool isAvailable();
 
     int get_encoder_fd();
     int get_plane_pitch();
     int get_uv_offset();
 
-    bool try_get_render_buffer(DMABufBuffer &buffer);
-    void return_unused_buffer(int index);
-    void queue_render_buffer(DMABufBuffer &buffer);
-    void set_bitrate(int bitrate);
+    bool try_get_render_buffer(DMABufBuffer &buffer) override;
+    void return_unused_buffer(int index) override;
+    void queue_render_buffer(DMABufBuffer &buffer) override;
+    void set_bitrate(int bitrate) override;
+    QString backendName() const override { return QStringLiteral("v4l2-m2m"); }
 
     /*
      * A list of memory addresses where the h264 output buffers have been MMAP'd into 
