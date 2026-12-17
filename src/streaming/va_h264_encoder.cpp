@@ -34,7 +34,9 @@ bool hasGstElement(const char *name) {
 QString VaH264Encoder::pickBackend(const QString &preferredBackend) {
     const QString pref = preferredBackend.trimmed().toLower();
     if (pref == QStringLiteral("va") || pref == QStringLiteral("vaapi")) {
-        return hasGstElement("vah264enc") ? QStringLiteral("vah264enc") : QString();
+        if (hasGstElement("vah264enc")) return QStringLiteral("vah264enc");
+        if (hasGstElement("vah264lpenc")) return QStringLiteral("vah264lpenc");
+        return QString();
     }
     if (pref == QStringLiteral("nvenc")) {
         return hasGstElement("nvh264enc") ? QStringLiteral("nvh264enc") : QString();
@@ -44,6 +46,9 @@ QString VaH264Encoder::pickBackend(const QString &preferredBackend) {
     }
     if (hasGstElement("vah264enc")) {
         return QStringLiteral("vah264enc");
+    }
+    if (hasGstElement("vah264lpenc")) {
+        return QStringLiteral("vah264lpenc");
     }
     if (hasGstElement("nvh264enc")) {
         return QStringLiteral("nvh264enc");
@@ -193,10 +198,10 @@ void VaH264Encoder::initPipeline() {
 
     const int kbps = std::max(500, m_bitrate / 1000);
     QString encChain;
-    if (m_backendName == QStringLiteral("vah264enc")) {
+    if (m_backendName == QStringLiteral("vah264enc") || m_backendName == QStringLiteral("vah264lpenc")) {
         QString postproc = hasGstElement("vapostproc") ? QStringLiteral("vapostproc ! ") : QString();
-        encChain = QStringLiteral("%1vah264enc name=enc bitrate=%2 key-int-max=%3 rate-control=vbr")
-            .arg(postproc).arg(kbps).arg(m_framerate);
+        encChain = QStringLiteral("%1%2 name=enc bitrate=%3 key-int-max=%4 rate-control=vbr")
+            .arg(postproc, m_backendName).arg(kbps).arg(m_framerate);
     } else if (m_backendName == QStringLiteral("nvh264enc")) {
         encChain = QStringLiteral("nvh264enc name=enc bitrate=%1 gop-size=%2 preset=p5 repeat-sequence-header=true")
             .arg(kbps).arg(m_framerate);
@@ -348,6 +353,7 @@ void VaH264Encoder::set_bitrate(int bitrate) {
 }
 
 void VaH264Encoder::pullLoop() {
+    bool loggedFirst = false;
     while (m_running.load()) {
         GstSample *sample = gst_app_sink_try_pull_sample(GST_APP_SINK(m_appsink), 100 * GST_MSECOND);
         if (!sample) {
@@ -359,6 +365,11 @@ void VaH264Encoder::pullLoop() {
             if (gst_buffer_map(buf, &map, GST_MAP_READ)) {
                 QByteArray data(reinterpret_cast<const char *>(map.data), static_cast<qsizetype>(map.size));
                 gst_buffer_unmap(buf, &map);
+
+                if (!loggedFirst) {
+                    loggedFirst = true;
+                    qInfo(vah264enc) << "First H.264 frame encoded via" << m_backendName << "bytes=" << data.size();
+                }
 
                 struct timeval tv = {};
                 if (GST_BUFFER_PTS_IS_VALID(buf)) {

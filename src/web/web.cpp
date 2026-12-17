@@ -180,8 +180,15 @@ void Web::encodeLoop() {
         QBuffer buffer(&jpegBytes);
         buffer.open(QIODevice::WriteOnly);
         if (img.save(&buffer, "JPG", 70) && !jpegBytes.isEmpty()) {
-            std::lock_guard<std::mutex> lock(m_jpegMutex);
-            m_latestJpeg = std::move(jpegBytes);
+            bool first = false;
+            {
+                std::lock_guard<std::mutex> lock(m_jpegMutex);
+                first = m_latestJpeg.isEmpty();
+                m_latestJpeg = std::move(jpegBytes);
+            }
+            if (first) {
+                qInfo(web) << "First screen.jpg captured" << img.width() << "x" << img.height();
+            }
         }
     }
 }

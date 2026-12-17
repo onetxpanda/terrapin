@@ -5,6 +5,7 @@
 #include <QMetaObject>
 #include <QQuickWindow>
 #include <QRunnable>
+#include <QTimer>
 
 Q_DECLARE_LOGGING_CATEGORY(gstcameraitem)
 Q_LOGGING_CATEGORY(gstcameraitem, "gstcameraitem")
@@ -27,7 +28,9 @@ public:
 
     void run() override {
         if (m_alive && m_alive->load() && m_pipeline) {
-            gst_element_set_state(m_pipeline, GST_STATE_PLAYING);
+            qInfo(gstcameraitem) << "StartPipelineJob setting GST_STATE_PLAYING";
+            GstStateChangeReturn ret = gst_element_set_state(m_pipeline, GST_STATE_PLAYING);
+            qInfo(gstcameraitem) << "StartPipelineJob set_state returned" << ret;
         }
     }
 
@@ -224,7 +227,17 @@ void GSTCameraItem::startInternal() {
         gst_object_unref(bus);
     }
 
-    window()->scheduleRenderJob(new StartPipelineJob(m_pipeline, m_alive), QQuickWindow::BeforeSynchronizingStage);
+    qInfo(gstcameraitem) << "Scheduling pipeline start:" << m_pipelineDescription;
+    QPointer<GSTCameraItem> self(this);
+    auto alive = m_alive;
+    GstElement *pipeRef = static_cast<GstElement *>(gst_object_ref(m_pipeline));
+    QTimer::singleShot(250, this, [self, alive, pipeRef]() {
+        if (self && alive && alive->load() && self->window()) {
+            self->window()->scheduleRenderJob(new StartPipelineJob(pipeRef, alive), QQuickWindow::BeforeRenderingStage);
+            self->window()->update();
+        }
+        gst_object_unref(pipeRef);
+    });
 }
 
 void GSTCameraItem::stopInternal() {

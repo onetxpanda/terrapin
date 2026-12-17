@@ -81,7 +81,12 @@ int main(int argc, char *argv[]) {
     QSurfaceFormat fmt;
     fmt.setRenderableType(QSurfaceFormat::RenderableType::OpenGLES);
     fmt.setVersion(3, 0);
+#if defined(_TERRAPIN_GL_DEBUG)
     fmt.setOption(QSurfaceFormat::DebugContext);
+#endif
+    if (headless) {
+        fmt.setSwapInterval(0);
+    }
     QSurfaceFormat::setDefaultFormat(fmt);
     QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
 

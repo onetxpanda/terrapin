@@ -69,6 +69,17 @@ export GST_GL_PLATFORM=egl
 export GST_GL_API=gles2
 export WAYLAND_DISPLAY=terrapin-wl
 
+echo "=== DRM / VA-API ==="
+ls -la /dev/dri 2>&1 || true
+vainfo 2>&1 | head -n 40 || true
+for el in vah264enc vah264lpenc vah264dec vah265dec vapostproc; do
+    if gst-inspect-1.0 "$el" >/dev/null 2>&1; then
+        echo "gst: $el AVAILABLE"
+    else
+        echo "gst: $el not available"
+    fi
+done
+
 weston --backend=headless --use-gl --shell=kiosk-shell.so --no-config \
        --width=1280 --height=720 --socket="$WAYLAND_DISPLAY" --idle-time=0 &
 WESTON_PID=$!

@@ -1018,8 +1018,11 @@ void RenderStream::render()
     } extGuard{window()};
 
     if (!m_init_gl) {
+        qInfo(renderstream) << "First render() initializing GL for" << m_frame_width << "x" << m_frame_height;
         m_init_gl = true;
         init_gl();
+        qInfo(renderstream) << "init_gl() done; nativeFence="
+                            << (m_eglCreateSyncKHR && m_eglDupNativeFenceFDANDROID && m_eglDestroySyncKHR);
     }
 
     if (!ensureSlotFbos(eglDisplay, dmabuf_buffer)) {
@@ -1061,6 +1064,7 @@ void RenderStream::render()
     glUseProgram(0);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
+    const bool logFirst = (m_last_submit_ms == 0);
     m_last_submit_ms = now_ms;
 
     if (m_eglCreateSyncKHR && m_eglDupNativeFenceFDANDROID && m_eglDestroySyncKHR && m_submit_running.load()) {
@@ -1076,6 +1080,9 @@ void RenderStream::render()
                 m_submit_queue.push_back(PendingFrame{dmabuf_buffer, fence_fd});
             }
             m_submit_cv.notify_one();
+            if (logFirst) {
+                qInfo(renderstream) << "First frame queued to encoder via native fence";
+            }
             return;
         }
     }
@@ -1083,6 +1090,9 @@ void RenderStream::render()
     glFinish();
     try {
         m_encoder->queue_render_buffer(dmabuf_buffer);
+        if (logFirst) {
+            qInfo(renderstream) << "First frame queued to encoder via glFinish";
+        }
     } catch (const std::exception &e) {
         qCritical(renderstream) << e.what();
     }

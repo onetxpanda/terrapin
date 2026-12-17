@@ -53,7 +53,10 @@ ENV TERRAPIN_HEADLESS=1
 ENV TERRAPIN_WEB_PORT=8099
 ENV TERRAPIN_WS_PORT=8081
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN if [ -f /etc/apt/sources.list.d/debian.sources ]; then \
+      sed -i 's/^Components: main$/Components: main contrib non-free non-free-firmware/' /etc/apt/sources.list.d/debian.sources; \
+    fi \
+  && apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     fontconfig \
     fonts-dejavu-core \
