@@ -8,6 +8,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     ca-certificates \
+    ccache \
     cmake \
     git \
     ninja-build \
@@ -36,8 +37,19 @@ RUN if [ -f /ctx/CMakeLists.txt ]; then \
       cp -a /ctx/run.sh /src/addon/run.sh; \
     fi
 
-RUN cmake -G Ninja -B /build -S /src -DCMAKE_BUILD_TYPE=Release -DTERRAPIN_ENABLE_LIBCAMERA=OFF && \
-    cmake --build /build --parallel "$(nproc)"
+RUN --mount=type=cache,id=terrapin-ccache,target=/ccache \
+    export CCACHE_DIR=/ccache \
+           CCACHE_BASEDIR=/src \
+           CCACHE_MAXSIZE=1G \
+           CCACHE_PCH_EXTSUM=true \
+           CCACHE_SLOPPINESS=pch_defines,time_macros,include_file_mtime,include_file_ctime && \
+    cmake -G Ninja -B /build -S /src \
+      -DCMAKE_BUILD_TYPE=Release \
+      -DTERRAPIN_ENABLE_LIBCAMERA=OFF \
+      -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+      -DCMAKE_C_COMPILER_LAUNCHER=ccache && \
+    cmake --build /build --parallel "$(nproc)" && \
+    ccache -s
 
 FROM debian:trixie-slim
 
