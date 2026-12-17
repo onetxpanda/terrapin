@@ -94,7 +94,7 @@
   // ── App State ──────────────────────────────────────────────────────────────
   const state = {
     tab: 'cameras',          // 'cameras' | 'youtube' | 'settings'
-    settingsSub: 'cameras',  // 'cameras' | 'overlays' | 'alerts' | 'homeassistant'
+    settingsSub: 'cameras',  // 'cameras' | 'overlays' | 'alerts' | 'homeassistant' | 'diagnostics'
     hidden: false,
     connFailures: 0,
     lastOkAt: Date.now(),
@@ -227,7 +227,6 @@
         <button type="button" class="tab active" data-tab="cameras" title="Cameras">${ICONS.camera}<span>Cameras</span></button>
         <button type="button" class="tab" data-tab="youtube" title="YouTube">${ICONS.youtube}<span>YouTube</span></button>
         <button type="button" class="tab" data-tab="settings" title="Settings">${ICONS.settings}<span>Settings</span></button>
-        <div class="tabbar-meta"><span id="encPill" class="enc-pill" style="display:none;"></span></div>
       </div>
       <div id="ytStrip" class="yt-strip s-idle"></div>
       <div id="content" class="content"></div>
@@ -242,7 +241,6 @@
   const elContent = document.getElementById('content');
   const elModalRoot = document.getElementById('modalRoot');
   const elToastRoot = document.getElementById('toastRoot');
-  const elEncPill = document.getElementById('encPill');
 
   document.querySelectorAll('.tabbar .tab').forEach(btn => {
     btn.addEventListener('click', () => switchTab(btn.dataset.tab));
@@ -260,6 +258,7 @@
     } else if (tab === 'settings') {
       loadCamerasConfig();
       loadSettings();
+      loadRtmpConfig();
     } else {
       loadState();
     }
@@ -280,10 +279,6 @@
   }
 
   function renderYtStrip() {
-    if (state.live?.encoderBackend) {
-      elEncPill.style.display = 'inline-block';
-      elEncPill.textContent = state.live.encoderBackend;
-    }
     const yt = state.yt;
     if (!yt) {
       elYtStrip.className = 'yt-strip s-idle';
@@ -774,7 +769,7 @@
               <div class="tile-icon">${ICONS.video}</div>
               <div class="tile-body">
                 <div class="tile-title">Stream Status</div>
-                <div class="tile-sub">${rtmp.encoder_backend ? esc(rtmp.encoder_backend) : 'Hardware encoder'}${rtmp.enabled ? ' · Click to reconnect' : ''}</div>
+                <div class="tile-sub">${rtmp.enabled ? 'Click to reconnect' : 'RTMP output off'}</div>
               </div>
               <span class="status-val ${statusCls}">${esc(rtmp.status || 'Off')}</span>
             </div>
@@ -1022,6 +1017,7 @@
       { id: 'overlays', label: 'Overlays & Display', icon: ICONS.clock },
       { id: 'alerts', label: 'Alerts & Thresholds', icon: ICONS.bell },
       { id: 'homeassistant', label: 'Home Assistant', icon: ICONS.home },
+      { id: 'diagnostics', label: 'Diagnostics', icon: ICONS.activity },
     ];
     elContent.innerHTML = `
       <div class="page-wrap settings-content">
@@ -1042,7 +1038,8 @@
     if (state.settingsSub === 'cameras') renderSettingsCameras(body);
     else if (state.settingsSub === 'overlays') renderSettingsOverlays(body);
     else if (state.settingsSub === 'alerts') renderSettingsAlerts(body);
-    else renderSettingsHA(body);
+    else if (state.settingsSub === 'homeassistant') renderSettingsHA(body);
+    else renderSettingsDiagnostics(body);
   }
 
   function renderSettingsCameras(container) {
@@ -1060,7 +1057,7 @@
         <div class="tile-icon">${ICONS.broadcast}</div>
         <div class="tile-body">
           <div class="tile-title">go2rtc Server (${esc(cfg.host)}:${cfg.apiPort})</div>
-          <div class="tile-sub">${cfg.probing ? 'Probing streams…' : (cfg.online ? esc(cfg.hwDecodeSummary || 'Online') : 'Offline (click to retry)')}</div>
+          <div class="tile-sub">${cfg.probing ? 'Probing streams…' : (cfg.online ? 'Online · Click to refresh' : 'Offline · Click to retry')}</div>
         </div>
         <span class="status-val ${cfg.online ? '' : 'err'}">${cfg.online ? `${groups.length} cams` : 'Offline'}</span>
       </div>
@@ -1533,6 +1530,87 @@
     };
   }
 
+  function renderSettingsDiagnostics(container) {
+    const live = state.live || {};
+    const rtmp = state.rtmp || {};
+    const cfg = state.camsCfg || {};
+    const s = state.settings || {};
+    const disp = s.display || {};
+    const ha = s.homeassistant || {};
+    const cams = live.cameras || [];
+    const activeCam = cams.find(c => c.index === live.activeIndex) || null;
+    const enc = live.encoderBackend || rtmp.encoder_backend || 'Unknown';
+    const isHwEnc = /va|v4l2|nv/i.test(enc);
+    const outW = rtmp.output_width || 0;
+    const outH = rtmp.output_height || 0;
+    const outFps = rtmp.output_framerate || 0;
+    const outBr = rtmp.bitrate_kbps ? `${(rtmp.bitrate_kbps / 1000).toFixed(1)} Mbps` : '';
+    const outFmt = (outW && outH) ? `${outW}×${outH} @ ${outFps} fps${outBr ? ' · ' + outBr : ''}` : 'Loading…';
+    const frameAge = state.lastScreenAt ? `${fmtDuration((Date.now() - state.lastScreenAt) / 1000)} ago` : 'Waiting…';
+
+    container.innerHTML = `
+      <div class="card">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">
+          <h2 style="margin-bottom:0;">Video Pipeline</h2>
+          <button type="button" class="btn btn-ghost btn-small" id="btnDiagRefresh">Refresh</button>
+        </div>
+        <div class="diag-list">
+          <div class="diag-row">
+            <span class="diag-label">Encoder Backend</span>
+            <span class="diag-val ${isHwEnc ? 'ok' : 'warn'}">${esc(enc)}</span>
+          </div>
+          <div class="diag-row">
+            <span class="diag-label">Compositor Output</span>
+            <span class="diag-val">${esc(outFmt)}</span>
+          </div>
+          <div class="diag-row">
+            <span class="diag-label">RTMP Output</span>
+            <span class="diag-val ${rtmp.status === 'Live' ? 'ok' : (rtmp.enabled ? 'warn' : '')}">${esc(rtmp.status || (live.rtmpStatus || 'Off'))}${(rtmp.audio_mode ?? 0) === 0 ? ' · Silent AAC' : ' · Video only'}</span>
+          </div>
+          <div class="diag-row">
+            <span class="diag-label">Hardware Decoders</span>
+            <span class="diag-val">${esc(cfg.hwDecodeSummary || 'Detecting…')}</span>
+          </div>
+          <div class="diag-row">
+            <span class="diag-label">Active Camera</span>
+            <span class="diag-val">${activeCam ? esc(`${activeCam.title || activeCam.name}${activeCam.detail ? ' (' + activeCam.detail + ')' : ''}`) : 'None'}</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>System &amp; Connectivity</h2>
+        <div class="diag-list">
+          <div class="diag-row">
+            <span class="diag-label">Display Mode</span>
+            <span class="diag-val">${disp.headless ? 'Headless (Wayland / Weston)' : 'Local Display (reTerminal)'}</span>
+          </div>
+          <div class="diag-row">
+            <span class="diag-label">go2rtc Server</span>
+            <span class="diag-val ${cfg.online ? 'ok' : 'err'}">${cfg.host ? esc(`${cfg.host}:${cfg.apiPort} (RTSP :${cfg.rtspPort}) · ${cfg.online ? 'Online' : 'Offline'}`) : 'Loading…'}</span>
+          </div>
+          <div class="diag-row">
+            <span class="diag-label">Home Assistant</span>
+            <span class="diag-val ${ha.viaSupervisor || ha.enabled ? 'ok' : ''}">${ha.viaSupervisor ? `Supervisor API · ${(ha.entities || []).length} entities` : (ha.enabled ? `WebSocket · ${(ha.entities || []).length} entities` : 'Disabled')}</span>
+          </div>
+          <div class="diag-row">
+            <span class="diag-label">Last Preview Frame</span>
+            <span class="diag-val">${esc(frameAge)}</span>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const btn = document.getElementById('btnDiagRefresh');
+    if (btn) btn.onclick = async () => {
+      await Promise.all([loadState(), loadRtmpConfig(), loadCamerasConfig(), loadSettings()]);
+      if (state.tab === 'settings' && state.settingsSub === 'diagnostics') {
+        renderSettingsDiagnostics(container);
+      }
+      showToast('Diagnostics refreshed', true);
+    };
+  }
+
   // ── Data Loaders ───────────────────────────────────────────────────────────
   async function loadState() {
     try {
@@ -1545,6 +1623,9 @@
       if (state.tab === 'cameras') {
         updateCameraListDom();
         updatePreviewOverlayDom();
+      } else if (state.tab === 'settings' && state.settingsSub === 'diagnostics') {
+        const b = document.getElementById('settingsBody');
+        if (b) renderSettingsDiagnostics(b);
       }
     } catch (_) {}
   }
@@ -1572,6 +1653,10 @@
     try {
       state.rtmp = await apiJson('/api/rtmp/config');
       if (state.tab === 'youtube') renderYouTubeTab();
+      else if (state.tab === 'settings' && state.settingsSub === 'diagnostics') {
+        const b = document.getElementById('settingsBody');
+        if (b) renderSettingsDiagnostics(b);
+      }
     } catch (_) {}
   }
 
@@ -1598,7 +1683,7 @@
     loadState();
     loadYouTubeStatus();
     if (state.tab === 'youtube') { loadYouTubeConfig(); loadRtmpConfig(); }
-    if (state.tab === 'settings') { loadCamerasConfig(); loadSettings(); }
+    if (state.tab === 'settings') { loadCamerasConfig(); loadSettings(); loadRtmpConfig(); }
     fetchScreenFrame();
   }
 
