@@ -152,6 +152,20 @@ GstBusSyncReply GSTCameraItem::busSyncHandler(GstBus *bus, GstMessage *msg, gpoi
                 Q_EMIT player->streamError(errMsg);
             }, Qt::QueuedConnection);
         }
+    } else if (type == GST_MESSAGE_WARNING) {
+        GError *err = nullptr;
+        gchar *debug = nullptr;
+        gst_message_parse_warning(msg, &err, &debug);
+        const char *srcName = (msg->src && GST_OBJECT_NAME(msg->src)) ? GST_OBJECT_NAME(msg->src) : "gstreamer";
+        qWarning(gstcameraitem) << "GStreamer warning from" << srcName << ":"
+                                << (err ? err->message : "unknown")
+                                << (debug ? debug : "");
+        if (err) {
+            g_error_free(err);
+        }
+        if (debug) {
+            g_free(debug);
+        }
     } else if (type == GST_MESSAGE_EOS) {
         QPointer<GSTCameraItem> player = ctx->player;
         auto alive = ctx->alive;
@@ -171,9 +185,23 @@ GstBusSyncReply GSTCameraItem::busSyncHandler(GstBus *bus, GstMessage *msg, gpoi
             GstState oldState, newState, pending;
             gst_message_parse_state_changed(msg, &oldState, &newState, &pending);
             bool nowPlaying = (newState == GST_STATE_PLAYING);
-            QMetaObject::invokeMethod(player, [player, alive, nowPlaying]() {
+            bool enteredPlaying = nowPlaying && (oldState != GST_STATE_PLAYING);
+            QMetaObject::invokeMethod(player, [player, alive, nowPlaying, enteredPlaying]() {
                 if (!player || !alive->load()) {
                     return;
+                }
+                if (enteredPlaying && player->m_qmlglsink) {
+                    GstPad *pad = gst_element_get_static_pad(player->m_qmlglsink, "sink");
+                    if (pad) {
+                        GstCaps *caps = gst_pad_get_current_caps(pad);
+                        if (caps) {
+                            gchar *capsStr = gst_caps_to_string(caps);
+                            qInfo(gstcameraitem) << "Pipeline PLAYING; qml6glsink caps:" << (capsStr ? capsStr : "");
+                            g_free(capsStr);
+                            gst_caps_unref(caps);
+                        }
+                        gst_object_unref(pad);
+                    }
                 }
                 player->setPlaying(nowPlaying);
             }, Qt::QueuedConnection);

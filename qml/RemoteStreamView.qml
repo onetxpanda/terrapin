@@ -14,13 +14,17 @@ Item {
     property bool restarting: false
     property string currentPipeline: ""
 
-    function startStream() {
+    function startStream(force) {
         if (!isActive || streamName.length === 0) {
+            return
+        }
+        var desired = go2rtc.rtspPipelineFor(streamName)
+        if (!force && _player.active && _player.pipelineDescription === desired) {
             return
         }
         restarting = true
         restartTimer.stop()
-        currentPipeline = go2rtc.rtspPipelineFor(streamName)
+        currentPipeline = desired
         if (_player.active && _player.pipelineDescription !== currentPipeline) {
             _player.pipelineDescription = currentPipeline
         } else {
@@ -81,7 +85,7 @@ Item {
         onTriggered: {
             if (_root.isActive) {
                 console.log(`Restarting remote stream: ${_root.streamName}`)
-                _root.startStream()
+                _root.startStream(true)
             }
         }
     }

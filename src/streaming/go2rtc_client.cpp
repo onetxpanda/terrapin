@@ -847,8 +847,11 @@ QString Go2RtcClient::rtspPipelineFor(const QString &name) const {
         "qml6glsink name=qml6glsink sync=false enable-last-sample=false"
     );
     auto decChain = [](const QString &dec) -> QString {
+        if (dec == QStringLiteral("vah265dec")) {
+            return dec + QStringLiteral(" ! vapostproc ! video/x-raw,format=NV12");
+        }
         if (dec.startsWith(QStringLiteral("va"))) {
-            return dec + QStringLiteral(" ! vapostproc ! video/x-raw,format=RGBA");
+            return dec + QStringLiteral(" ! video/x-raw,format=NV12");
         }
         return dec;
     };
@@ -856,24 +859,24 @@ QString Go2RtcClient::rtspPipelineFor(const QString &name) const {
     if (codec == QStringLiteral("H265") || codec == QStringLiteral("HEVC")) {
         const QString dec = (hw && !m_hwH265Element.isEmpty()) ? m_hwH265Element : QStringLiteral("avdec_h265");
         return QString(
-            "rtspsrc protocols=tcp latency=300 location=\"rtsp://%1:%2/%3\" ! "
-            "application/x-rtp,media=video ! queue max-size-buffers=2 leaky=downstream ! "
-            "rtph265depay ! h265parse config-interval=1 ! queue max-size-buffers=2 leaky=downstream ! %4%5"
+            "rtspsrc protocols=tcp tcp-timeout=30000000 latency=200 location=\"rtsp://%1:%2/%3\" ! "
+            "application/x-rtp,media=video ! queue ! "
+            "rtph265depay ! h265parse config-interval=-1 ! queue ! %4%5"
         ).arg(host()).arg(rtspPort()).arg(name).arg(decChain(dec)).arg(glTail);
     }
 
     if (!codec.isEmpty() && codec != QStringLiteral("H264")) {
         return QString(
-            "rtspsrc protocols=tcp latency=300 location=\"rtsp://%1:%2/%3\" ! "
-            "application/x-rtp,media=video ! queue max-size-buffers=2 leaky=downstream ! decodebin%4"
+            "rtspsrc protocols=tcp tcp-timeout=30000000 latency=200 location=\"rtsp://%1:%2/%3\" ! "
+            "application/x-rtp,media=video ! queue ! decodebin%4"
         ).arg(host()).arg(rtspPort()).arg(name).arg(glTail);
     }
 
     const QString dec = (hw && !m_hwH264Element.isEmpty()) ? m_hwH264Element : QStringLiteral("avdec_h264");
     return QString(
-        "rtspsrc protocols=tcp latency=300 location=\"rtsp://%1:%2/%3\" ! "
-        "application/x-rtp,media=video ! queue max-size-buffers=2 leaky=downstream ! "
-        "rtph264depay ! h264parse config-interval=1 ! queue max-size-buffers=2 leaky=downstream ! %4%5"
+        "rtspsrc protocols=tcp tcp-timeout=30000000 latency=200 location=\"rtsp://%1:%2/%3\" ! "
+        "application/x-rtp,media=video ! queue ! "
+        "rtph264depay ! h264parse config-interval=-1 ! queue ! %4%5"
     ).arg(host()).arg(rtspPort()).arg(name).arg(decChain(dec)).arg(glTail);
 }
 
