@@ -20,6 +20,7 @@ Rectangle {
         { title: qsTr("Display"), subtitle: qsTr("Backlight and live HUD overlays"), icon: "\uE32E" },
         { title: qsTr("Alerts"), subtitle: qsTr("Safety alarms and habitat thresholds"), icon: "\uE5E8" },
         { title: qsTr("Cameras"), subtitle: qsTr("Local cameras and go2rtc remote streams"), icon: "\uE10E" },
+        { title: qsTr("Streaming"), subtitle: qsTr("Outgoing RTMP live broadcast"), icon: "\uE0F2" },
         { title: qsTr("Home Assistant"), subtitle: qsTr("Connection and entity mapping"), icon: "\uE2C2" },
         { title: qsTr("Bluetooth LE"), subtitle: qsTr("Direct SwitchBot sensor addresses"), icon: "\uE0DA" }
     ]
@@ -247,6 +248,11 @@ Rectangle {
 
                     CameraSettings {
                         id: cameraSettingsPanel
+                        iconFontFamily: phosphorFont.name
+                    }
+
+                    StreamingSettings {
+                        id: streamingSettingsPanel
                         iconFontFamily: phosphorFont.name
                     }
 

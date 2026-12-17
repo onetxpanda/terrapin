@@ -18,6 +18,7 @@
         <file>qml/SettingsWindow.qml</file>
         <file>qml/SliderRow.qml</file>
         <file>qml/StatusTile.qml</file>
+        <file>qml/StreamingSettings.qml</file>
         <file>qml/SwitchRow.qml</file>
         <file>qml/TextRow.qml</file>
         <file>qml/ToggleTile.qml</file>

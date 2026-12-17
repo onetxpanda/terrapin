@@ -49,7 +49,7 @@ void Web::startCaptureLoop() {
         QTimer *timer = new QTimer(m_window);
         m_captureTimer = timer;
         timer->setSingleShot(false);
-        timer->setInterval(1000);
+        timer->setInterval(330);
         QObject::connect(timer, &QTimer::timeout, m_window, [this]() {
             if (!m_running.load()) {
                 return;
@@ -99,7 +99,7 @@ void Web::requestGrab() {
     }
 
     int64_t now = nowMs();
-    if (now - m_lastGrabMs.load() < 300) {
+    if (now - m_lastGrabMs.load() < 180) {
         return;
     }
 
@@ -157,7 +157,7 @@ void Web::encodeLoop() {
         QByteArray jpegBytes;
         QBuffer buffer(&jpegBytes);
         buffer.open(QIODevice::WriteOnly);
-        if (img.save(&buffer, "JPG", 75) && !jpegBytes.isEmpty()) {
+        if (img.save(&buffer, "JPG", 70) && !jpegBytes.isEmpty()) {
             std::lock_guard<std::mutex> lock(m_jpegMutex);
             m_latestJpeg = std::move(jpegBytes);
         }
@@ -191,7 +191,7 @@ void Web::dispatchPointer(const QString &action, double nx, double ny) {
         } else if (action == "release") {
             auto *ev = new QMouseEvent(QEvent::MouseButtonRelease, scenePos, scenePos, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
             QCoreApplication::postEvent(m_window, ev);
-            QTimer::singleShot(250, m_window, [this]() {
+            QTimer::singleShot(150, m_window, [this]() {
                 refreshStateCache();
                 requestGrab();
             });
@@ -200,7 +200,7 @@ void Web::dispatchPointer(const QString &action, double nx, double ny) {
             auto *relEv = new QMouseEvent(QEvent::MouseButtonRelease, scenePos, scenePos, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
             QCoreApplication::postEvent(m_window, pressEv);
             QCoreApplication::postEvent(m_window, relEv);
-            QTimer::singleShot(250, m_window, [this]() {
+            QTimer::singleShot(150, m_window, [this]() {
                 refreshStateCache();
                 requestGrab();
             });
@@ -449,7 +449,7 @@ void Web::serve() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ index })
         });
-        setTimeout(() => { fetchState(); fetchFrame(); }, 300);
+        setTimeout(() => { fetchState(); fetchFrame(); }, 180);
       } catch (e) {}
     }
 
@@ -466,11 +466,11 @@ void Web::serve() {
           img.dataset.objUrl = url;
           if (prev) URL.revokeObjectURL(prev);
           dot.classList.remove("stale");
-          statusText.textContent = "Live · 1 FPS · " + new Date().toLocaleTimeString();
+          statusText.textContent = "Live · 3 FPS · " + new Date().toLocaleTimeString();
         } else if (res.status === 204) {
           statusText.textContent = "Waiting for first frame...";
           loading = false;
-          scheduleNext(350);
+          scheduleNext(200);
           return;
         } else {
           dot.classList.add("stale");
@@ -481,7 +481,7 @@ void Web::serve() {
         statusText.textContent = "Disconnected";
       }
       loading = false;
-      scheduleNext(1000);
+      scheduleNext(330);
     }
 
     function scheduleNext(ms) {
@@ -524,7 +524,7 @@ void Web::serve() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ key })
         });
-        scheduleNext(300);
+        scheduleNext(180);
       } catch (e) {}
     }
 
@@ -554,7 +554,7 @@ void Web::serve() {
       isDown = false;
       const p = normCoords(e);
       sendPointer("release", p.x, p.y);
-      scheduleNext(300);
+      scheduleNext(180);
     }
     stage.addEventListener("pointerup", endPointer);
     stage.addEventListener("pointercancel", endPointer);
@@ -563,7 +563,7 @@ void Web::serve() {
       await sendPointer("press", 0.5, 0.5);
       setTimeout(async () => {
         await sendPointer("release", 0.5, 0.5);
-        scheduleNext(300);
+        scheduleNext(180);
       }, 900);
     });
 

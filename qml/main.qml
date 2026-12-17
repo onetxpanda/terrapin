@@ -547,6 +547,19 @@ ApplicationWindow {
             }
         }
 
+        MouseArea {
+            id: renderStreamTapArea
+            anchors.fill: parent
+            z: 2
+            enabled: !settingsPopup.visible && !maskEditor.visible
+
+            onPressAndHold: function(mouse) {
+                if (!settingsPopup.visible) {
+                    settingsPopup.visible = true
+                }
+            }
+        }
+
         RenderStream {
             id: renderStream
 
@@ -558,18 +571,6 @@ ApplicationWindow {
             layer.smooth: true
             transformOrigin: Item.TopLeft
             scale: Math.min(rootObject.width / width, rootObject.height / height)
-
-            MouseArea {
-                id: renderStreamTapArea
-
-                anchors.fill: parent
-
-                onPressAndHold: function(mouse) {
-                    if (!settingsPopup.visible) { 
-                        settingsPopup.visible = true
-                    }
-                }
-            }
 
             states: [
                 State {

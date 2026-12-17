@@ -41,12 +41,13 @@ static GstBusSyncReply gst_bus_callback(GstBus *bus, GstMessage *msg, gpointer d
             const char *src_name = (msg->src && GST_OBJECT_NAME(msg->src)) ? GST_OBJECT_NAME(msg->src) : "unknown";
             QString src(src_name);
 
-            GError *err;
-            gchar *debug;
-            gst_message_parse_error(msg, &err, &debug);
-            g_print("%s: %s\n", src_name, err->message);
-            g_error_free(err);
-            g_free(debug);
+        GError *err;
+        gchar *debug;
+        gst_message_parse_error(msg, &err, &debug);
+        QString errMsg = err ? QString::fromUtf8(err->message) : QStringLiteral("unknown error");
+        g_print("%s: %s\n", src_name, err ? err->message : "unknown error");
+        if (err) g_error_free(err);
+        if (debug) g_free(debug);
             
             /*
              * This ensures that if the RTMPSINK disconnects for whatever reason, such 
@@ -56,6 +57,7 @@ static GstBusSyncReply gst_bus_callback(GstBus *bus, GstMessage *msg, gpointer d
              * gstreamer (queue element parameters don't seem to help).
              */
             if (src == "rtmpsink") {
+                Q_EMIT that->statusChanged(QStringLiteral("Error: ") + errMsg);
                 if (that->beginRestart())
                 {
                     qCritical(gststreamoutput) << "Restarting RTMP connection";
@@ -81,8 +83,8 @@ static GstBusSyncReply gst_bus_callback(GstBus *bus, GstMessage *msg, gpointer d
             //qCritical(gststreamoutput) << "State changed from:" << stringFromGstState(old_state) << " to:" << stringFromGstState(new_state) << ", pending:" << stringFromGstState(pending);
             if (GST_MESSAGE_SRC(msg) == GST_OBJECT(that->pipeline()) && old_state == GST_STATE_PAUSED && new_state == GST_STATE_PLAYING)
             {
-                //qCritical(gststreamoutput) << "State changed to playing, unsetting restart flag";
                 that->endRestart();
+                Q_EMIT that->statusChanged(QStringLiteral("Live"));
             }
             break;
         }
@@ -107,6 +109,11 @@ StreamOutput{destination}, m_configKey{configKey}, m_audioType{audioType} {}
 GstStreamOutput::~GstStreamOutput() {
     handleStop();
     cleanupPipeline();
+    if (m_restartTimer) {
+        m_restartTimer->stop();
+        delete m_restartTimer;
+        m_restartTimer = nullptr;
+    }
     delete m_settings;
     delete m_elapsed_timer;
     if (m_watchdog) {
@@ -155,14 +162,25 @@ void GstStreamOutput::createPipeline() {
     render_s << "h264parse ! ";
 
     QString urlKey = QString("%1/%2").arg(m_configKey, "url");
-    //qCritical(gststreamoutput) << "Stream " << " urlKey:" << urlKey;
-    QString url = m_settings->value(urlKey).toString();
+    QString url = m_settings->value(urlKey).toString().trimmed();
+    QString streamKey = m_settings->value(QString("%1/streamKey").arg(m_configKey)).toString().trimmed();
 
     if (url.isEmpty())
     {
         qCritical(gststreamoutput) << "Stream section" << m_configKey << " requires a url in:" << m_settings->fileName();
+        Q_EMIT statusChanged(QStringLiteral("Error: No server URL"));
         return;
     }
+
+    if (m_destination == StreamDestination::RTMP && !streamKey.isEmpty()) {
+        if (!url.endsWith('/')) {
+            url.append('/');
+        }
+        url.append(streamKey);
+    }
+
+    url.replace('\'', "");
+    Q_EMIT statusChanged(QStringLiteral("Connecting"));
 
     render_s << "queue name=appsrc max-size-buffers=1 leaky=downstream ! ";
 
@@ -270,6 +288,9 @@ void GstStreamOutput::handleStart()
 void GstStreamOutput::handleStop()
 {
     qDebug(gststreamoutput) << "stopping gstreamer pipeline";
+    if (m_restartTimer) {
+        m_restartTimer->stop();
+    }
     if (!m_pipeline) {
         return;
     }
@@ -303,15 +324,22 @@ void GstStreamOutput::handleRestart()
     handleStop();
     cleanupPipeline();
 
-    try {
-        createPipeline();
-    } catch (std::exception &e) {
-        qCritical(gststreamoutput) << "Failed to recreate pipeline on restart:" << e.what();
-        endRestart();
-        return;
+    if (!m_restartTimer) {
+        m_restartTimer = new QTimer(this);
+        m_restartTimer->setSingleShot(true);
+        QObject::connect(m_restartTimer, &QTimer::timeout, this, [this]() {
+            try {
+                createPipeline();
+            } catch (std::exception &e) {
+                qCritical(gststreamoutput) << "Failed to recreate pipeline on restart:" << e.what();
+                Q_EMIT statusChanged(QStringLiteral("Error: Pipeline failed"));
+                endRestart();
+                return;
+            }
+            Q_EMIT start();
+        });
     }
-
-    Q_EMIT start();
+    m_restartTimer->start(5000);
 }
 
 void GstStreamOutput::cleanupPipeline()

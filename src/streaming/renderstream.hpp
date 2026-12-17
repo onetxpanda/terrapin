@@ -26,6 +26,8 @@
 #include <linux/videodev2.h>
 
 #include <QObject>
+#include <QSettings>
+#include <QString>
 #include <QThread>
 #include <QTimer>
 #include <QQuickItem>
@@ -55,6 +57,13 @@ class RenderStream : public QQuickItem {
     Q_OBJECT
     QML_ELEMENT
 
+    Q_PROPERTY(bool rtmpEnabled READ rtmpEnabled WRITE setRtmpEnabled NOTIFY rtmpEnabledChanged)
+    Q_PROPERTY(QString rtmpUrl READ rtmpUrl WRITE setRtmpUrl NOTIFY rtmpUrlChanged)
+    Q_PROPERTY(QString rtmpStreamKey READ rtmpStreamKey WRITE setRtmpStreamKey NOTIFY rtmpStreamKeyChanged)
+    Q_PROPERTY(int rtmpAudioMode READ rtmpAudioMode WRITE setRtmpAudioMode NOTIFY rtmpAudioModeChanged)
+    Q_PROPERTY(int rtmpBitrateKbps READ rtmpBitrateKbps WRITE setRtmpBitrateKbps NOTIFY rtmpBitrateKbpsChanged)
+    Q_PROPERTY(QString rtmpStatus READ rtmpStatus NOTIFY rtmpStatusChanged)
+
 public:
     explicit RenderStream(QQuickItem *parent = nullptr);
 
@@ -65,9 +74,33 @@ public:
     }
 
     Q_INVOKABLE void run();
+    Q_INVOKABLE void restartRtmp();
+
+    bool rtmpEnabled() const;
+    void setRtmpEnabled(bool enabled);
+
+    QString rtmpUrl() const;
+    void setRtmpUrl(const QString &url);
+
+    QString rtmpStreamKey() const;
+    void setRtmpStreamKey(const QString &key);
+
+    int rtmpAudioMode() const;
+    void setRtmpAudioMode(int mode);
+
+    int rtmpBitrateKbps() const;
+    void setRtmpBitrateKbps(int kbps);
+
+    QString rtmpStatus() const { return m_rtmpStatus; }
 
 Q_SIGNALS:
     void forceKeyframe();
+    void rtmpEnabledChanged();
+    void rtmpUrlChanged();
+    void rtmpStreamKeyChanged();
+    void rtmpAudioModeChanged();
+    void rtmpBitrateKbpsChanged();
+    void rtmpStatusChanged();
 
 public Q_SLOTS:
     void render();
@@ -82,6 +115,15 @@ private:
 
     void init_gl();
     void init_v4l2();
+    void migrateLegacyRtmpSettings();
+    void startRtmpOutput();
+    void stopRtmpOutput();
+    void setRtmpStatus(const QString &status);
+
+    QSettings m_settings;
+    bool m_running = false;
+    std::atomic<bool> m_streamingEnabled{false};
+    QString m_rtmpStatus = QStringLiteral("Off");
 
     std::atomic<int64_t> m_last_render_ms{0};
     QTimer m_watchdog;

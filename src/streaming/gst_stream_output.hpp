@@ -41,6 +41,11 @@ public:
     GstElement *m_rtspclientsink= nullptr;
     GstElement *pipeline() const { return m_pipeline; }
 
+    Q_INVOKABLE void setAudioType(AudioType audioType) { m_audioType = audioType; }
+
+Q_SIGNALS:
+    void statusChanged(const QString &status);
+
 public Q_SLOTS:
     /*
      * This slot expects the h264 buffers to be in byte-stream form with AU alignment
@@ -64,6 +69,7 @@ private:
     GstElement *m_pipeline = nullptr;
     GstElement *m_appsrc = nullptr;
 
+    QTimer *m_restartTimer = nullptr;
     QString m_configKey;
     AudioType m_audioType;
 

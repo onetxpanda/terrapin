@@ -148,10 +148,131 @@ Q_DECLARE_LOGGING_CATEGORY(renderstream)
 Q_LOGGING_CATEGORY(renderstream, "renderstream")
 
 
+static const char *RtmpEnabledKey = "rtmp/enabled";
+static const char *RtmpUrlKey = "rtmp/url";
+static const char *RtmpStreamKeyKey = "rtmp/streamKey";
+static const char *RtmpAudioModeKey = "rtmp/audioMode";
+static const char *RtmpBitrateKbpsKey = "rtmp/bitrateKbps";
+
 RenderStream::RenderStream(QQuickItem *parent): QQuickItem{parent}
 {
     m_last_render_ms.store(std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now().time_since_epoch()).count());
+    migrateLegacyRtmpSettings();
+}
+
+void RenderStream::migrateLegacyRtmpSettings()
+{
+    if (!m_settings.contains(RtmpUrlKey) && m_settings.contains(QStringLiteral("youtube/url"))) {
+        QString legacy = m_settings.value(QStringLiteral("youtube/url")).toString().trimmed();
+        int slash = legacy.lastIndexOf('/');
+        if (slash > 7 && slash < legacy.length() - 1) {
+            m_settings.setValue(RtmpUrlKey, legacy.left(slash));
+            m_settings.setValue(RtmpStreamKeyKey, legacy.mid(slash + 1));
+        } else if (!legacy.isEmpty()) {
+            m_settings.setValue(RtmpUrlKey, legacy);
+        }
+    }
+}
+
+bool RenderStream::rtmpEnabled() const {
+    return m_settings.value(RtmpEnabledKey, false).toBool();
+}
+
+void RenderStream::setRtmpEnabled(bool enabled) {
+    if (rtmpEnabled() == enabled) {
+        return;
+    }
+    m_settings.setValue(RtmpEnabledKey, enabled);
+    Q_EMIT rtmpEnabledChanged();
+
+    if (!m_running) {
+        return;
+    }
+    if (enabled) {
+        startRtmpOutput();
+    } else {
+        stopRtmpOutput();
+    }
+}
+
+QString RenderStream::rtmpUrl() const {
+    return m_settings.value(RtmpUrlKey, QStringLiteral("rtmp://a.rtmp.youtube.com/live2")).toString();
+}
+
+void RenderStream::setRtmpUrl(const QString &url) {
+    QString trimmed = url.trimmed();
+    if (rtmpUrl() == trimmed) {
+        return;
+    }
+    m_settings.setValue(RtmpUrlKey, trimmed);
+    Q_EMIT rtmpUrlChanged();
+    if (m_running && rtmpEnabled()) {
+        restartRtmp();
+    }
+}
+
+QString RenderStream::rtmpStreamKey() const {
+    return m_settings.value(RtmpStreamKeyKey, QString()).toString();
+}
+
+void RenderStream::setRtmpStreamKey(const QString &key) {
+    QString trimmed = key.trimmed();
+    if (rtmpStreamKey() == trimmed) {
+        return;
+    }
+    m_settings.setValue(RtmpStreamKeyKey, trimmed);
+    Q_EMIT rtmpStreamKeyChanged();
+    if (m_running && rtmpEnabled()) {
+        restartRtmp();
+    }
+}
+
+int RenderStream::rtmpAudioMode() const {
+    return m_settings.value(RtmpAudioModeKey, 0).toInt();
+}
+
+void RenderStream::setRtmpAudioMode(int mode) {
+    if (rtmpAudioMode() == mode) {
+        return;
+    }
+    m_settings.setValue(RtmpAudioModeKey, mode);
+    Q_EMIT rtmpAudioModeChanged();
+    if (m_running && rtmpEnabled()) {
+        restartRtmp();
+    }
+}
+
+int RenderStream::rtmpBitrateKbps() const {
+    return m_settings.value(RtmpBitrateKbpsKey, 4000).toInt();
+}
+
+void RenderStream::setRtmpBitrateKbps(int kbps) {
+    if (kbps < 500) kbps = 500;
+    if (kbps > 20000) kbps = 20000;
+    if (rtmpBitrateKbps() == kbps) {
+        return;
+    }
+    m_settings.setValue(RtmpBitrateKbpsKey, kbps);
+    Q_EMIT rtmpBitrateKbpsChanged();
+}
+
+void RenderStream::setRtmpStatus(const QString &status) {
+    if (m_rtmpStatus == status) {
+        return;
+    }
+    m_rtmpStatus = status;
+    Q_EMIT rtmpStatusChanged();
+}
+
+void RenderStream::restartRtmp() {
+    if (!m_running) {
+        return;
+    }
+    stopRtmpOutput();
+    if (rtmpEnabled()) {
+        startRtmpOutput();
+    }
 }
 
 RenderStream::~RenderStream() {
@@ -236,6 +357,9 @@ RenderStream::~RenderStream() {
 
 void RenderStream::watchdog()
 {
+    if (!m_streamingEnabled.load()) {
+        return;
+    }
     int64_t now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now().time_since_epoch()).count();
     if (now_ms - m_last_render_ms.load() >= RENDERSTREAM_WATCHDOG_TIMEOUT_SEC * 1000) {
@@ -277,7 +401,7 @@ void RenderStream::run()
     Q_ASSERT(m_frame_width > 0);
     Q_ASSERT(m_frame_height > 0);
 
-    init_v4l2();
+    m_running = true;
 
     QObject::connect(this, &RenderStream::forceKeyframe, this, &RenderStream::handleForceKeyframe);
 
@@ -287,78 +411,84 @@ void RenderStream::run()
     m_watchdog.setSingleShot(false);
     m_watchdog.start(1000);
     QObject::connect(&m_watchdog, &QTimer::timeout, this, &RenderStream::watchdog);
+
+    if (rtmpEnabled()) {
+        startRtmpOutput();
+    } else {
+        setRtmpStatus(QStringLiteral("Off"));
+    }
 }
 
 void RenderStream::init_v4l2()
 {
-    //qDebug(renderstream) << "RenderStream::init_v4l2()";
+    if (m_v4l2_m2m_h264_encoder) {
+        return;
+    }
 
     m_v4l2_m2m_h264_encoder = new V4l2m2mh264(m_frame_width,
                                               m_frame_height,
                                               30,
-                                              4000000);
+                                              rtmpBitrateKbps() * 1000);
 
     m_v4l2_capture = new V4L2Capture;
     m_v4l2_capture->setH264Encoder(m_v4l2_m2m_h264_encoder->get_encoder_fd());
     m_v4l2_capture->setMMAPBuffers(m_v4l2_m2m_h264_encoder->getMMAPBuffers());
 
-    /*
-     * Move V4L2Capture to it's own thread since V4L2CaptureRun has a blocking loop
-     */
     m_v4l2_capture_thread = new QThread();
     m_v4l2_capture_thread->setObjectName(m_v4l2_capture->metaObject()->className());
     m_v4l2_capture->moveToThread(m_v4l2_capture_thread);
     QObject::connect(m_v4l2_capture_thread, &QThread::started, m_v4l2_capture, &V4L2Capture::loop);
-
-    /*
-     * Move WebSocket output to it's own thread
-     */
-    //WSStreamOutput *m_ws_stream_output = new WSStreamOutput(StreamDestination::WS);
-    //QThread *m_ws_stream_output_thread = new QThread();
-    //m_ws_stream_output_thread->setObjectName(m_ws_stream_output->metaObject()->className());
-    //m_ws_stream_output->moveToThread(m_ws_stream_output_thread);
-    //QObject::connect(m_ws_stream_output_thread, &QThread::started, m_ws_stream_output, &StreamOutput::run);
-    //QObject::connect(m_v4l2_capture, &V4L2Capture::h264DataReady, m_ws_stream_output, &StreamOutput::h264DataReceived);
-    //m_ws_stream_output_thread->start();
-    //m_streams["ws"] = std::pair(m_ws_stream_output_thread, m_ws_stream_output);
-
-    /*
-     * Move YouTube stream output to it's own thread
-     */
-    GstStreamOutput *m_gst_stream_output_rtmp = new GstStreamOutput(StreamDestination::RTMP, "youtube", AudioType::AAC);
-    QThread *m_gst_stream_output_rtmp_thread = new QThread();
-    m_gst_stream_output_rtmp_thread->setObjectName(m_gst_stream_output_rtmp->metaObject()->className());
-    m_gst_stream_output_rtmp->moveToThread(m_gst_stream_output_rtmp_thread);
-    QObject::connect(m_gst_stream_output_rtmp_thread, &QThread::started, m_gst_stream_output_rtmp, &StreamOutput::run);
-    QObject::connect(m_v4l2_capture, &V4L2Capture::h264DataReady, m_gst_stream_output_rtmp, &StreamOutput::h264DataReceived);
-    m_gst_stream_output_rtmp_thread->start();
-    m_streams["youtube"] = std::pair(m_gst_stream_output_rtmp_thread, m_gst_stream_output_rtmp);
-
-    /*
-     * Move local stream output to it's own thread
-     */
-        /*
-        GstStreamOutput *m_gst_stream_output_hartmp = new GstStreamOutput(StreamDestination::RTMP, "hartmp", AudioType::AAC);
-        QThread *m_gst_stream_output_hartmp_thread = new QThread();
-        m_gst_stream_output_hartmp_thread->setObjectName(m_gst_stream_output_hartmp->metaObject()->className());
-        m_gst_stream_output_hartmp_thread->moveToThread(m_gst_stream_output_hartmp_thread);
-        QObject::connect(m_gst_stream_output_hartmp_thread, &QThread::started, m_gst_stream_output_hartmp, &StreamOutput::run);
-        QObject::connect(m_v4l2_capture, &V4L2Capture::h264DataReady, m_gst_stream_output_hartmp, &StreamOutput::h264DataReceived);
-        m_gst_stream_output_hartmp_thread->start();
-        m_streams["hartmp"] = std::pair(m_gst_stream_output_hartmp_thread, m_gst_stream_output_hartmp);
-        */
-
-        /*GstStreamOutput *m_gst_stream_output_go2rtc = new GstStreamOutput(StreamDestination::UDPRTP, "go2rtc", AudioType::AAC);
-        QThread *m_gst_stream_output_go2rtc_thread = new QThread();
-        m_gst_stream_output_go2rtc_thread->setObjectName(m_gst_stream_output_go2rtc->metaObject()->className());
-        m_gst_stream_output_go2rtc_thread->moveToThread(m_gst_stream_output_go2rtc_thread);
-        QObject::connect(m_gst_stream_output_go2rtc_thread, &QThread::started, m_gst_stream_output_go2rtc, &StreamOutput::run);
-        QObject::connect(m_v4l2_capture, &V4L2Capture::h264DataReady, m_gst_stream_output_go2rtc, &StreamOutput::h264DataReceived);
-        m_gst_stream_output_go2rtc_thread->start();
-        m_streams["go2rtc"] = std::pair(m_gst_stream_output_go2rtc_thread, m_gst_stream_output_go2rtc);*/
-    
-
     m_v4l2_capture_thread->start();
+}
+
+void RenderStream::startRtmpOutput()
+{
+    stopRtmpOutput();
+
+    init_v4l2();
+
+    AudioType audio = (rtmpAudioMode() == 1) ? AudioType::None : AudioType::AAC;
+    GstStreamOutput *output = new GstStreamOutput(StreamDestination::RTMP, QStringLiteral("rtmp"), audio);
+    QThread *thread = new QThread();
+    thread->setObjectName(output->metaObject()->className());
+    output->moveToThread(thread);
+    QObject::connect(thread, &QThread::started, output, &StreamOutput::run);
+    QObject::connect(m_v4l2_capture, &V4L2Capture::h264DataReady, output, &StreamOutput::h264DataReceived);
+    QObject::connect(output, &GstStreamOutput::statusChanged, this, &RenderStream::setRtmpStatus, Qt::QueuedConnection);
+    setRtmpStatus(QStringLiteral("Connecting"));
+    m_streams["rtmp"] = std::pair(thread, output);
+    m_last_render_ms.store(std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count());
+    m_streamingEnabled.store(true);
+    thread->start();
+}
+
+void RenderStream::stopRtmpOutput()
+{
+    m_streamingEnabled.store(false);
+
+    auto it = m_streams.find("rtmp");
+    if (it != m_streams.end()) {
+        QThread *thread = it->second.first;
+        StreamOutput *stream = it->second.second;
+        m_streams.erase(it);
+        if (m_v4l2_capture && stream) {
+            QObject::disconnect(m_v4l2_capture, &V4L2Capture::h264DataReady, stream, &StreamOutput::h264DataReceived);
+        }
+        if (thread) {
+            if (thread->isRunning()) {
+                QMetaObject::invokeMethod(stream, "stop", Qt::QueuedConnection);
+                thread->quit();
+                thread->wait();
+            }
+            delete stream;
+            delete thread;
+        } else {
+            delete stream;
+        }
+    }
+
+    setRtmpStatus(QStringLiteral("Off"));
 }
 
 void RenderStream::init_gl()
@@ -584,9 +714,9 @@ void RenderStream::prepare()
  */
 void RenderStream::render()
 {
-    //qDebug(renderstream) << "RenderStream::render()";
-
-    Q_ASSERT(m_v4l2_m2m_h264_encoder != nullptr);
+    if (!m_streamingEnabled.load() || !m_v4l2_m2m_h264_encoder) {
+        return;
+    }
 
     m_last_render_ms.store(std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now().time_since_epoch()).count());
