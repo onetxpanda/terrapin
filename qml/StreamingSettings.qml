@@ -22,7 +22,7 @@ SettingsPanel {
 
         ToggleTile {
             title: qsTr("RTMP Streaming")
-            subtitle: renderStream.rtmpEnabled ? qsTr("Encoding 1080p H.264") : qsTr("Encoder idle (off)")
+            subtitle: renderStream.rtmpEnabled ? qsTr("Broadcasting 1080p H.264") : qsTr("RTMP output off")
             iconGlyph: "\uE0F2"
             iconFontFamily: _streamingPanel.iconFontFamily
             checked: renderStream.rtmpEnabled

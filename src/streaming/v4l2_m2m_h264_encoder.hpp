@@ -5,6 +5,10 @@
 #ifndef _V4L2_M2M_H264_ENCODER_H_
 #define _V4L2_M2M_H264_ENCODER_H_
 
+#include <deque>
+#include <mutex>
+#include <vector>
+
 #include <linux/videodev2.h>
 
 #include <QObject>
@@ -22,12 +26,14 @@ public:
 
     ~V4l2m2mh264();
 
-    #warning TODO: consider using friend here instead of exposing the FD
     int get_encoder_fd();
     int get_plane_pitch();
+    int get_uv_offset();
 
-    DMABufBuffer get_render_buffer();
+    bool try_get_render_buffer(DMABufBuffer &buffer);
+    void return_unused_buffer(int index);
     void queue_render_buffer(DMABufBuffer &buffer);
+    void set_bitrate(int bitrate);
 
     /*
      * A list of memory addresses where the h264 output buffers have been MMAP'd into 
@@ -49,24 +55,19 @@ private:
 
     int m_v4l2_h264_encoder = -1;
 
+    std::mutex m_output_mutex;
     std::vector<int> m_dmabuf;
-    std::vector<void *> m_offsets;
-    std::vector<size_t> m_offset_lengths;
+    std::deque<uint32_t> m_free_output_indices;
 
     int m_frame_width = 0;
     int m_frame_height = 0;
 
     int32_t m_plane_pitch = 0;
+    int32_t m_plane_sizeimage = 0;
+    int32_t m_uv_offset = 0;
 
     uint64_t m_sequence = 0;
 
-    /*
-     * 4 buffers here because that's the limit for GL color attachments an FBO
-     * can support on the Raspberry Pi 4 V3D driver. We're using MRT to write
-     * to different textures in the fragment shader so the limit matters. It's
-     * likely not necessary to use MRT but it works well and the buffer limit
-     * isn't an issue in practice.
-     */
     uint8_t m_v4l2_output_buffer_count = 5;
     uint8_t m_v4l2_capture_buffer_count = 5;
 
@@ -89,7 +90,6 @@ private:
     void set_header_mode(int mode);
     void set_profile(int profile);
     void set_level(int level);
-    void set_bitrate(int bitrate);
     void set_gop_size(int gop_size);
     void set_i_period(int period);
     void set_min_qp(int min_qp);

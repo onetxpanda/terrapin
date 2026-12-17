@@ -52,6 +52,7 @@ public:
      * CPU address space.
      */
     void setMMAPBuffers(std::vector<MMAPBuffer> v4l2_capture_buffers);
+    void setActive(bool active);
 
     /* 
      * qDebug() << operator support
@@ -76,6 +77,7 @@ private:
     QTimer* m_watchdog = nullptr;
 
     std::atomic<bool> m_run{true};
+    std::atomic<bool> m_active{false};
 
     int m_v4l2_h264_encoder = -1;
 

@@ -40,20 +40,13 @@ V4l2m2mh264::~V4l2m2mh264() {
     }
     m_v4l2_capture_buffers.clear();
 
-    for (size_t i = 0; i < m_offsets.size(); i++) {
-        if (m_offsets[i] && m_offsets[i] != MAP_FAILED && i < m_offset_lengths.size() && m_offset_lengths[i] > 0) {
-            munmap(m_offsets[i], m_offset_lengths[i]);
-        }
-    }
-    m_offsets.clear();
-    m_offset_lengths.clear();
-
     for (int fd : m_dmabuf) {
         if (fd >= 0) {
             close(fd);
         }
     }
     m_dmabuf.clear();
+    m_free_output_indices.clear();
 
     if (m_v4l2_h264_encoder >= 0) {
         close(m_v4l2_h264_encoder);
@@ -63,7 +56,6 @@ V4l2m2mh264::~V4l2m2mh264() {
 
 #pragma public
 
-#warning TODO: consider using friend here instead of exposing the FD
 int V4l2m2mh264::get_encoder_fd()
 {
     return m_v4l2_h264_encoder;
@@ -74,63 +66,94 @@ int V4l2m2mh264::get_plane_pitch()
     return m_plane_pitch;
 }
 
+int V4l2m2mh264::get_uv_offset()
+{
+    return m_uv_offset;
+}
+
 std::vector<MMAPBuffer> V4l2m2mh264::getMMAPBuffers()
 {
     Q_ASSERT(m_v4l2_capture_buffers.size() > 0);
     return m_v4l2_capture_buffers;
 }
 
-DMABufBuffer V4l2m2mh264::get_render_buffer()
+bool V4l2m2mh264::try_get_render_buffer(DMABufBuffer &dmabuf_buffer)
 {
-    //qDebug(v4l2m2m) << "4l2m2mh264::get_render_buffer()";
-
     Q_ASSERT(m_v4l2_h264_encoder != -1);
 
-    DMABufBuffer dmabuf_buffer;
+    std::lock_guard<std::mutex> lock(m_output_mutex);
 
-    int ret;
+    while (true) {
+        v4l2_buffer buf = {};
+        v4l2_plane planes[VIDEO_MAX_PLANES] = {};
+        buf.type = V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE;
+        buf.memory = V4L2_MEMORY_MMAP;
+        buf.field = V4L2_FIELD_NONE;
+        buf.length = 1;
+        buf.m.planes = planes;
 
-    v4l2_buffer buf;
-    memset(&buf, 0, sizeof(buf));
+        int ret;
+        do {
+            ret = ioctl(m_v4l2_h264_encoder, VIDIOC_DQBUF, &buf);
+        } while (ret == -1 && errno == EINTR);
 
-    buf.type = V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE;
-    buf.memory = V4L2_MEMORY_MMAP;
-    buf.field = V4L2_FIELD_NONE;
-    buf.length = 1;
-
-    // v4l2_buffer.m.planes is a pointer, we either need
-    // to allocate from the heap here or ensure that whatever
-    // it points to is valid at least as long as the pointer.
-    buf.m.planes = dmabuf_buffer.planes;
-
-    do {
-        ret = ioctl(m_v4l2_h264_encoder, VIDIOC_DQBUF, &buf);
-    } while (ret == -1 && errno == EINTR);
-    if (ret < 0)
-    {
-        throw std::runtime_error("get_render_buffer() dequeue failed");
+        if (ret < 0) {
+            if (errno == EAGAIN) {
+                break;
+            }
+            qWarning(v4l2m2m) << "VIDIOC_DQBUF output failed:" << strerror(errno);
+            break;
+        }
+        if (buf.index < m_dmabuf.size()) {
+            m_free_output_indices.push_back(buf.index);
+        }
     }
 
-    buf.m.planes[0].bytesused = m_plane_pitch * m_frame_height;
-
-    if (buf.index >= m_dmabuf.size() || m_dmabuf[buf.index] < 0)
-    {
-        throw std::runtime_error("get_render_buffer() invalid buffer index");
+    if (m_free_output_indices.empty()) {
+        return false;
     }
 
-    dmabuf_buffer.buf = buf;
-    dmabuf_buffer.fd = m_dmabuf[buf.index];
-    dmabuf_buffer.index = buf.index;
+    uint32_t idx = m_free_output_indices.front();
+    m_free_output_indices.pop_front();
+
+    if (idx >= m_dmabuf.size() || m_dmabuf[idx] < 0) {
+        return false;
+    }
+
+    dmabuf_buffer = DMABufBuffer{};
+    dmabuf_buffer.buf.type = V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE;
+    dmabuf_buffer.buf.memory = V4L2_MEMORY_MMAP;
+    dmabuf_buffer.buf.field = V4L2_FIELD_NONE;
+    dmabuf_buffer.buf.index = idx;
+    dmabuf_buffer.buf.length = 1;
+    dmabuf_buffer.planes[0].bytesused = static_cast<uint32_t>(m_plane_sizeimage);
+    dmabuf_buffer.buf.m.planes = dmabuf_buffer.planes;
+
+    dmabuf_buffer.fd = m_dmabuf[idx];
+    dmabuf_buffer.index = static_cast<int>(idx);
     dmabuf_buffer.plane_pitch = m_plane_pitch;
+    dmabuf_buffer.uv_offset = m_uv_offset;
+    dmabuf_buffer.sizeimage = m_plane_sizeimage;
     dmabuf_buffer.offset = 0;
     dmabuf_buffer.force_keyframe = false;
 
-    return dmabuf_buffer;
+    return true;
+}
+
+void V4l2m2mh264::return_unused_buffer(int index)
+{
+    if (index < 0) {
+        return;
+    }
+    std::lock_guard<std::mutex> lock(m_output_mutex);
+    if (static_cast<size_t>(index) < m_dmabuf.size()) {
+        m_free_output_indices.push_back(static_cast<uint32_t>(index));
+    }
 }
 
 void V4l2m2mh264::queue_render_buffer(DMABufBuffer &dmabuf_buffer)
 {
-    //qDebug(v4l2m2m) << "4l2m2mh264::queue_render_buffer()";
+    std::lock_guard<std::mutex> lock(m_output_mutex);
 
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC_RAW, &ts);
@@ -141,30 +164,28 @@ void V4l2m2mh264::queue_render_buffer(DMABufBuffer &dmabuf_buffer)
     tv.tv_usec = now % 1000000;
 
     dmabuf_buffer.buf.timestamp = tv;
-    dmabuf_buffer.buf.sequence = m_sequence;
-
-    m_sequence++;
+    dmabuf_buffer.buf.sequence = m_sequence++;
 
     if (dmabuf_buffer.force_keyframe) {
-
-        struct v4l2_control ctrl;
-        memset(&ctrl, 0, sizeof(ctrl));
+        struct v4l2_control ctrl = {};
         ctrl.id = V4L2_CID_MPEG_VIDEO_FORCE_KEY_FRAME;
         int ret = ioctl(m_v4l2_h264_encoder, VIDIOC_S_CTRL, &ctrl);
-        if (ret == -1)
-        {
-            throw std::runtime_error("queue_render_buffer() force keyframe failed: " + std::to_string(errno));
+        if (ret == -1) {
+            qWarning(v4l2m2m) << "force keyframe failed:" << strerror(errno);
         }
     }
 
+    dmabuf_buffer.planes[0].bytesused = static_cast<uint32_t>(dmabuf_buffer.sizeimage);
     dmabuf_buffer.buf.m.planes = dmabuf_buffer.planes;
 
     int ret;
     do {
         ret = ioctl(m_v4l2_h264_encoder, VIDIOC_QBUF, &dmabuf_buffer.buf);
     } while (ret == -1 && errno == EINTR);
-    if (ret == -1)
-    {
+    if (ret == -1) {
+        if (dmabuf_buffer.index >= 0 && static_cast<size_t>(dmabuf_buffer.index) < m_dmabuf.size()) {
+            m_free_output_indices.push_back(static_cast<uint32_t>(dmabuf_buffer.index));
+        }
         throw std::runtime_error("queue_render_buffer() queue failed: " + std::to_string(errno));
     }
 }
@@ -195,7 +216,7 @@ int V4l2m2mh264::find_m2m_device()
     {
         auto device_file = std::filesystem::path("/dev") / entry.path().filename();
                 
-        int fd = open(device_file.c_str(), O_RDWR);
+        int fd = open(device_file.c_str(), O_RDWR | O_NONBLOCK);
         if (fd < 0)
         {
             continue;
@@ -366,8 +387,11 @@ void V4l2m2mh264::init_output_format()
     struct v4l2_pix_format_mplane *mp_output = &output_format.fmt.pix_mp;
     mp_output->width = m_frame_width;
     mp_output->height = m_frame_height;
-    mp_output->pixelformat = V4L2_PIX_FMT_RGBA32;
+    mp_output->pixelformat = V4L2_PIX_FMT_NV12;
     mp_output->num_planes = 1;
+    mp_output->colorspace = V4L2_COLORSPACE_REC709;
+    mp_output->ycbcr_enc = V4L2_YCBCR_ENC_709;
+    mp_output->quantization = V4L2_QUANTIZATION_LIM_RANGE;
 
     ret = ioctl(m_v4l2_h264_encoder, VIDIOC_S_FMT, &output_format);
     if (ret == -1)
@@ -378,6 +402,12 @@ void V4l2m2mh264::init_output_format()
     }
 
     m_plane_pitch = mp_output->plane_fmt[0].bytesperline;
+    m_plane_sizeimage = mp_output->plane_fmt[0].sizeimage;
+    int aligned_height = (m_plane_pitch > 0) ? (m_plane_sizeimage * 2) / (3 * m_plane_pitch) : m_frame_height;
+    if (aligned_height < m_frame_height) {
+        aligned_height = m_frame_height;
+    }
+    m_uv_offset = m_plane_pitch * aligned_height;
 }
 
 #pragma buffer handling
@@ -488,73 +518,15 @@ void V4l2m2mh264::init_output_buffers()
                                 "buffer request failed");
     }
 
-    /* 
-     * We asked for a specific number of "output" buffers, but the driver may require more
-     * or provide less.
-     */
     m_v4l2_output_buffer_count = output_buf.count;
     m_dmabuf.assign(m_v4l2_output_buffer_count, -1);
-    m_offsets.assign(m_v4l2_output_buffer_count, nullptr);
-    m_offset_lengths.assign(m_v4l2_output_buffer_count, 0);
+    m_free_output_indices.clear();
 
-    /* 
-     * DMABuf export the "output" buffers allocated by the v4l2 driver.
-     * 
-     * It is also possible to import dmabufs from another driver, including OpenGL,
-     * however that generally leads to the memory being in a tiled format and it is
-     * not clear how to ensure that works correctly in V4L2, as there is no way to 
-     * tell V4L2 that the dmabuf is in a tiled format.
-     */
     for (uint32_t i = 0; i < m_v4l2_output_buffer_count; i++)
     {
-        struct v4l2_buffer buf;
-        struct v4l2_plane planes[1] = {};
-
-        memset(&buf, 0, sizeof(buf));
-
-        buf.type = V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE;
-
-        /* 
-         * For dmabuf export we request mmap buffers first and then export them afterward.
-         *
-         * There is another memory type, V4L2_MEMORY_DMABUF, but it is for dmabuf import
-         * and intended to be used with the VIDIOC_QBUF ioctl
-         */
-        buf.memory = V4L2_MEMORY_MMAP;
-        buf.index = i;
-        buf.length = 1;
-        buf.m.planes = planes;
-        buf.field = V4L2_FIELD_NONE;
-
-        ret = ioctl(m_v4l2_h264_encoder, VIDIOC_QUERYBUF, &buf);
-        if (ret == -1)
-        {
-            throw std::system_error(errno,
-                                    std::generic_category(),
-                                    "query failed");
-        }
-
-        m_offsets[buf.index] = mmap(NULL,
-                                    buf.m.planes[0].length,
-                                    PROT_READ | PROT_WRITE,
-                                    MAP_SHARED,
-                                    m_v4l2_h264_encoder,
-                                    buf.m.planes[0].m.mem_offset);
-
-        if (m_offsets[buf.index] == MAP_FAILED)
-        {
-            throw std::system_error(errno,
-                                    std::generic_category(),
-                                    "mmap failed");
-        }
-        m_offset_lengths[buf.index] = buf.m.planes[0].length;
-        memset(m_offsets[buf.index], 0, buf.m.planes[0].length);
-
         struct v4l2_exportbuffer expbuf = {};
-        memset(&expbuf, 0, sizeof(expbuf));
-
         expbuf.type = V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE;
-        expbuf.index = buf.index;
+        expbuf.index = i;
         expbuf.plane = 0;
         expbuf.flags = O_CLOEXEC | O_RDWR;
 
@@ -566,15 +538,8 @@ void V4l2m2mh264::init_output_buffers()
                                     "dmabuf export failed");
         }
 
-        m_dmabuf[buf.index] = expbuf.fd;
-
-        ret = ioctl(m_v4l2_h264_encoder, VIDIOC_QBUF, &buf);
-        if (ret == -1)
-        {
-            throw std::system_error(errno,
-                                    std::generic_category(),
-                                    "init_output_buffers() queue failed");
-        }
+        m_dmabuf[i] = expbuf.fd;
+        m_free_output_indices.push_back(i);
     }
 }
 

@@ -19,6 +19,10 @@
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
+#include <deque>
+#include <mutex>
+#include <thread>
 #include <vector>
 
 #include <sys/ioctl.h>
@@ -105,6 +109,7 @@ Q_SIGNALS:
 public Q_SLOTS:
     void render();
     void prepare();
+    void cleanup_gl();
 
 private Q_SLOTS:
     void watchdog();
@@ -113,8 +118,16 @@ private Q_SLOTS:
 private:
     Q_DISABLE_COPY(RenderStream)
 
+    struct PendingFrame {
+        DMABufBuffer buf;
+        int fence_fd = -1;
+    };
+
     void init_gl();
     void init_v4l2();
+    bool ensureSlotFbos(EGLDisplay eglDisplay, const DMABufBuffer &buf);
+    void submitLoop();
+    void stopSubmitThread();
     void migrateLegacyRtmpSettings();
     void startRtmpOutput();
     void stopRtmpOutput();
@@ -122,40 +135,47 @@ private:
 
     QSettings m_settings;
     bool m_running = false;
-    std::atomic<bool> m_streamingEnabled{false};
+    std::atomic<bool> m_encoding{false};
     QString m_rtmpStatus = QStringLiteral("Off");
 
     std::atomic<int64_t> m_last_render_ms{0};
+    int64_t m_last_submit_ms = 0;
     QTimer m_watchdog;
     QThread *m_v4l2_capture_thread = nullptr;
 
     V4L2Capture *m_v4l2_capture = nullptr;
     V4l2m2mh264 *m_v4l2_m2m_h264_encoder = nullptr;
 
+    std::mutex m_submit_mutex;
+    std::condition_variable m_submit_cv;
+    std::deque<PendingFrame> m_submit_queue;
+    std::atomic<bool> m_submit_running{false};
+    std::thread m_submit_thread;
+
     std::map<std::string, std::pair<QThread *, StreamOutput*>> m_streams;
 
     int m_frame_width = 0;
     int m_frame_height = 0;
 
-    /*
-     * GL handling
-     */
     #if defined(_TERRAPIN_GL_DEBUG)
     QOpenGLDebugLogger *m_gl_logger = nullptr;
     #endif
 
-    PFNGLDISCARDFRAMEBUFFEREXTPROC m_glDiscardFramebufferEXT;
+    PFNEGLCREATEIMAGEPROC m_eglCreateImage = nullptr;
+    PFNEGLDESTROYIMAGEPROC m_eglDestroyImage = nullptr;
+    PFNGLEGLIMAGETARGETTEXTURE2DOESPROC m_glEGLImageTargetTexture2DOES = nullptr;
+    PFNEGLCREATESYNCKHRPROC m_eglCreateSyncKHR = nullptr;
+    PFNEGLDESTROYSYNCKHRPROC m_eglDestroySyncKHR = nullptr;
+    PFNEGLDUPNATIVEFENCEFDANDROIDPROC m_eglDupNativeFenceFDANDROID = nullptr;
 
-    PFNEGLCREATEIMAGEPROC m_eglCreateImage;
-    PFNEGLDESTROYIMAGEPROC m_eglDestroyImage;
-    PFNGLEGLIMAGETARGETTEXTURE2DOESPROC m_glEGLImageTargetTexture2DOES;
+    GLuint m_y_program = 0;
+    GLuint m_uv_program = 0;
+    GLuint m_linear_sampler = 0;
 
-    unsigned int m_vertex_shader = 0;
-    unsigned int m_fragment_shader = 0;
-    unsigned int m_capture_program = 0;
-
-    std::vector<unsigned int> m_cap_tex;
-    std::vector<unsigned int> m_cap_framebuffer;
+    std::vector<GLuint> m_y_tex;
+    std::vector<GLuint> m_y_fbo;
+    std::vector<GLuint> m_uv_tex;
+    std::vector<GLuint> m_uv_fbo;
 
     GLuint m_vao = 0;
     GLuint m_vbo_positions = 0;

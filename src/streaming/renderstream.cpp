@@ -117,6 +117,7 @@
 #include <time.h>
 
 #include <fcntl.h>
+#include <poll.h>
 #include <unistd.h>
 #include <sys/mman.h>
 #include <linux/videodev2.h>
@@ -251,6 +252,13 @@ void RenderStream::setRtmpBitrateKbps(int kbps) {
     }
     m_settings.setValue(RtmpBitrateKbpsKey, kbps);
     Q_EMIT rtmpBitrateKbpsChanged();
+    if (m_v4l2_m2m_h264_encoder) {
+        try {
+            m_v4l2_m2m_h264_encoder->set_bitrate(kbps * 1000);
+        } catch (const std::exception &e) {
+            qWarning(renderstream) << "Failed to update encoder bitrate:" << e.what();
+        }
+    }
 }
 
 void RenderStream::setRtmpStatus(const QString &status) {
@@ -271,14 +279,93 @@ void RenderStream::restartRtmp() {
     }
 }
 
+void RenderStream::stopSubmitThread() {
+    m_submit_running.store(false);
+    m_submit_cv.notify_all();
+    if (m_submit_thread.joinable()) {
+        m_submit_thread.join();
+    }
+    std::lock_guard<std::mutex> lock(m_submit_mutex);
+    while (!m_submit_queue.empty()) {
+        PendingFrame pending = m_submit_queue.front();
+        m_submit_queue.pop_front();
+        if (pending.fence_fd >= 0) {
+            close(pending.fence_fd);
+        }
+        if (m_v4l2_m2m_h264_encoder) {
+            m_v4l2_m2m_h264_encoder->return_unused_buffer(pending.buf.index);
+        }
+    }
+}
+
+void RenderStream::cleanup_gl() {
+    if (!QOpenGLContext::currentContext()) {
+        return;
+    }
+
+    for (GLuint fb : m_y_fbo) {
+        if (fb != 0) glDeleteFramebuffers(1, &fb);
+    }
+    m_y_fbo.clear();
+    for (GLuint tex : m_y_tex) {
+        if (tex != 0) glDeleteTextures(1, &tex);
+    }
+    m_y_tex.clear();
+    for (GLuint fb : m_uv_fbo) {
+        if (fb != 0) glDeleteFramebuffers(1, &fb);
+    }
+    m_uv_fbo.clear();
+    for (GLuint tex : m_uv_tex) {
+        if (tex != 0) glDeleteTextures(1, &tex);
+    }
+    m_uv_tex.clear();
+
+    if (m_linear_sampler != 0) {
+        glDeleteSamplers(1, &m_linear_sampler);
+        m_linear_sampler = 0;
+    }
+    if (m_vao != 0) {
+        glDeleteVertexArrays(1, &m_vao);
+        m_vao = 0;
+    }
+    if (m_vbo_positions != 0) {
+        glDeleteBuffers(1, &m_vbo_positions);
+        m_vbo_positions = 0;
+    }
+    if (m_vbo_texcoords != 0) {
+        glDeleteBuffers(1, &m_vbo_texcoords);
+        m_vbo_texcoords = 0;
+    }
+    if (m_y_program != 0) {
+        glDeleteProgram(m_y_program);
+        m_y_program = 0;
+    }
+    if (m_uv_program != 0) {
+        glDeleteProgram(m_uv_program);
+        m_uv_program = 0;
+    }
+
+#if defined(_TERRAPIN_GL_DEBUG)
+    delete m_gl_logger;
+    m_gl_logger = nullptr;
+#endif
+    m_init_gl = false;
+}
+
 RenderStream::~RenderStream() {
+    m_encoding.store(false);
     m_watchdog.stop();
 
     if (window()) {
+        QObject::disconnect(window(), &QQuickWindow::beforeRendering, this, &RenderStream::prepare);
         QObject::disconnect(window(), &QQuickWindow::afterRendering, this, &RenderStream::render);
+        QObject::disconnect(window(), &QQuickWindow::sceneGraphInvalidated, this, &RenderStream::cleanup_gl);
     }
 
+    stopSubmitThread();
+
     if (m_v4l2_capture) {
+        m_v4l2_capture->setActive(false);
         Q_EMIT m_v4l2_capture->stop();
     }
     if (m_v4l2_capture_thread) {
@@ -314,46 +401,12 @@ RenderStream::~RenderStream() {
     delete m_v4l2_m2m_h264_encoder;
     m_v4l2_m2m_h264_encoder = nullptr;
 
-    if (QOpenGLContext::currentContext()) {
-        for (unsigned int fb : m_cap_framebuffer) {
-            if (fb != 0) {
-                glDeleteFramebuffers(1, &fb);
-            }
-        }
-        for (unsigned int tex : m_cap_tex) {
-            if (tex != 0) {
-                glDeleteTextures(1, &tex);
-            }
-        }
-        if (m_vao != 0) {
-            glDeleteVertexArrays(1, &m_vao);
-        }
-        if (m_vbo_positions != 0) {
-            glDeleteBuffers(1, &m_vbo_positions);
-        }
-        if (m_vbo_texcoords != 0) {
-            glDeleteBuffers(1, &m_vbo_texcoords);
-        }
-        if (m_capture_program != 0) {
-            glDeleteProgram(m_capture_program);
-        }
-        if (m_vertex_shader != 0) {
-            glDeleteShader(m_vertex_shader);
-        }
-        if (m_fragment_shader != 0) {
-            glDeleteShader(m_fragment_shader);
-        }
-    }
-
-#if defined(_TERRAPIN_GL_DEBUG)
-    delete m_gl_logger;
-    m_gl_logger = nullptr;
-#endif
+    cleanup_gl();
 }
 
 void RenderStream::watchdog()
 {
-    if (!m_streamingEnabled.load()) {
+    if (!m_encoding.load()) {
         return;
     }
     int64_t now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -399,10 +452,16 @@ void RenderStream::run()
 
     m_running = true;
 
+    init_v4l2();
+    m_last_render_ms.store(std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count());
+    m_encoding.store(true);
+
     QObject::connect(this, &RenderStream::forceKeyframe, this, &RenderStream::handleForceKeyframe);
 
     QObject::connect(window(), &QQuickWindow::beforeRendering, this, &RenderStream::prepare, Qt::DirectConnection);
     QObject::connect(window(), &QQuickWindow::afterRendering, this, &RenderStream::render, Qt::DirectConnection);
+    QObject::connect(window(), &QQuickWindow::sceneGraphInvalidated, this, &RenderStream::cleanup_gl, Qt::DirectConnection);
 
     m_watchdog.setSingleShot(false);
     m_watchdog.start(1000);
@@ -429,12 +488,64 @@ void RenderStream::init_v4l2()
     m_v4l2_capture = new V4L2Capture;
     m_v4l2_capture->setH264Encoder(m_v4l2_m2m_h264_encoder->get_encoder_fd());
     m_v4l2_capture->setMMAPBuffers(m_v4l2_m2m_h264_encoder->getMMAPBuffers());
+    m_v4l2_capture->setActive(true);
 
     m_v4l2_capture_thread = new QThread();
     m_v4l2_capture_thread->setObjectName(m_v4l2_capture->metaObject()->className());
     m_v4l2_capture->moveToThread(m_v4l2_capture_thread);
     QObject::connect(m_v4l2_capture_thread, &QThread::started, m_v4l2_capture, &V4L2Capture::loop);
     m_v4l2_capture_thread->start();
+
+    if (!m_submit_running.exchange(true)) {
+        m_submit_thread = std::thread(&RenderStream::submitLoop, this);
+    }
+}
+
+void RenderStream::submitLoop()
+{
+    while (true) {
+        PendingFrame pending;
+        {
+            std::unique_lock<std::mutex> lock(m_submit_mutex);
+            m_submit_cv.wait(lock, [this]() {
+                return !m_submit_running.load() || !m_submit_queue.empty();
+            });
+            if (!m_submit_running.load() && m_submit_queue.empty()) {
+                return;
+            }
+            pending = m_submit_queue.front();
+            m_submit_queue.pop_front();
+        }
+
+        if (pending.fence_fd >= 0) {
+            struct pollfd pfd = { pending.fence_fd, POLLIN, 0 };
+            int pret;
+            do {
+                pret = poll(&pfd, 1, 200);
+            } while (pret == -1 && errno == EINTR);
+            close(pending.fence_fd);
+            if (pret <= 0) {
+                qWarning(renderstream) << "Native fence wait timed out or failed";
+                if (m_v4l2_m2m_h264_encoder) {
+                    m_v4l2_m2m_h264_encoder->return_unused_buffer(pending.buf.index);
+                }
+                continue;
+            }
+        }
+
+        if (!m_submit_running.load() || !m_encoding.load() || !m_v4l2_m2m_h264_encoder) {
+            if (m_v4l2_m2m_h264_encoder) {
+                m_v4l2_m2m_h264_encoder->return_unused_buffer(pending.buf.index);
+            }
+            continue;
+        }
+
+        try {
+            m_v4l2_m2m_h264_encoder->queue_render_buffer(pending.buf);
+        } catch (const std::exception &e) {
+            qCritical(renderstream) << e.what();
+        }
+    }
 }
 
 void RenderStream::startRtmpOutput()
@@ -453,16 +564,12 @@ void RenderStream::startRtmpOutput()
     QObject::connect(output, &GstStreamOutput::statusChanged, this, &RenderStream::setRtmpStatus, Qt::QueuedConnection);
     setRtmpStatus(QStringLiteral("Connecting"));
     m_streams["rtmp"] = std::pair(thread, output);
-    m_last_render_ms.store(std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::steady_clock::now().time_since_epoch()).count());
-    m_streamingEnabled.store(true);
+    m_force_keyframe.store(true);
     thread->start();
 }
 
 void RenderStream::stopRtmpOutput()
 {
-    m_streamingEnabled.store(false);
-
     auto it = m_streams.find("rtmp");
     if (it != m_streams.end()) {
         QThread *thread = it->second.first;
@@ -487,25 +594,83 @@ void RenderStream::stopRtmpOutput()
     setRtmpStatus(QStringLiteral("Off"));
 }
 
+static GLuint compileShader(GLenum type, const char *source)
+{
+    GLuint shader = glCreateShader(type);
+    glCheck("glCreateShader");
+    glShaderSource(shader, 1, &source, nullptr);
+    glCompileShader(shader);
+
+    GLint isCompiled = 0;
+    glGetShaderiv(shader, GL_COMPILE_STATUS, &isCompiled);
+    if (isCompiled == GL_FALSE) {
+        GLint maxLength = 0;
+        glGetShaderiv(shader, GL_INFO_LOG_LENGTH, &maxLength);
+        if (maxLength > 0) {
+            std::vector<GLchar> errorLog(maxLength);
+            glGetShaderInfoLog(shader, maxLength, &maxLength, errorLog.data());
+            qCritical(renderstream) << errorLog.data();
+        }
+        glDeleteShader(shader);
+        throw std::runtime_error("shader compile failed");
+    }
+    return shader;
+}
+
+static GLuint linkProgram(GLuint vertexShader, const char *fragmentSource)
+{
+    GLuint fragmentShader = compileShader(GL_FRAGMENT_SHADER, fragmentSource);
+    GLuint program = glCreateProgram();
+    glAttachShader(program, vertexShader);
+    glAttachShader(program, fragmentShader);
+    glLinkProgram(program);
+    glDeleteShader(fragmentShader);
+
+    GLint isLinked = 0;
+    glGetProgramiv(program, GL_LINK_STATUS, &isLinked);
+    if (isLinked == GL_FALSE) {
+        GLint maxLength = 0;
+        glGetProgramiv(program, GL_INFO_LOG_LENGTH, &maxLength);
+        if (maxLength > 0) {
+            std::vector<GLchar> errorLog(maxLength);
+            glGetProgramInfoLog(program, maxLength, &maxLength, errorLog.data());
+            qCritical(renderstream) << errorLog.data();
+        }
+        glDeleteProgram(program);
+        throw std::runtime_error("shader program link failed");
+    }
+
+    glUseProgram(program);
+    GLint loc = glGetUniformLocation(program, "screenTexture");
+    if (loc >= 0) {
+        glUniform1i(loc, 0);
+    }
+    glUseProgram(0);
+    return program;
+}
+
 void RenderStream::init_gl()
 {
-   // qDebug(renderstream) << "RenderStream::init_gl()";
-    QOpenGLContext *ctx = QOpenGLContext::currentContext();
-    
-    m_glDiscardFramebufferEXT = reinterpret_cast<PFNGLDISCARDFRAMEBUFFEREXTPROC>(eglGetProcAddress("glDiscardFramebufferEXT"));
-    g_assert(m_glDiscardFramebufferEXT);
-
     m_eglCreateImage = reinterpret_cast<PFNEGLCREATEIMAGEPROC>(eglGetProcAddress("eglCreateImage"));
-    g_assert(m_eglCreateImage);
+    Q_ASSERT(m_eglCreateImage);
 
     m_eglDestroyImage = reinterpret_cast<PFNEGLDESTROYIMAGEPROC>(eglGetProcAddress("eglDestroyImage"));
-    g_assert(m_eglDestroyImage);
+    Q_ASSERT(m_eglDestroyImage);
 
     m_glEGLImageTargetTexture2DOES = reinterpret_cast<PFNGLEGLIMAGETARGETTEXTURE2DOESPROC>(eglGetProcAddress("glEGLImageTargetTexture2DOES"));
     Q_ASSERT(m_glEGLImageTargetTexture2DOES);
 
+    EGLDisplay eglDisplay = eglGetCurrentDisplay();
+    const char *eglExts = (eglDisplay != EGL_NO_DISPLAY) ? eglQueryString(eglDisplay, EGL_EXTENSIONS) : nullptr;
+    if (eglExts && strstr(eglExts, "EGL_ANDROID_native_fence_sync") != nullptr) {
+        m_eglCreateSyncKHR = reinterpret_cast<PFNEGLCREATESYNCKHRPROC>(eglGetProcAddress("eglCreateSyncKHR"));
+        m_eglDestroySyncKHR = reinterpret_cast<PFNEGLDESTROYSYNCKHRPROC>(eglGetProcAddress("eglDestroySyncKHR"));
+        m_eglDupNativeFenceFDANDROID = reinterpret_cast<PFNEGLDUPNATIVEFENCEFDANDROIDPROC>(eglGetProcAddress("eglDupNativeFenceFDANDROID"));
+    }
+
 #if defined(_TERRAPIN_GL_DEBUG)
-    Q_ASSERT(ctx->hasExtension(QByteArrayLiteral("GL_KHR_debug")));
+    QOpenGLContext *ctx = QOpenGLContext::currentContext();
+    Q_ASSERT(ctx && ctx->hasExtension(QByteArrayLiteral("GL_KHR_debug")));
 
     m_gl_logger = new QOpenGLDebugLogger(nullptr);
     m_gl_logger->initialize();
@@ -516,142 +681,69 @@ void RenderStream::init_gl()
 
     m_gl_logger->startLogging();
 
-    // clear the internal message log, any new messages logged since startLogging()
-    // was called will arrive via the messageLogged() signal instead.
     const QList<QOpenGLDebugMessage> messages = m_gl_logger->loggedMessages();
-    for (const QOpenGLDebugMessage &debugMessage : messages)
-    {
+    for (const QOpenGLDebugMessage &debugMessage : messages) {
         qDebug(renderstream) << "GL:" << debugMessage;
     }
-    #endif
+#endif
 
-#warning TODO: these can probably be shared with the camera classes
-    const char* rgba_vertex_shader_source = R"glsl(
+    const char *vertex_shader_source = R"glsl(
         #version 300 es
-        layout(location = 0) in vec4 in_position;
+        layout(location = 0) in vec2 in_position;
         layout(location = 1) in vec2 in_TexCoord;
         out vec2 vTexCoord;
         void main() {
-            gl_Position = vec4(in_position.x, in_position.y, 0.0, 1.0);
+            gl_Position = vec4(in_position, 0.0, 1.0);
             vTexCoord = in_TexCoord;
         }
     )glsl";
 
-    const char* rgba_fragment_shader_source = R"glsl(
+    const char *y_fragment_shader_source = R"glsl(
         #version 300 es
         precision mediump float;
         uniform sampler2D screenTexture;
         in vec2 vTexCoord;
-        out vec4 color;
+        out float outY;
         void main() {
-        color = texture(screenTexture, vTexCoord);
+            vec3 rgb = texture(screenTexture, vTexCoord).rgb;
+            outY = dot(rgb, vec3(0.182586, 0.614231, 0.062007)) + 0.062745;
         }
     )glsl";
 
-    /* 
-     * todo: convert this to use QOpenGLShaderProgram like the camera side does
-     *       in LibcameraGLRenderNode, and fix the vertex (the shader above does not
-     *       need to invert the coordinates)
-     */
-    m_vertex_shader = glCreateShader(GL_VERTEX_SHADER);
-    glCheck("glCreateShader");
-    Q_ASSERT(m_vertex_shader);
-
-    glShaderSource(m_vertex_shader, 1, &rgba_vertex_shader_source, NULL);
-    glCheck("glShaderSource");
-    Q_ASSERT(m_vertex_shader);
-
-    glCompileShader(m_vertex_shader);
-    glCheck("glCompileShader");
-    Q_ASSERT(m_vertex_shader);
-
-    GLint isCompiled = 0;
-    glGetShaderiv(m_vertex_shader, GL_COMPILE_STATUS, &isCompiled);
-    if (isCompiled == GL_FALSE)
-    {
-        GLint maxLength = 0;
-        glGetShaderiv(m_vertex_shader, GL_INFO_LOG_LENGTH, &maxLength);
-
-        // The maxLength includes the NULL character
-        if (maxLength > 0)
-        {
-            std::vector<GLchar> errorLog(maxLength);
-            glGetShaderInfoLog(m_vertex_shader, maxLength, &maxLength, errorLog.data());
-
-            std::string estr(errorLog.begin(), errorLog.end());
-
-            qCritical(renderstream) << estr.c_str();
+    const char *uv_fragment_shader_source = R"glsl(
+        #version 300 es
+        precision mediump float;
+        uniform sampler2D screenTexture;
+        in vec2 vTexCoord;
+        out vec2 outUV;
+        void main() {
+            vec3 rgb = texture(screenTexture, vTexCoord).rgb;
+            outUV = vec2(
+                dot(rgb, vec3(-0.100644, -0.338572,  0.439216)) + 0.501961,
+                dot(rgb, vec3( 0.439216, -0.398942, -0.040274)) + 0.501961
+            );
         }
+    )glsl";
 
-        glDeleteShader(m_vertex_shader);
-        m_vertex_shader = 0;
-        throw std::runtime_error("vertex shader compile failed");
-    }
-
-    m_fragment_shader = glCreateShader(GL_FRAGMENT_SHADER);
-    glCheck("glCreateShader");
-
-    glShaderSource(m_fragment_shader, 1, &rgba_fragment_shader_source, NULL);
-    glCheck("glShaderSource");
-
-    glCompileShader(m_fragment_shader);
-    glCheck("glCompileShader");
-
-    glGetShaderiv(m_fragment_shader, GL_COMPILE_STATUS, &isCompiled);
-    if (isCompiled == GL_FALSE)
-    {
-        GLint maxLength = 0;
-        glGetShaderiv(m_fragment_shader, GL_INFO_LOG_LENGTH, &maxLength);
-
-        if (maxLength > 0)
-        {
-            std::vector<GLchar> errorLog(maxLength);
-            glGetShaderInfoLog(m_fragment_shader, maxLength, &maxLength, errorLog.data());
-
-            std::string estr(errorLog.begin(), errorLog.end());
-
-            qCritical(renderstream) << estr.c_str();
+    GLuint vertexShader = compileShader(GL_VERTEX_SHADER, vertex_shader_source);
+    try {
+        m_y_program = linkProgram(vertexShader, y_fragment_shader_source);
+        m_uv_program = linkProgram(vertexShader, uv_fragment_shader_source);
+    } catch (...) {
+        glDeleteShader(vertexShader);
+        if (m_y_program != 0) {
+            glDeleteProgram(m_y_program);
+            m_y_program = 0;
         }
-
-        glDeleteShader(m_fragment_shader);
-        m_fragment_shader = 0;
-        glDeleteShader(m_vertex_shader);
-        m_vertex_shader = 0;
-        throw std::runtime_error("fragment shader compile failed");
+        throw;
     }
+    glDeleteShader(vertexShader);
 
-    m_capture_program = glCreateProgram();
-    glCheck("glCreateProgram");
-
-    glAttachShader(m_capture_program, m_fragment_shader);
-    glCheck("glAttachShader(fragment)");
-
-    glAttachShader(m_capture_program, m_vertex_shader);
-    glCheck("glAttachShader(vertex)");
-
-    glLinkProgram(m_capture_program);
-    glCheck("glLinkProgram");
-
-    GLint isLinked = 0;
-    glGetProgramiv(m_capture_program, GL_LINK_STATUS, &isLinked);
-    if (isLinked == GL_FALSE)
-    {
-        GLint maxLength = 0;
-        glGetProgramiv(m_capture_program, GL_INFO_LOG_LENGTH, &maxLength);
-        if (maxLength > 0)
-        {
-            std::vector<GLchar> errorLog(maxLength);
-            glGetProgramInfoLog(m_capture_program, maxLength, &maxLength, errorLog.data());
-            qCritical(renderstream) << errorLog.data();
-        }
-        glDeleteProgram(m_capture_program);
-        m_capture_program = 0;
-        glDeleteShader(m_fragment_shader);
-        m_fragment_shader = 0;
-        glDeleteShader(m_vertex_shader);
-        m_vertex_shader = 0;
-        throw std::runtime_error("shader program link failed");
-    }
+    glGenSamplers(1, &m_linear_sampler);
+    glSamplerParameteri(m_linear_sampler, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glSamplerParameteri(m_linear_sampler, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glSamplerParameteri(m_linear_sampler, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glSamplerParameteri(m_linear_sampler, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 
     static const GLfloat kSquareVertices[] = {
         -1.0f, -1.0f,
@@ -668,59 +760,108 @@ void RenderStream::init_gl()
     glGenVertexArrays(1, &m_vao);
     glBindVertexArray(m_vao);
 
-    // positions
     glGenBuffers(1, &m_vbo_positions);
     glBindBuffer(GL_ARRAY_BUFFER, m_vbo_positions);
     glBufferData(GL_ARRAY_BUFFER, sizeof(kSquareVertices), kSquareVertices, GL_STATIC_DRAW);
     glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, nullptr);
     glEnableVertexAttribArray(0);
 
-    // texcoords
     glGenBuffers(1, &m_vbo_texcoords);
     glBindBuffer(GL_ARRAY_BUFFER, m_vbo_texcoords);
     glBufferData(GL_ARRAY_BUFFER, sizeof(kTexCoords), kTexCoords, GL_STATIC_DRAW);
     glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 0, nullptr);
     glEnableVertexAttribArray(1);
 
-    // unbind
     glBindBuffer(GL_ARRAY_BUFFER, 0);
     glBindVertexArray(0);
 }
 
-void RenderStream::prepare() 
+void RenderStream::prepare()
 {
-    #if defined(_TERRAPIN_QT_PRIVATE)
-    QQuickItemPrivate *priv = static_cast<QQuickItemPrivate*>(QObjectPrivate::get(this));
-    QQuickItemLayer *layer = priv->layer();
-    #endif
 }
 
-/*
- * This method is connected to QWindow::afterRendering and will use the texture
- * for this QQuickItem's layer to re-render the item again into another OpenGL
- * FrameBufferObject. In that FBO we will take buffers allocated by V4L2 in
- * linear memory layout, and attach them as color attachments. When we then
- * draw a quad using the QQuickItem texture, it will write directly into
- * the buffer we will pass to the h264 encoder hardware. We intend this to be
- * efficient and hopelly zero-copy, but it remains to be seen if this is really
- * the case given that we are forcing the GPU to render to a linear texture rather
- * than one of the tiled formats it likely prefers. There is also a glFinish() call
- * here, which will reduce performance but may not be an issue in practice if everything
- * runs around 30fps.
- */
+bool RenderStream::ensureSlotFbos(EGLDisplay eglDisplay, const DMABufBuffer &buf)
+{
+    size_t idx = static_cast<size_t>(buf.index);
+    if (idx >= m_y_fbo.size()) {
+        m_y_fbo.resize(idx + 1, 0);
+        m_y_tex.resize(idx + 1, 0);
+        m_uv_fbo.resize(idx + 1, 0);
+        m_uv_tex.resize(idx + 1, 0);
+    }
+
+    auto createPlaneFbo = [&](GLuint &fbo, GLuint &tex, int width, int height, uint32_t fourcc, int offset) -> bool {
+        if (fbo != 0 && tex != 0) {
+            return true;
+        }
+        EGLAttrib const attribs[] = {
+            EGL_WIDTH, width,
+            EGL_HEIGHT, height,
+            EGL_LINUX_DRM_FOURCC_EXT, static_cast<EGLAttrib>(fourcc),
+            EGL_DMA_BUF_PLANE0_FD_EXT, buf.fd,
+            EGL_DMA_BUF_PLANE0_OFFSET_EXT, offset,
+            EGL_DMA_BUF_PLANE0_PITCH_EXT, buf.plane_pitch,
+            EGL_DMA_BUF_PLANE0_MODIFIER_LO_EXT, static_cast<EGLAttrib>(DRM_FORMAT_MOD_LINEAR & 0xFFFFFFFFULL),
+            EGL_DMA_BUF_PLANE0_MODIFIER_HI_EXT, static_cast<EGLAttrib>(DRM_FORMAT_MOD_LINEAR >> 32),
+            EGL_NONE
+        };
+
+        EGLImage image = m_eglCreateImage(eglDisplay, EGL_NO_CONTEXT, EGL_LINUX_DMA_BUF_EXT, nullptr, attribs);
+        eglCheck("eglCreateImage");
+        if (image == EGL_NO_IMAGE) {
+            qCritical(renderstream) << "eglCreateImage failed for fourcc" << Qt::hex << fourcc;
+            return false;
+        }
+
+        glGenTextures(1, &tex);
+        glBindTexture(GL_TEXTURE_2D, tex);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        m_glEGLImageTargetTexture2DOES(GL_TEXTURE_2D, static_cast<GLeglImageOES>(image));
+        glCheck("glEGLImageTargetTexture2DOES");
+        m_eglDestroyImage(eglDisplay, image);
+        eglCheck("eglDestroyImage");
+
+        glGenFramebuffers(1, &fbo);
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+        glCheck("glFramebufferTexture2D");
+
+        GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+        if (status != GL_FRAMEBUFFER_COMPLETE) {
+            qCritical(renderstream) << "NV12 FBO incomplete:" << Qt::hex << status;
+            glDeleteFramebuffers(1, &fbo);
+            glDeleteTextures(1, &tex);
+            fbo = 0;
+            tex = 0;
+            return false;
+        }
+        return true;
+    };
+
+    if (!createPlaneFbo(m_y_fbo[idx], m_y_tex[idx], m_frame_width, m_frame_height, DRM_FORMAT_R8, 0)) {
+        return false;
+    }
+    if (!createPlaneFbo(m_uv_fbo[idx], m_uv_tex[idx], m_frame_width / 2, m_frame_height / 2, DRM_FORMAT_GR88, buf.uv_offset)) {
+        return false;
+    }
+    return true;
+}
+
 void RenderStream::render()
 {
-    if (!m_streamingEnabled.load() || !m_v4l2_m2m_h264_encoder) {
+    if (!m_encoding.load() || !m_v4l2_m2m_h264_encoder) {
         return;
     }
 
-    m_last_render_ms.store(std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::steady_clock::now().time_since_epoch()).count());
+    int64_t now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    m_last_render_ms.store(now_ms);
 
-    if (!m_init_gl)
-    {
-        m_init_gl = true;
-        init_gl();
+    if (m_last_submit_ms > 0 && (now_ms - m_last_submit_ms) < 30) {
+        return;
     }
 
     Q_ASSERT(m_frame_width != 0);
@@ -728,14 +869,27 @@ void RenderStream::render()
 
     QSGTextureProvider *provider = textureProvider();
     QSGTexture *texture = provider ? provider->texture() : nullptr;
-    if (!texture)
-    {
+    if (!texture) {
         return;
     }
 
     auto *glTex = texture->nativeInterface<QNativeInterface::QSGOpenGLTexture>();
-    if (!glTex)
-    {
+    if (!glTex) {
+        return;
+    }
+
+    DMABufBuffer dmabuf_buffer;
+    if (!m_v4l2_m2m_h264_encoder->try_get_render_buffer(dmabuf_buffer)) {
+        return;
+    }
+
+    if (m_force_keyframe.exchange(false)) {
+        dmabuf_buffer.force_keyframe = true;
+    }
+
+    EGLDisplay eglDisplay = eglGetCurrentDisplay();
+    if (eglDisplay == EGL_NO_DISPLAY || dmabuf_buffer.index < 0) {
+        m_v4l2_m2m_h264_encoder->return_unused_buffer(dmabuf_buffer.index);
         return;
     }
 
@@ -745,185 +899,70 @@ void RenderStream::render()
         ~ExternalCommandsGuard() { if (win) win->endExternalCommands(); }
     } extGuard{window()};
 
-    DMABufBuffer dmabuf_buffer;
-    try {
-        dmabuf_buffer = m_v4l2_m2m_h264_encoder->get_render_buffer();
-    } catch (const std::exception &e) {
-        qCritical(renderstream) << e.what();
+    if (!m_init_gl) {
+        m_init_gl = true;
+        init_gl();
+    }
+
+    if (!ensureSlotFbos(eglDisplay, dmabuf_buffer)) {
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        m_v4l2_m2m_h264_encoder->return_unused_buffer(dmabuf_buffer.index);
         return;
     }
 
-    if (m_force_keyframe.exchange(false)) {
-        dmabuf_buffer.force_keyframe = true;
-    }
-
-    EGLDisplay eglDisplay = eglGetCurrentDisplay();
-    Q_ASSERT(eglDisplay != EGL_NO_DISPLAY);
-
-    EGLContext eglContext = eglGetCurrentContext();
-    Q_ASSERT(eglContext != EGL_NO_CONTEXT);
-
-    if (dmabuf_buffer.index < 0)
-    {
-        return;
-    }
-    if (static_cast<size_t>(dmabuf_buffer.index) >= m_cap_framebuffer.size())
-    {
-        m_cap_framebuffer.resize(dmabuf_buffer.index + 1, 0);
-        m_cap_tex.resize(dmabuf_buffer.index + 1, 0);
-    }
-
-    if (m_cap_framebuffer[dmabuf_buffer.index] == 0)
-    {
-        glGenFramebuffers(1, &m_cap_framebuffer[dmabuf_buffer.index]);
-        glCheck("glGenFramebuffers");
-    }
-
-    glBindFramebuffer(GL_FRAMEBUFFER, m_cap_framebuffer[dmabuf_buffer.index]);
-    glCheck("glBindFramebuffer");
-
-    glActiveTexture(GL_TEXTURE0);
-    glCheck("glActiveTexture");
-
-    const GLenum discard_att[4] = { GL_COLOR_ATTACHMENT0, GL_DEPTH_ATTACHMENT, GL_STENCIL_ATTACHMENT, GL_DEPTH_STENCIL_ATTACHMENT };
-
-    glInvalidateFramebuffer(GL_FRAMEBUFFER, 4, discard_att);
-    glCheck("glInvalidateFramebuffer");
-
-    if (m_cap_tex[dmabuf_buffer.index] == 0)
-    {
-        EGLImage m_dmabuf_image = EGL_NO_IMAGE;
-
-        EGLAttrib const attribute_list_capture[] = {
-            EGL_WIDTH, m_frame_width,
-            EGL_HEIGHT, m_frame_height,
-            EGL_LINUX_DRM_FOURCC_EXT, DRM_FORMAT_ARGB8888,
-            EGL_DMA_BUF_PLANE0_FD_EXT, dmabuf_buffer.fd,
-            EGL_DMA_BUF_PLANE0_OFFSET_EXT, dmabuf_buffer.offset,
-            EGL_DMA_BUF_PLANE0_PITCH_EXT, dmabuf_buffer.plane_pitch,
-            EGL_DMA_BUF_PLANE0_MODIFIER_LO_EXT, DRM_FORMAT_MOD_LINEAR & 0xFFFFFFFF,
-            EGL_DMA_BUF_PLANE0_MODIFIER_HI_EXT, DRM_FORMAT_MOD_LINEAR >> 32,
-            EGL_NONE
-        };
-
-        m_dmabuf_image = m_eglCreateImage(eglDisplay,
-                                          EGL_NO_CONTEXT,
-                                          EGL_LINUX_DMA_BUF_EXT,
-                                          (EGLClientBuffer)nullptr,
-                                          attribute_list_capture);    
-        eglCheck("eglCreateImage");
-
-        if (m_dmabuf_image == EGL_NO_IMAGE)
-        {
-            qCritical(renderstream) << "eglCreateImage failed";
-            try {
-                m_v4l2_m2m_h264_encoder->queue_render_buffer(dmabuf_buffer);
-            } catch (const std::exception &e) {
-                qCritical(renderstream) << e.what();
-            }
-            return;
-        }    
-
-        glGenTextures(1, &m_cap_tex[dmabuf_buffer.index]);
-        glCheck("glGenTextures(m_cap_tex)");
-
-        glBindTexture(GL_TEXTURE_2D, m_cap_tex[dmabuf_buffer.index]);
-        glCheck("glBindTexture");
-
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-        glCheck("glTexParameteri(GL_TEXTURE_MAG_FILTER, GL_LINEAR)");
-
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-        glCheck("glTexParameteri(GL_TEXTURE_MIN_FILTER, GL_LINEAR)");
-
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-        glCheck("glTexParameteri(GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE)");
-
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        glCheck("glTexParameteri(GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE)");
-
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_R_OES, GL_CLAMP_TO_EDGE);
-        glCheck("glTexParameteri(GL_TEXTURE_WRAP_R_OES, GL_CLAMP_TO_EDGE)");
-
-        m_glEGLImageTargetTexture2DOES(GL_TEXTURE_2D, (GLeglImageOES)m_dmabuf_image);
-        glCheck("glEGLImageTargetTexture2DOES");
-
-        m_eglDestroyImage(eglDisplay, (GLeglImageOES)m_dmabuf_image); 
-        eglCheck("eglDestroyImage");
-
-        /* 
-         * Attach the texture to the gl framebuffer as a color attachment,
-         * tied to V4L2 buffer indexes.
-         */
-        glFramebufferTexture2D(GL_FRAMEBUFFER,
-                               GL_COLOR_ATTACHMENT0,
-                               GL_TEXTURE_2D,
-                               m_cap_tex[dmabuf_buffer.index],
-                               0);
-        glCheck("glFramebufferTexture2D");
-
-        auto fbstat = glCheckFramebufferStatus(GL_FRAMEBUFFER);
-        if (fbstat != GL_FRAMEBUFFER_COMPLETE)
-        {
-            qCritical(renderstream) << "framebuffer failed to bind: " << fbstat;
-            glDeleteTextures(1, &m_cap_tex[dmabuf_buffer.index]);
-            m_cap_tex[dmabuf_buffer.index] = 0;
-            try {
-                m_v4l2_m2m_h264_encoder->queue_render_buffer(dmabuf_buffer);
-            } catch (const std::exception &e) {
-                qCritical(renderstream) << e.what();
-            }
-            return;
-        }
-    }
-
-    glViewport(0, 0, m_frame_width, m_frame_height);
-    glCheck("glViewport");
+    size_t idx = static_cast<size_t>(dmabuf_buffer.index);
+    GLuint qTexId = glTex->nativeTexture();
+    const GLenum colorAtt = GL_COLOR_ATTACHMENT0;
 
     glDisable(GL_STENCIL_TEST);
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_SCISSOR_TEST);
     glDisable(GL_BLEND);
-    
-    glClearColor(0.0, 0.0, 0.0, 0.0);
-    glCheck("glClearColor");
+    glDisable(GL_CULL_FACE);
 
-    glClear(GL_COLOR_BUFFER_BIT);
-    glCheck("glClear");
-    
-    glUseProgram(m_capture_program);
-    glCheck("glUseProgram");
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, qTexId);
+    glBindSampler(0, m_linear_sampler);
+    glBindVertexArray(m_vao);
 
-    GLint screenTextureHandle = glGetUniformLocation(m_capture_program, "screenTexture");
-    glCheck("glGetUniformLocation(screenTexture)");
+    glBindFramebuffer(GL_FRAMEBUFFER, m_y_fbo[idx]);
+    glInvalidateFramebuffer(GL_FRAMEBUFFER, 1, &colorAtt);
+    glViewport(0, 0, m_frame_width, m_frame_height);
+    glUseProgram(m_y_program);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 
-    if (screenTextureHandle >= 0) {
-        glUniform1i(screenTextureHandle, 0);
-        glCheck("glUniform1i(screenTexture)");
+    glBindFramebuffer(GL_FRAMEBUFFER, m_uv_fbo[idx]);
+    glInvalidateFramebuffer(GL_FRAMEBUFFER, 1, &colorAtt);
+    glViewport(0, 0, m_frame_width / 2, m_frame_height / 2);
+    glUseProgram(m_uv_program);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+
+    glBindSampler(0, 0);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glBindVertexArray(0);
+    glUseProgram(0);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+
+    m_last_submit_ms = now_ms;
+
+    if (m_eglCreateSyncKHR && m_eglDupNativeFenceFDANDROID && m_eglDestroySyncKHR && m_submit_running.load()) {
+        EGLSyncKHR sync = m_eglCreateSyncKHR(eglDisplay, EGL_SYNC_NATIVE_FENCE_ANDROID, nullptr);
+        glFlush();
+        int fence_fd = (sync != EGL_NO_SYNC_KHR) ? m_eglDupNativeFenceFDANDROID(eglDisplay, sync) : -1;
+        if (sync != EGL_NO_SYNC_KHR) {
+            m_eglDestroySyncKHR(eglDisplay, sync);
+        }
+        if (fence_fd >= 0) {
+            {
+                std::lock_guard<std::mutex> lock(m_submit_mutex);
+                m_submit_queue.push_back(PendingFrame{dmabuf_buffer, fence_fd});
+            }
+            m_submit_cv.notify_one();
+            return;
+        }
     }
 
-    GLuint qTexId = glTex->nativeTexture();
-    glBindTexture(GL_TEXTURE_2D, qTexId);
-    glCheck("glBindTexture(qTexId)");
-    //qDebug(renderstream) << "QSG texture id:" << qTexId << " width:" << texture->textureSize().width() << " height:" << texture->textureSize().height();
-
-    // disable until the rendered quad's vertex order is changed
-    //glEnable(GL_CULL_FACE);
-    //glCheck("glEnable");
-
-    glBindVertexArray(m_vao);
-    glCheck("glBindVertexArray(m_vao)");
-
-    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-    glCheck("glDrawArrays");
-
-    glBindVertexArray(0);
-    glCheck("glBindVertexArray(0)");
-
-#warning TODO: this is bad practice, there should be a way to ensure the render is done before the encoder accesses this buffer
     glFinish();
-    glCheck("glFinish");
-
     try {
         m_v4l2_m2m_h264_encoder->queue_render_buffer(dmabuf_buffer);
     } catch (const std::exception &e) {

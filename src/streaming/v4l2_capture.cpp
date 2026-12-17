@@ -26,9 +26,20 @@ V4L2Capture::~V4L2Capture() {
 
 void V4L2Capture::watchdog()
 {
+    if (!m_active.load()) {
+        if (m_elapsed_timer) {
+            m_elapsed_timer->restart();
+        }
+        return;
+    }
     if (m_elapsed_timer->elapsed() >= V4L2_CAPTURE_WATCHDOG_TIMEOUT_SEC * 1000) {
         qCritical(v4l2capture) << Q_FUNC_INFO << "no v4l2 output received within watchdog timeout";
     }
+}
+
+void V4L2Capture::setActive(bool active)
+{
+    m_active.store(active);
 }
 
 void V4L2Capture::handleStop()
@@ -134,6 +145,10 @@ void V4L2Capture::loop()
         } while (dqret == -1 && errno == EINTR);
         if (dqret == -1)
         {
+            if (errno == EAGAIN)
+            {
+                continue;
+            }
             qCritical(v4l2capture) << "V4L2Capture::loop(): dequeue failed:" << strerror(errno);
             return;
         }
