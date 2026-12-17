@@ -17,6 +17,7 @@
 #include <QJsonObject>
 #include <QMetaObject>
 #include <QNetworkRequest>
+#include <QPointer>
 #include <QRegularExpression>
 #include <QUrl>
 
@@ -555,9 +556,58 @@ void Go2RtcClient::loadPipConfigs() {
     const QJsonObject obj = doc.object();
     for (auto it = obj.constBegin(); it != obj.constEnd(); ++it) {
         if (it.value().isObject()) {
-            m_pipConfigs.insert(it.key(), it.value().toObject().toVariantMap());
+            QVariantMap vm = it.value().toObject().toVariantMap();
+            m_pipConfigs.insert(it.key(), vm);
+            QString src = vm.value(QStringLiteral("sourceStream")).toString().trimmed();
+            if (src.startsWith(QStringLiteral("rtsp://"), Qt::CaseInsensitive) ||
+                src.startsWith(QStringLiteral("rtsps://"), Qt::CaseInsensitive)) {
+                probeDirectUrlAsync(src);
+            }
         }
     }
+}
+
+void Go2RtcClient::probeDirectUrlAsync(const QString &urlStr) {
+    QUrl u(urlStr);
+    if (!u.isValid() || u.host().isEmpty()) {
+        return;
+    }
+    const QString h = u.host();
+    const int p = u.port(554);
+    QString path = u.path();
+    while (path.startsWith('/')) {
+        path.remove(0, 1);
+    }
+    QPointer<Go2RtcClient> self(this);
+    std::thread([self, urlStr, h, p, path]() {
+        QString codec;
+        int w = 0;
+        int ht = 0;
+        bool ok = probeRtspDescribe(h, p, path, codec, w, ht);
+        if (!self) {
+            return;
+        }
+        QMetaObject::invokeMethod(self, [self, urlStr, codec, w, ht, ok]() {
+            if (!self) {
+                return;
+            }
+            Go2RtcStreamMeta meta = self->m_meta.value(urlStr);
+            meta.name = urlStr;
+            meta.groupKey = urlStr;
+            meta.title = urlStr;
+            meta.probed = true;
+            meta.reachable = ok;
+            if (!codec.isEmpty()) meta.codec = codec;
+            if (w > 0 && ht > 0) {
+                meta.width = w;
+                meta.height = ht;
+            }
+            self->m_meta.insert(urlStr, meta);
+            ++self->m_pipRevision;
+            Q_EMIT self->pipConfigsChanged();
+            Q_EMIT self->filteredStreamsChanged();
+        }, Qt::QueuedConnection);
+    }).detach();
 }
 
 void Go2RtcClient::savePipConfigs() {
@@ -638,6 +688,11 @@ void Go2RtcClient::setPipConfig(const QString &cameraKey, const QVariantMap &cfg
 
     m_pipConfigs.insert(cameraKey, cur);
     savePipConfigs();
+    const QString src = cur.value(QStringLiteral("sourceStream")).toString().trimmed();
+    if (src.startsWith(QStringLiteral("rtsp://"), Qt::CaseInsensitive) ||
+        src.startsWith(QStringLiteral("rtsps://"), Qt::CaseInsensitive)) {
+        probeDirectUrlAsync(src);
+    }
     ++m_pipRevision;
     Q_EMIT pipConfigsChanged();
 }
@@ -654,7 +709,16 @@ QString Go2RtcClient::pipSummary(const QString &cameraKey) const {
         return QStringLiteral("Off");
     }
     const QString lbl = saved.value(QStringLiteral("label"), QString()).toString().trimmed();
-    const QString title = !lbl.isEmpty() ? lbl : displayNameFor(src);
+    QString title = lbl;
+    if (title.isEmpty()) {
+        if (src.startsWith(QStringLiteral("rtsp://"), Qt::CaseInsensitive) ||
+            src.startsWith(QStringLiteral("rtsps://"), Qt::CaseInsensitive)) {
+            QUrl u(src);
+            title = u.host() + u.path();
+        } else {
+            title = displayNameFor(src);
+        }
+    }
     QString corner = saved.value(QStringLiteral("corner"), QStringLiteral("top-right")).toString();
     if (corner == QStringLiteral("top-right")) corner = QStringLiteral("Top-Right");
     else if (corner == QStringLiteral("bottom-right")) corner = QStringLiteral("Bottom-Right");
@@ -963,9 +1027,15 @@ QString Go2RtcClient::rtspPipelineFor(const QString &name) const {
     if (it != m_meta.constEnd()) {
         meta = it.value();
     }
+    const bool isDirectUrl = name.startsWith(QStringLiteral("rtsp://"), Qt::CaseInsensitive) ||
+                             name.startsWith(QStringLiteral("rtsps://"), Qt::CaseInsensitive);
+    const QString location = isDirectUrl
+        ? name
+        : QStringLiteral("rtsp://%1:%2/%3").arg(host()).arg(rtspPort()).arg(name);
+
     const QString codec = meta.codec.toUpper();
     const bool tinyStream = (meta.width > 0 && meta.width < 320);
-    const bool hw = !tinyStream && canHardwareDecode(meta);
+    const bool hw = !tinyStream && (canHardwareDecode(meta) || (isDirectUrl && !meta.probed && m_hwH264Available));
     const QString glTail = QStringLiteral(
         " ! queue max-size-buffers=2 leaky=downstream ! glupload ! glcolorconvert ! "
         "video/x-raw(memory:GLMemory),format=RGBA,texture-target=2D ! "
@@ -984,25 +1054,25 @@ QString Go2RtcClient::rtspPipelineFor(const QString &name) const {
     if (codec == QStringLiteral("H265") || codec == QStringLiteral("HEVC")) {
         const QString dec = (hw && !m_hwH265Element.isEmpty()) ? m_hwH265Element : QStringLiteral("avdec_h265");
         return QString(
-            "rtspsrc protocols=tcp tcp-timeout=30000000 latency=200 location=\"rtsp://%1:%2/%3\" ! "
+            "rtspsrc protocols=tcp tcp-timeout=30000000 latency=200 location=\"%1\" ! "
             "application/x-rtp,media=video ! queue ! "
-            "rtph265depay ! h265parse config-interval=-1 ! queue ! %4%5"
-        ).arg(host()).arg(rtspPort()).arg(name).arg(decChain(dec)).arg(glTail);
+            "rtph265depay ! h265parse config-interval=-1 ! queue ! %2%3"
+        ).arg(location).arg(decChain(dec)).arg(glTail);
     }
 
     if (!codec.isEmpty() && codec != QStringLiteral("H264")) {
         return QString(
-            "rtspsrc protocols=tcp tcp-timeout=30000000 latency=200 location=\"rtsp://%1:%2/%3\" ! "
-            "application/x-rtp,media=video ! queue ! decodebin%4"
-        ).arg(host()).arg(rtspPort()).arg(name).arg(glTail);
+            "rtspsrc protocols=tcp tcp-timeout=30000000 latency=200 location=\"%1\" ! "
+            "application/x-rtp,media=video ! queue ! decodebin%2"
+        ).arg(location).arg(glTail);
     }
 
     const QString dec = (hw && !m_hwH264Element.isEmpty()) ? m_hwH264Element : QStringLiteral("avdec_h264");
     return QString(
-        "rtspsrc protocols=tcp tcp-timeout=30000000 latency=200 location=\"rtsp://%1:%2/%3\" ! "
+        "rtspsrc protocols=tcp tcp-timeout=30000000 latency=200 location=\"%1\" ! "
         "application/x-rtp,media=video ! queue ! "
-        "rtph264depay ! h264parse config-interval=-1 ! queue ! %4%5"
-    ).arg(host()).arg(rtspPort()).arg(name).arg(decChain(dec)).arg(glTail);
+        "rtph264depay ! h264parse config-interval=-1 ! queue ! %2%3"
+    ).arg(location).arg(decChain(dec)).arg(glTail);
 }
 
 void Go2RtcClient::handleReply(QNetworkReply *reply) {

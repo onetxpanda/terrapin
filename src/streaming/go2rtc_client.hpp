@@ -131,6 +131,7 @@ private:
     void savePreferredVariants();
     void loadPipConfigs();
     void savePipConfigs();
+    void probeDirectUrlAsync(const QString &url);
     static QString extractGroupKey(const QString &streamName);
     static QString formatTitle(const QString &name);
 

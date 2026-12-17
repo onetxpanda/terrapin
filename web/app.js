@@ -753,6 +753,7 @@
     const p = state.pipModal;
     if (!p) { elModalRoot.innerHTML = ''; return; }
     const streams = p.allStreams || [];
+    const isDirectUrl = /^rtsps?:\/\//i.test(p.sourceStream || '');
     const corners = [
       { id: 'top-right', label: 'Top-Right' },
       { id: 'bottom-right', label: 'Bottom-Right' },
@@ -766,7 +767,7 @@
           <div class="modal-head">
             <div>
               <h3>Picture-in-Picture — ${esc(p.title)}</h3>
-              <div style="font-size:12px;color:var(--muted);margin-top:2px;">Applies only when <strong>${esc(p.title)}</strong> is the active camera. Lists all go2rtc streams (including thermal &amp; low-res).</div>
+              <div style="font-size:12px;color:var(--muted);margin-top:2px;">Applies only when <strong>${esc(p.title)}</strong> is the active camera. Pick any go2rtc stream or enter a direct RTSP URL.</div>
             </div>
             <button type="button" class="btn btn-ghost btn-small" id="btnPipClose">Close</button>
           </div>
@@ -784,16 +785,19 @@
             </div>
 
             <div class="field field-full">
-              <label class="flabel" for="selPipSource">PiP Camera / Stream (all go2rtc sources)</label>
+              <label class="flabel" for="selPipSource">go2rtc Stream</label>
               <select id="selPipSource">
-                <option value="">— Select stream —</option>
+                <option value="">— Use custom RTSP URL below —</option>
                 ${streams.map(s => {
                   const lbl = `${s.title || s.name} (${s.name}${s.detail ? ' · ' + s.detail : ''})`;
-                  return `<option value="${esc(s.name)}" ${p.sourceStream === s.name ? 'selected' : ''}>${esc(lbl)}</option>`;
+                  return `<option value="${esc(s.name)}" ${!isDirectUrl && p.sourceStream === s.name ? 'selected' : ''}>${esc(lbl)}</option>`;
                 }).join('')}
-                ${p.sourceStream && !streams.some(s => s.name === p.sourceStream)
-                  ? `<option value="${esc(p.sourceStream)}" selected>${esc(p.sourceStream)}</option>` : ''}
               </select>
+            </div>
+
+            <div class="field field-full">
+              <label class="flabel" for="inPipUrl">Or Direct RTSP URL (overrides dropdown)</label>
+              <input id="inPipUrl" type="text" value="${isDirectUrl ? esc(p.sourceStream) : ''}" placeholder="rtsp://192.168.1.204:554/stream" autocomplete="off" spellcheck="false">
             </div>
 
             <div class="field">
@@ -829,7 +833,8 @@
 
     const applyPip = async (closeAfter) => {
       const enabled = document.getElementById('chkPipEnabled').checked;
-      const sourceStream = document.getElementById('selPipSource').value;
+      const customUrl = document.getElementById('inPipUrl').value.trim();
+      const sourceStream = customUrl || document.getElementById('selPipSource').value;
       const corner = document.getElementById('selPipCorner').value;
       const sizePercent = parseInt(document.getElementById('rngPipSize').value, 10) || 24;
       const label = document.getElementById('inPipLabel').value.trim();
@@ -872,6 +877,15 @@
     document.getElementById('chkPipEnabled').onchange = () => applyPip(false);
     document.getElementById('selPipSource').onchange = () => {
       if (document.getElementById('selPipSource').value) {
+        document.getElementById('inPipUrl').value = '';
+        document.getElementById('chkPipEnabled').checked = true;
+      }
+      applyPip(false);
+    };
+    document.getElementById('inPipUrl').onchange = () => {
+      const val = document.getElementById('inPipUrl').value.trim();
+      if (val) {
+        document.getElementById('selPipSource').value = '';
         document.getElementById('chkPipEnabled').checked = true;
       }
       applyPip(false);
