@@ -4,19 +4,25 @@
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
+#include <functional>
+#include <future>
 #include <memory>
 #include <mutex>
 #include <thread>
 
 #include <QByteArray>
 #include <QImage>
+#include <QJsonObject>
 #include <QObject>
 #include <QPointer>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QTimer>
 
+class Go2RtcClient;
+class MaskManager;
 class RenderStream;
+class Sensors;
 class YouTubeManager;
 
 namespace httplib {
@@ -53,14 +59,28 @@ private:
     void refreshStateCache();
     int64_t nowMs() const;
 
+    bool runOnUiThread(std::function<void()> fn) const;
+    QJsonObject buildCamerasConfigJson() const;
+    QJsonObject buildSettingsJson() const;
+    QJsonObject buildMaskJson(const QString &cameraKey) const;
+
     QString renderHtmlPage(const QString &ingressPath, bool embed) const;
+    QByteArray loadResourceBytes(const QString &qrcPath) const;
 
     QPointer<QQuickWindow> m_window;
     QPointer<QQuickItem> m_rootItem;
     QPointer<RenderStream> m_renderStream;
     QPointer<YouTubeManager> m_youtubeManager;
+    QPointer<Go2RtcClient> m_go2rtc;
+    QPointer<MaskManager> m_maskManager;
+    QPointer<Sensors> m_sensors;
+    QPointer<QObject> m_appSettings;
+    QPointer<QObject> m_haSettings;
+    QPointer<QObject> m_cameraManager;
+    QPointer<QObject> m_reTerminal;
     QPointer<QTimer> m_captureTimer;
     bool m_enforceIngress = false;
+    bool m_headless = false;
     int m_port = 8080;
     int m_wsPort = 8081;
 
@@ -70,6 +90,8 @@ private:
     std::atomic<bool> m_grabInFlight{false};
     std::atomic<int64_t> m_lastViewerMs{0};
     std::atomic<int64_t> m_lastGrabMs{0};
+    std::atomic<uint64_t> m_screenSeq{0};
+    std::atomic<int64_t> m_screenUpdatedMs{0};
 
     std::mutex m_encodeMutex;
     std::condition_variable m_encodeCv;

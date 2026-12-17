@@ -11,11 +11,15 @@
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QQuickItemGrabResult>
+#include <QSettings>
 #include <QString>
 #include <QVariantList>
 #include <QVariantMap>
 
 #include "../httplib.h"
+#include "../sensors/sensors.hpp"
+#include "../streaming/go2rtc_client.hpp"
+#include "../streaming/maskmanager.hpp"
 #include "../streaming/renderstream.hpp"
 #include "../streaming/youtube_manager.hpp"
 
@@ -34,10 +38,21 @@ Web::Web(QQuickWindow *window,
       m_youtubeManager(youtubeManager)
 {
     m_enforceIngress = !qEnvironmentVariable("SUPERVISOR_TOKEN").trimmed().isEmpty();
+    m_headless = m_enforceIngress || qEnvironmentVariableIntValue("TERRAPIN_HEADLESS") != 0;
     int envPort = qEnvironmentVariableIntValue("TERRAPIN_WEB_PORT");
     m_port = (envPort > 0) ? envPort : (m_enforceIngress ? 8099 : 8080);
     int envWsPort = qEnvironmentVariableIntValue("TERRAPIN_WS_PORT");
     m_wsPort = (envWsPort > 0) ? envWsPort : 8081;
+
+    if (m_window) {
+        m_go2rtc = m_window->findChild<Go2RtcClient *>("go2rtc");
+        m_maskManager = m_window->findChild<MaskManager *>("maskManager");
+        m_sensors = m_window->findChild<Sensors *>("sensors");
+        m_appSettings = m_window->findChild<QObject *>("appSettings");
+        m_haSettings = m_window->findChild<QObject *>("homeAssistantSettings");
+        m_cameraManager = m_window->findChild<QObject *>("cameraManager");
+        m_reTerminal = m_window->findChild<QObject *>("reTerminal");
+    }
 
     m_encodeThread = std::thread(&Web::encodeLoop, this);
     startCaptureLoop();
@@ -91,11 +106,17 @@ void Web::refreshStateCache() {
     for (const QVariant &v : cams) {
         QVariantMap m = v.toMap();
         QJsonObject o;
+        const QString name = m.value("name").toString();
         o.insert("index", m.value("index").toInt());
-        o.insert("name", m.value("name").toString());
+        o.insert("name", name);
+        o.insert("streamName", m.value("streamName").toString());
         o.insert("title", m.value("title").toString());
         o.insert("detail", m.value("detail").toString());
         o.insert("kind", m.value("kind").toString());
+        if (m_maskManager && !name.isEmpty()) {
+            o.insert("maskEnabled", m_maskManager->isEnabled(name));
+            o.insert("maskSummary", m_maskManager->summary(name));
+        }
         arr.append(o);
     }
 
@@ -103,11 +124,23 @@ void Web::refreshStateCache() {
     root.insert("activeIndex", activeIdx);
     root.insert("cameras", arr);
     root.insert("wsPort", m_wsPort);
+    root.insert("headless", m_headless);
+    root.insert("screenSeq", static_cast<qint64>(m_screenSeq.load()));
+    int64_t updatedMs = m_screenUpdatedMs.load();
+    root.insert("screenAgeMs", updatedMs > 0 ? static_cast<qint64>(std::max<int64_t>(0, nowMs() - updatedMs)) : -1);
+    if (m_sensors) {
+        int connState = m_sensors->property("connectionState").toInt();
+        root.insert("haConnected", connState == static_cast<int>(SensorTypes::Connection::Connected));
+    }
     if (m_renderStream) {
         root.insert("rtmpEnabled", m_renderStream->rtmpEnabled());
         root.insert("rtmpStatus", m_renderStream->rtmpStatus());
         root.insert("rtmpSending", m_renderStream->rtmpSendingActive());
         root.insert("encoderBackend", m_renderStream->encoderBackend());
+        root.insert("outputWidth", m_renderStream->outputWidth());
+        root.insert("outputHeight", m_renderStream->outputHeight());
+        root.insert("outputFramerate", m_renderStream->outputFramerate());
+        root.insert("bitrateKbps", m_renderStream->rtmpBitrateKbps());
     }
 
     QByteArray json = QJsonDocument(root).toJson(QJsonDocument::Compact);
@@ -186,6 +219,8 @@ void Web::encodeLoop() {
                 first = m_latestJpeg.isEmpty();
                 m_latestJpeg = std::move(jpegBytes);
             }
+            m_screenSeq.fetch_add(1);
+            m_screenUpdatedMs.store(nowMs());
             if (first) {
                 qInfo(web) << "First screen.jpg captured" << img.width() << "x" << img.height();
             }
@@ -304,17 +339,210 @@ void Web::stop() {
     }
 }
 
+bool Web::runOnUiThread(std::function<void()> fn) const {
+    if (!m_window || !m_running.load()) {
+        return false;
+    }
+    auto done = std::make_shared<std::promise<void>>();
+    std::future<void> fut = done->get_future();
+    bool queued = QMetaObject::invokeMethod(m_window, [fn = std::move(fn), done]() {
+        try {
+            fn();
+        } catch (...) {
+        }
+        done->set_value();
+    }, Qt::QueuedConnection);
+    if (!queued) {
+        return false;
+    }
+    return fut.wait_for(std::chrono::seconds(2)) == std::future_status::ready;
+}
+
+QByteArray Web::loadResourceBytes(const QString &qrcPath) const {
+    QFile f(qrcPath);
+    if (!f.open(QIODevice::ReadOnly)) {
+        return {};
+    }
+    return f.readAll();
+}
+
+QJsonObject Web::buildCamerasConfigJson() const {
+    QJsonObject out;
+    if (m_go2rtc) {
+        out.insert("host", m_go2rtc->host());
+        out.insert("apiPort", m_go2rtc->apiPort());
+        out.insert("rtspPort", m_go2rtc->rtspPort());
+        out.insert("online", m_go2rtc->online());
+        out.insert("probing", m_go2rtc->probing());
+        out.insert("hwDecodeSummary", m_go2rtc->hwDecodeSummary());
+        out.insert("minResolutionHeight", m_go2rtc->minResolutionHeight());
+        out.insert("decodePolicy", m_go2rtc->decodePolicy());
+
+        QJsonArray groups;
+        for (const QVariant &gv : m_go2rtc->cameraGroups()) {
+            QVariantMap gm = gv.toMap();
+            QJsonObject gObj = QJsonObject::fromVariantMap(gm);
+            QString gKey = gm.value("groupKey").toString();
+            if (m_maskManager && !gKey.isEmpty()) {
+                gObj.insert("maskEnabled", m_maskManager->isEnabled(gKey));
+                gObj.insert("maskInverted", m_maskManager->isInverted(gKey));
+                gObj.insert("maskSummary", m_maskManager->summary(gKey));
+            }
+            groups.append(gObj);
+        }
+        out.insert("cameraGroups", groups);
+    }
+
+    QJsonArray locals;
+    if (m_cameraManager) {
+        QStringList avail = m_cameraManager->property("availableCameras").toStringList();
+        for (int i = 0; i < avail.size(); ++i) {
+            QJsonObject lo;
+            QString key = QStringLiteral("local_%1").arg(i);
+            lo.insert("index", i);
+            lo.insert("key", key);
+            lo.insert("title", QStringLiteral("Local Camera %1").arg(i));
+            lo.insert("description", avail[i]);
+            bool en = true;
+            if (m_appSettings) {
+                en = m_appSettings->property(i == 0 ? "localCamera0Enabled" : "localCamera1Enabled").toBool();
+            }
+            lo.insert("enabled", en);
+            if (m_maskManager) {
+                lo.insert("maskEnabled", m_maskManager->isEnabled(key));
+                lo.insert("maskSummary", m_maskManager->summary(key));
+            }
+            locals.append(lo);
+        }
+    }
+    out.insert("localCameras", locals);
+    return out;
+}
+
+QJsonObject Web::buildMaskJson(const QString &cameraKey) const {
+    QJsonObject out;
+    out.insert("cameraKey", cameraKey);
+    if (!m_maskManager || cameraKey.isEmpty()) {
+        out.insert("enabled", false);
+        out.insert("inverted", false);
+        out.insert("summary", QStringLiteral("Off"));
+        out.insert("zones", QJsonArray{});
+        return out;
+    }
+    out.insert("enabled", m_maskManager->isEnabled(cameraKey));
+    out.insert("inverted", m_maskManager->isInverted(cameraKey));
+    out.insert("summary", m_maskManager->summary(cameraKey));
+    QJsonArray zones;
+    for (const QVariant &zv : m_maskManager->zones(cameraKey)) {
+        zones.append(QJsonObject::fromVariantMap(zv.toMap()));
+    }
+    out.insert("zones", zones);
+    return out;
+}
+
+QJsonObject Web::buildSettingsJson() const {
+    QJsonObject root;
+
+    QJsonObject overlays;
+    QJsonObject alerts;
+    if (m_appSettings) {
+        overlays.insert("showTimeOverlay", m_appSettings->property("showTimeOverlay").toBool());
+        overlays.insert("showEnvironmentalOverlay", m_appSettings->property("showEnvironmentalOverlay").toBool());
+        overlays.insert("showStatsOverlay", m_appSettings->property("showStatsOverlay").toBool());
+
+        alerts.insert("notificationsEnabled", m_appSettings->property("notificationsEnabled").toBool());
+        alerts.insert("buzzerEnabled", m_appSettings->property("buzzerEnabled").toBool());
+        alerts.insert("temperatureMin", m_appSettings->property("temperatureMin").toInt());
+        alerts.insert("temperatureMax", m_appSettings->property("temperatureMax").toInt());
+        alerts.insert("humidityMin", m_appSettings->property("humidityMin").toInt());
+        alerts.insert("humidityMax", m_appSettings->property("humidityMax").toInt());
+        alerts.insert("heaterPowerMin", m_appSettings->property("heaterPowerMin").toInt());
+        alerts.insert("heaterPowerMax", m_appSettings->property("heaterPowerMax").toInt());
+        alerts.insert("lightPowerMin", m_appSettings->property("lightPowerMin").toInt());
+        alerts.insert("lightPowerMax", m_appSettings->property("lightPowerMax").toInt());
+    }
+    root.insert("overlays", overlays);
+    root.insert("alerts", alerts);
+
+    QJsonObject display;
+    display.insert("headless", m_headless);
+    if (m_reTerminal) {
+        display.insert("backlightLevel", m_reTerminal->property("backlightLevel").toInt());
+        display.insert("lux", m_reTerminal->property("lux").toInt());
+        display.insert("wifiRSSI", m_reTerminal->property("wifiRSSI").toInt());
+    }
+    root.insert("display", display);
+
+    QJsonObject ha;
+    const bool viaSupervisor = !qEnvironmentVariable("SUPERVISOR_TOKEN").trimmed().isEmpty();
+    ha.insert("viaSupervisor", viaSupervisor);
+    QSettings qs;
+    ha.insert("cameraSelectEntity", qs.value(QStringLiteral("homeassistant/cameraSelectEntity"), QString()).toString());
+    ha.insert("url", qs.value(QStringLiteral("homeassistant/url"), QString()).toString());
+    ha.insert("hasToken", !qs.value(QStringLiteral("homeassistant/token"), QString()).toString().trimmed().isEmpty());
+    if (m_haSettings) {
+        ha.insert("enabled", m_haSettings->property("enabled").toBool());
+        ha.insert("mdns", m_haSettings->property("mdns").toBool());
+        QJsonObject mapping;
+        static const char *kMapKeys[] = {
+            "heaterPowerEntity", "heaterSwitchEntity", "lightPowerEntity", "lightSwitchEntity",
+            "temperatureEntity", "humidityEntity", "indoorTemperatureEntity", "indoorHumidityEntity",
+            "messageEntity"
+        };
+        for (const char *k : kMapKeys) {
+            mapping.insert(QString::fromLatin1(k), m_haSettings->property(k).toString());
+        }
+        ha.insert("mapping", mapping);
+    }
+    if (m_sensors) {
+        int connState = m_sensors->property("connectionState").toInt();
+        ha.insert("connected", connState == static_cast<int>(SensorTypes::Connection::Connected));
+        QJsonArray ents;
+        for (const QString &e : m_sensors->property("homeAssistantEntities").toStringList()) {
+            ents.append(e);
+        }
+        ha.insert("entities", ents);
+    }
+    root.insert("homeassistant", ha);
+
+    if (m_renderStream) {
+        QJsonObject rtmp;
+        rtmp.insert("enabled", m_renderStream->rtmpEnabled());
+        rtmp.insert("url", m_renderStream->rtmpUrl());
+        rtmp.insert("has_stream_key", !m_renderStream->rtmpStreamKey().isEmpty());
+        rtmp.insert("audio_mode", m_renderStream->rtmpAudioMode());
+        rtmp.insert("bitrate_kbps", m_renderStream->rtmpBitrateKbps());
+        rtmp.insert("output_width", m_renderStream->outputWidth());
+        rtmp.insert("output_height", m_renderStream->outputHeight());
+        rtmp.insert("output_framerate", m_renderStream->outputFramerate());
+        rtmp.insert("status", m_renderStream->rtmpStatus());
+        rtmp.insert("sending", m_renderStream->rtmpSendingActive());
+        rtmp.insert("encoder_backend", m_renderStream->encoderBackend());
+        root.insert("rtmp", rtmp);
+    }
+
+    return root;
+}
+
 QString Web::renderHtmlPage(const QString &ingressPath, bool embed) const {
     QFile f(QStringLiteral(":/web/index.html"));
     if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) {
         return QStringLiteral("<html><body>Terrapin web UI resource missing</body></html>");
     }
     QString html = QString::fromUtf8(f.readAll());
-    QString escapedPath = QString::fromUtf8(QJsonDocument(QJsonArray{ingressPath}).toJson(QJsonDocument::Compact));
+    QString cleanPath = ingressPath;
+    while (cleanPath.endsWith('/')) {
+        cleanPath.chop(1);
+    }
+    QString escapedPath = QString::fromUtf8(QJsonDocument(QJsonArray{cleanPath}).toJson(QJsonDocument::Compact));
     escapedPath = escapedPath.mid(1, escapedPath.size() - 2);
     QString boot = QStringLiteral("<script>window.INGRESS_PATH=%1;window.EMBED_MODE=%2;</script>")
                        .arg(escapedPath, embed ? QStringLiteral("true") : QStringLiteral("false"));
     html.replace(QStringLiteral("<!--TERRAPIN_BOOT-->"), boot);
+    html.replace(QStringLiteral("<!--TERRAPIN_CSS-->"),
+                 QStringLiteral("<link rel=\"stylesheet\" href=\"%1/style.css\">").arg(cleanPath));
+    html.replace(QStringLiteral("<!--TERRAPIN_JS-->"),
+                 QStringLiteral("<script src=\"%1/app.js\" defer></script>").arg(cleanPath));
     return html;
 }
 
@@ -358,6 +586,210 @@ void Web::serve() {
 
     m_server->Get("/", servePage(false));
     m_server->Get("/embed", servePage(true));
+
+    m_server->Get("/style.css", [this](const httplib::Request &, httplib::Response &res) {
+        QByteArray data = loadResourceBytes(QStringLiteral(":/web/style.css"));
+        res.set_header("Cache-Control", "no-cache");
+        res.set_content(data.constData(), data.size(), "text/css; charset=utf-8");
+    });
+
+    m_server->Get("/app.js", [this](const httplib::Request &, httplib::Response &res) {
+        QByteArray data = loadResourceBytes(QStringLiteral(":/web/app.js"));
+        res.set_header("Cache-Control", "no-cache");
+        res.set_content(data.constData(), data.size(), "application/javascript; charset=utf-8");
+    });
+
+    m_server->Get("/api/cameras/config", [this](const httplib::Request &, httplib::Response &res) {
+        m_lastViewerMs.store(nowMs());
+        QJsonObject out;
+        if (!runOnUiThread([&]() { out = buildCamerasConfigJson(); })) {
+            sendJson(res, QJsonObject{{"error", "UI thread timeout"}}, 503);
+            return;
+        }
+        sendJson(res, out);
+    });
+
+    m_server->Post("/api/cameras/config", [this](const httplib::Request &req, httplib::Response &res) {
+        m_lastViewerMs.store(nowMs());
+        QJsonDocument doc = QJsonDocument::fromJson(QByteArray::fromStdString(req.body));
+        if (!doc.isObject()) {
+            sendJson(res, QJsonObject{{"error", "invalid body"}}, 400);
+            return;
+        }
+        QJsonObject obj = doc.object();
+        QJsonObject out;
+        if (!runOnUiThread([&]() {
+            if (m_go2rtc) {
+                if (obj.contains("host")) m_go2rtc->setHost(obj.value("host").toString());
+                if (obj.contains("apiPort")) m_go2rtc->setApiPort(obj.value("apiPort").toInt());
+                if (obj.contains("rtspPort")) m_go2rtc->setRtspPort(obj.value("rtspPort").toInt());
+                if (obj.contains("minResolutionHeight")) m_go2rtc->setMinResolutionHeight(obj.value("minResolutionHeight").toInt());
+                if (obj.contains("decodePolicy")) m_go2rtc->setDecodePolicy(obj.value("decodePolicy").toInt());
+                if (obj.contains("setCameraEnabled") && obj.value("setCameraEnabled").isObject()) {
+                    QJsonObject s = obj.value("setCameraEnabled").toObject();
+                    m_go2rtc->setCameraEnabled(s.value("groupKey").toString(), s.value("enabled").toBool());
+                }
+                if (obj.contains("selectVariant") && obj.value("selectVariant").isObject()) {
+                    QJsonObject s = obj.value("selectVariant").toObject();
+                    m_go2rtc->selectCameraVariant(s.value("groupKey").toString(), s.value("streamName").toString());
+                }
+                if (obj.value("refresh").toBool(false)) {
+                    m_go2rtc->forceRefresh();
+                }
+            }
+            if (m_appSettings && obj.contains("setLocalCameraEnabled") && obj.value("setLocalCameraEnabled").isObject()) {
+                QJsonObject s = obj.value("setLocalCameraEnabled").toObject();
+                int idx = s.value("index").toInt(-1);
+                if (idx == 0) m_appSettings->setProperty("localCamera0Enabled", s.value("enabled").toBool());
+                else if (idx == 1) m_appSettings->setProperty("localCamera1Enabled", s.value("enabled").toBool());
+            }
+            refreshStateCache();
+            out = buildCamerasConfigJson();
+        })) {
+            sendJson(res, QJsonObject{{"error", "UI thread timeout"}}, 503);
+            return;
+        }
+        sendJson(res, out);
+    });
+
+    m_server->Get("/api/masks", [this](const httplib::Request &req, httplib::Response &res) {
+        m_lastViewerMs.store(nowMs());
+        QString camKey = req.has_param("camera") ? QString::fromStdString(req.get_param_value("camera")) : QString();
+        QJsonObject out;
+        if (!runOnUiThread([&]() { out = buildMaskJson(camKey); })) {
+            sendJson(res, QJsonObject{{"error", "UI thread timeout"}}, 503);
+            return;
+        }
+        sendJson(res, out);
+    });
+
+    m_server->Post("/api/masks", [this](const httplib::Request &req, httplib::Response &res) {
+        m_lastViewerMs.store(nowMs());
+        QJsonDocument doc = QJsonDocument::fromJson(QByteArray::fromStdString(req.body));
+        if (!doc.isObject()) {
+            sendJson(res, QJsonObject{{"error", "invalid body"}}, 400);
+            return;
+        }
+        QJsonObject obj = doc.object();
+        QString camKey = obj.value("cameraKey").toString();
+        QJsonObject out;
+        if (!runOnUiThread([&]() {
+            if (obj.contains("peek") && m_window) {
+                m_window->setProperty("webMaskPeekKey", obj.value("peek").toBool() ? camKey : QString());
+            }
+            if (m_maskManager && !camKey.isEmpty()) {
+                if (obj.value("reset").toBool(false)) {
+                    m_maskManager->resetCamera(camKey);
+                } else {
+                    if (obj.contains("enabled")) m_maskManager->setEnabled(camKey, obj.value("enabled").toBool());
+                    if (obj.contains("inverted")) m_maskManager->setInverted(camKey, obj.value("inverted").toBool());
+                    if (obj.contains("zones") && obj.value("zones").isArray()) {
+                        QVariantList list;
+                        for (const QJsonValue &zv : obj.value("zones").toArray()) {
+                            list.append(zv.toObject().toVariantMap());
+                        }
+                        m_maskManager->setZones(camKey, list);
+                    }
+                }
+            }
+            refreshStateCache();
+            requestGrab();
+            out = buildMaskJson(camKey);
+        })) {
+            sendJson(res, QJsonObject{{"error", "UI thread timeout"}}, 503);
+            return;
+        }
+        sendJson(res, out);
+    });
+
+    m_server->Get("/api/settings", [this](const httplib::Request &, httplib::Response &res) {
+        m_lastViewerMs.store(nowMs());
+        QJsonObject out;
+        if (!runOnUiThread([&]() { out = buildSettingsJson(); })) {
+            sendJson(res, QJsonObject{{"error", "UI thread timeout"}}, 503);
+            return;
+        }
+        sendJson(res, out);
+    });
+
+    m_server->Post("/api/settings", [this](const httplib::Request &req, httplib::Response &res) {
+        m_lastViewerMs.store(nowMs());
+        QJsonDocument doc = QJsonDocument::fromJson(QByteArray::fromStdString(req.body));
+        if (!doc.isObject()) {
+            sendJson(res, QJsonObject{{"error", "invalid body"}}, 400);
+            return;
+        }
+        QJsonObject obj = doc.object();
+        QJsonObject out;
+        if (!runOnUiThread([&]() {
+            if (m_appSettings && obj.contains("overlays") && obj.value("overlays").isObject()) {
+                QJsonObject ov = obj.value("overlays").toObject();
+                if (ov.contains("showTimeOverlay")) m_appSettings->setProperty("showTimeOverlay", ov.value("showTimeOverlay").toBool());
+                if (ov.contains("showEnvironmentalOverlay")) m_appSettings->setProperty("showEnvironmentalOverlay", ov.value("showEnvironmentalOverlay").toBool());
+                if (ov.contains("showStatsOverlay")) m_appSettings->setProperty("showStatsOverlay", ov.value("showStatsOverlay").toBool());
+            }
+            if (m_appSettings && obj.contains("alerts") && obj.value("alerts").isObject()) {
+                QJsonObject al = obj.value("alerts").toObject();
+                if (al.contains("notificationsEnabled")) m_appSettings->setProperty("notificationsEnabled", al.value("notificationsEnabled").toBool());
+                if (al.contains("buzzerEnabled")) m_appSettings->setProperty("buzzerEnabled", al.value("buzzerEnabled").toBool());
+                static const char *kIntAlertKeys[] = {
+                    "temperatureMin", "temperatureMax", "humidityMin", "humidityMax",
+                    "heaterPowerMin", "heaterPowerMax", "lightPowerMin", "lightPowerMax"
+                };
+                for (const char *k : kIntAlertKeys) {
+                    if (al.contains(QLatin1String(k))) {
+                        m_appSettings->setProperty(k, al.value(QLatin1String(k)).toInt());
+                    }
+                }
+            }
+            if (m_reTerminal && obj.contains("display") && obj.value("display").isObject()) {
+                QJsonObject d = obj.value("display").toObject();
+                if (d.contains("backlightLevel")) {
+                    m_reTerminal->setProperty("backlightLevel", d.value("backlightLevel").toInt());
+                }
+            }
+            if (obj.contains("homeassistant") && obj.value("homeassistant").isObject()) {
+                QJsonObject ha = obj.value("homeassistant").toObject();
+                QSettings qs;
+                if (ha.contains("cameraSelectEntity")) {
+                    qs.setValue(QStringLiteral("homeassistant/cameraSelectEntity"), ha.value("cameraSelectEntity").toString().trimmed());
+                }
+                if (ha.contains("url")) {
+                    qs.setValue(QStringLiteral("homeassistant/url"), ha.value("url").toString().trimmed());
+                }
+                if (ha.contains("token")) {
+                    QString tok = ha.value("token").toString().trimmed();
+                    if (!tok.isEmpty()) {
+                        qs.setValue(QStringLiteral("homeassistant/token"), tok);
+                    }
+                }
+                if (m_haSettings) {
+                    if (ha.contains("enabled")) m_haSettings->setProperty("enabled", ha.value("enabled").toBool());
+                    if (ha.contains("mdns")) m_haSettings->setProperty("mdns", ha.value("mdns").toBool());
+                    if (ha.contains("mapping") && ha.value("mapping").isObject()) {
+                        QJsonObject mp = ha.value("mapping").toObject();
+                        static const char *kMapKeys[] = {
+                            "heaterPowerEntity", "heaterSwitchEntity", "lightPowerEntity", "lightSwitchEntity",
+                            "temperatureEntity", "humidityEntity", "indoorTemperatureEntity", "indoorHumidityEntity",
+                            "messageEntity"
+                        };
+                        for (const char *k : kMapKeys) {
+                            if (mp.contains(QLatin1String(k))) {
+                                m_haSettings->setProperty(k, mp.value(QLatin1String(k)).toString());
+                            }
+                        }
+                    }
+                }
+            }
+            refreshStateCache();
+            requestGrab();
+            out = buildSettingsJson();
+        })) {
+            sendJson(res, QJsonObject{{"error", "UI thread timeout"}}, 503);
+            return;
+        }
+        sendJson(res, out);
+    });
 
     m_server->Get("/api/state", [this](const httplib::Request &, httplib::Response &res) {
         m_lastViewerMs.store(nowMs());
@@ -456,6 +888,9 @@ void Web::serve() {
         o.insert("has_stream_key", !m_renderStream->rtmpStreamKey().isEmpty());
         o.insert("audio_mode", m_renderStream->rtmpAudioMode());
         o.insert("bitrate_kbps", m_renderStream->rtmpBitrateKbps());
+        o.insert("output_width", m_renderStream->outputWidth());
+        o.insert("output_height", m_renderStream->outputHeight());
+        o.insert("output_framerate", m_renderStream->outputFramerate());
         o.insert("status", m_renderStream->rtmpStatus());
         o.insert("sending", m_renderStream->rtmpSendingActive());
         o.insert("encoder_backend", m_renderStream->encoderBackend());
@@ -491,8 +926,20 @@ void Web::serve() {
             if (obj.contains("bitrate_kbps")) {
                 rs->setRtmpBitrateKbps(obj.value("bitrate_kbps").toInt());
             }
+            if (obj.contains("output_width")) {
+                rs->setOutputWidth(obj.value("output_width").toInt());
+            }
+            if (obj.contains("output_height")) {
+                rs->setOutputHeight(obj.value("output_height").toInt());
+            }
+            if (obj.contains("output_framerate")) {
+                rs->setOutputFramerate(obj.value("output_framerate").toInt());
+            }
             if (obj.contains("enabled")) {
                 rs->setRtmpEnabled(obj.value("enabled").toBool());
+            }
+            if (obj.value("restart").toBool(false)) {
+                rs->restartRtmp();
             }
             refreshStateCache();
         }, Qt::QueuedConnection);

@@ -60,6 +60,7 @@ ApplicationWindow {
 
     property var activeLocalCamera: localCameraRepeater.count > 0 ? localCameraRepeater.itemAt(0) : null
     property int activeCameraIndex: cameraSwitcher.currentIndex
+    property string webMaskPeekKey: ""
     property var activeCameras: {
         var _metaRefresh = go2rtc.filteredStreams
         var list = []
@@ -91,10 +92,14 @@ ApplicationWindow {
 
     function openMaskEditor(camIndex, camKey, camTitle) {
         selectCameraIndex(camIndex)
-        settingsPopup.visible = false
-        maskEditor.cameraKey = camKey
-        maskEditor.cameraTitle = camTitle
-        maskEditor.visible = true
+        if (settingsPopupLoader.item) {
+            settingsPopupLoader.item.visible = false
+        }
+        if (maskEditorLoader.item) {
+            maskEditorLoader.item.cameraKey = camKey
+            maskEditorLoader.item.cameraTitle = camTitle
+            maskEditorLoader.item.visible = true
+        }
     }
 
     function selectCameraIndex(idx) {
@@ -140,6 +145,7 @@ ApplicationWindow {
 
     Settings {
         id: homeAssistantSettings
+        objectName: "homeAssistantSettings"
 
         category: "homeassistant"
 
@@ -174,6 +180,7 @@ ApplicationWindow {
     
     Settings {
         id: settings
+        objectName: "appSettings"
 
         property bool notificationsEnabled: false
         property bool buzzerEnabled: false
@@ -212,14 +219,17 @@ ApplicationWindow {
 
     CameraManager {
         id: cameraManager
+        objectName: "cameraManager"
     }
 
     Go2RtcClient {
         id: go2rtc
+        objectName: "go2rtc"
     }
 
     MaskManager {
         id: maskManager
+        objectName: "maskManager"
     }
     
     Component.onCompleted: function() {
@@ -266,6 +276,7 @@ ApplicationWindow {
 
     ReTerminal {
         id: reTerminal
+        objectName: "reTerminal"
     }
 
     OpenWeather {
@@ -274,6 +285,7 @@ ApplicationWindow {
 
     Sensors {
         id: sensors
+        objectName: "sensors"
 
         temperatureMin: settings.temperatureMin
         temperatureMax: settings.temperatureMax
@@ -467,40 +479,51 @@ ApplicationWindow {
             origin.y: window.width / 2
         }
 
-        Rectangle {
-            id: settingsPopup
-            width: rootObject.width
-            height: rootObject.height
-            anchors.centerIn: rootObject
-            visible: false
+        Loader {
+            id: settingsPopupLoader
+            active: !headlessMode
+            anchors.fill: parent
             z: 10
-            color: "transparent"
+            sourceComponent: Rectangle {
+                id: settingsPopup
+                visible: false
+                color: "transparent"
 
-            SettingsWindow {
-                id: settingsWindow
-                anchors.fill: parent
+                SettingsWindow {
+                    id: settingsWindow
+                    anchors.fill: parent
 
-                onClose: function() {
-                    settingsPopup.visible = false
+                    onClose: function() {
+                        settingsPopup.visible = false
+                    }
                 }
             }
         }
 
-        MaskEditorOverlay {
-            id: maskEditor
+        Loader {
+            id: maskEditorLoader
+            active: !headlessMode
             anchors.fill: parent
-            visible: false
             z: 15
+            sourceComponent: MaskEditorOverlay {
+                id: maskEditor
+                visible: false
 
-            onDone: {
-                maskEditor.visible = false
-                settingsPopup.visible = true
+                onDone: {
+                    maskEditor.visible = false
+                    if (settingsPopupLoader.item) {
+                        settingsPopupLoader.item.visible = true
+                    }
+                }
             }
         }
 
+        property bool anyOverlayOpen: (settingsPopupLoader.item && settingsPopupLoader.item.visible) ||
+                                      (maskEditorLoader.item && maskEditorLoader.item.visible)
+
         Rectangle {
             id: cameraBadge
-            visible: !settingsPopup.visible && !maskEditor.visible && window.activeCameras.length > 0
+            visible: !headlessMode && !rootObject.anyOverlayOpen && window.activeCameras.length > 0
             z: 5
             anchors.right: parent.right
             anchors.bottom: parent.bottom
@@ -569,11 +592,11 @@ ApplicationWindow {
             id: renderStreamTapArea
             anchors.fill: parent
             z: 2
-            enabled: !settingsPopup.visible && !maskEditor.visible
+            enabled: !headlessMode && !rootObject.anyOverlayOpen
 
             onPressAndHold: function(mouse) {
-                if (!settingsPopup.visible) {
-                    settingsPopup.visible = true
+                if (settingsPopupLoader.item && !settingsPopupLoader.item.visible) {
+                    settingsPopupLoader.item.visible = true
                 }
             }
         }
@@ -650,7 +673,8 @@ ApplicationWindow {
                         PrivacyMaskOverlay {
                             anchors.fill: parent
                             cameraKey: "local_" + modelData
-                            peek: maskEditor.visible && maskEditor.cameraKey === ("local_" + modelData) && maskEditor.peek
+                            peek: (maskEditorLoader.item !== null && maskEditorLoader.item.visible && maskEditorLoader.item.cameraKey === ("local_" + modelData) && maskEditorLoader.item.peek) ||
+                                  (window.webMaskPeekKey === ("local_" + modelData))
                         }
 
                         StatsOverlay {

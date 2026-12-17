@@ -123,6 +123,7 @@ Item {
     PrivacyMaskOverlay {
         anchors.fill: parent
         cameraKey: go2rtc.groupKeyFor(_root.streamName)
-        peek: maskEditor.visible && maskEditor.cameraKey === go2rtc.groupKeyFor(_root.streamName) && maskEditor.peek
+        peek: (maskEditorLoader.item !== null && maskEditorLoader.item.visible && maskEditorLoader.item.cameraKey === go2rtc.groupKeyFor(_root.streamName) && maskEditorLoader.item.peek) ||
+              (window.webMaskPeekKey === go2rtc.groupKeyFor(_root.streamName))
     }
 }

@@ -29,5 +29,7 @@
         <file>images/breaking-news.png</file>
         <file>fonts/Phosphor.ttf</file>
         <file>web/index.html</file>
+        <file>web/style.css</file>
+        <file>web/app.js</file>
     </qresource>
 </RCC>
