@@ -846,6 +846,12 @@ QString Go2RtcClient::rtspPipelineFor(const QString &name) const {
         "video/x-raw(memory:GLMemory),format=RGBA,texture-target=2D ! "
         "qml6glsink name=qml6glsink sync=false enable-last-sample=false"
     );
+    auto decChain = [](const QString &dec) -> QString {
+        if (dec.startsWith(QStringLiteral("va"))) {
+            return dec + QStringLiteral(" ! vapostproc ! video/x-raw,format=RGBA");
+        }
+        return dec;
+    };
 
     if (codec == QStringLiteral("H265") || codec == QStringLiteral("HEVC")) {
         const QString dec = (hw && !m_hwH265Element.isEmpty()) ? m_hwH265Element : QStringLiteral("avdec_h265");
@@ -853,7 +859,7 @@ QString Go2RtcClient::rtspPipelineFor(const QString &name) const {
             "rtspsrc protocols=tcp latency=300 location=\"rtsp://%1:%2/%3\" ! "
             "application/x-rtp,media=video ! queue max-size-buffers=2 leaky=downstream ! "
             "rtph265depay ! h265parse config-interval=1 ! queue max-size-buffers=2 leaky=downstream ! %4%5"
-        ).arg(host()).arg(rtspPort()).arg(name).arg(dec).arg(glTail);
+        ).arg(host()).arg(rtspPort()).arg(name).arg(decChain(dec)).arg(glTail);
     }
 
     if (!codec.isEmpty() && codec != QStringLiteral("H264")) {
@@ -868,7 +874,7 @@ QString Go2RtcClient::rtspPipelineFor(const QString &name) const {
         "rtspsrc protocols=tcp latency=300 location=\"rtsp://%1:%2/%3\" ! "
         "application/x-rtp,media=video ! queue max-size-buffers=2 leaky=downstream ! "
         "rtph264depay ! h264parse config-interval=1 ! queue max-size-buffers=2 leaky=downstream ! %4%5"
-    ).arg(host()).arg(rtspPort()).arg(name).arg(dec).arg(glTail);
+    ).arg(host()).arg(rtspPort()).arg(name).arg(decChain(dec)).arg(glTail);
 }
 
 void Go2RtcClient::handleReply(QNetworkReply *reply) {
