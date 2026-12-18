@@ -45,6 +45,8 @@ ApplicationWindow {
     property bool breakingNewsEnabled: false
     property string breakingNewsStyle: "breaking"
     property string breakingNewsIcon: "hibiscus"
+    property string breakingNewsSize: "normal"
+    property bool breakingNewsAvoidTortoise: false
     property string breakingNewsKicker: "BREAKING NEWS"
     property string breakingNewsHeadline: ""
     property string breakingNewsSubline: ""
@@ -56,21 +58,283 @@ ApplicationWindow {
         var key = window.activeCameraKey || ""
         var map = window.breakingNewsCameraPositions
         if (key.length > 0 && map && map[key]) {
-            return String(map[key])
+            var entry = map[key]
+            if (typeof entry === "object" && entry.mode) return String(entry.mode)
+            return String(entry)
         }
         return window.breakingNewsDefaultPosition || "bottom-full"
     }
 
-    function applyBreakingNews(enabled, style, icon, kicker, headline, subline, defaultPos, cameraPositions, expiresAtMs) {
-        breakingNewsStyle = (style && String(style).length > 0) ? String(style) : "breaking"
-        breakingNewsIcon = (icon && String(icon).length > 0) ? String(icon) : "hibiscus"
-        breakingNewsKicker = (kicker !== undefined && kicker !== null) ? String(kicker).trim() : ""
-        breakingNewsHeadline = (headline || "").trim()
-        breakingNewsSubline = (subline || "").trim()
-        breakingNewsDefaultPosition = (defaultPos && String(defaultPos).length > 0) ? String(defaultPos) : "bottom-full"
-        breakingNewsCameraPositions = cameraPositions || ({})
-        breakingNewsExpiresAtMs = Number(expiresAtMs || 0)
-        breakingNewsEnabled = !!enabled && breakingNewsHeadline.length > 0
+    function applyBreakingNews(cfg) {
+        if (!cfg) return
+        breakingNewsStyle = (cfg.style && String(cfg.style).length > 0) ? String(cfg.style) : "breaking"
+        breakingNewsIcon = (cfg.icon && String(cfg.icon).length > 0) ? String(cfg.icon) : "hibiscus"
+        breakingNewsSize = (cfg.size && String(cfg.size).length > 0) ? String(cfg.size) : "normal"
+        breakingNewsAvoidTortoise = !!cfg.avoidTortoise
+        breakingNewsKicker = (cfg.kicker !== undefined && cfg.kicker !== null) ? String(cfg.kicker).trim() : ""
+        breakingNewsHeadline = (cfg.headline || "").trim()
+        breakingNewsSubline = (cfg.subline || "").trim()
+        breakingNewsDefaultPosition = (cfg.defaultPosition && String(cfg.defaultPosition).length > 0) ? String(cfg.defaultPosition) : "bottom-full"
+        breakingNewsCameraPositions = cfg.cameraPositions || ({})
+        breakingNewsExpiresAtMs = Number(cfg.expiresAtMs || 0)
+        breakingNewsEnabled = !!cfg.enabled && breakingNewsHeadline.length > 0
+        resolveAvoidanceZones(true)
+    }
+
+    // ── Dynamic Tortoise Avoidance (uses sensor.tortoise_house_box even when hidden) ──
+    readonly property bool activeCameraMatchesHouseBox: {
+        var list = window.activeCameras
+        var idx = cameraSwitcher.currentIndex
+        if (idx < 0 || idx >= list.length) return false
+        var target = (sensors.houseBoxCamera || "tortoise_camera").toLowerCase()
+        if (target.length === 0) return false
+        var sn = (list[idx].streamName || "").toLowerCase()
+        var nm = (list[idx].name || "").toLowerCase()
+        return sn === target || nm === target || (sn.length > 0 && sn.indexOf(target) >= 0) || (nm.length > 0 && nm.indexOf(target) >= 0)
+    }
+
+    readonly property string preferredPipCorner: (activePipConfig && activePipConfig.corner) ? activePipConfig.corner : "top-right"
+    readonly property bool pipAvoidTortoise: !!(activePipConfig && activePipConfig.avoidTortoise)
+
+    property string resolvedPipCorner: "top-right"
+    property string resolvedNewsPlacement: "bottom-full"
+    property double pipReturnClearSinceMs: 0
+    property double newsReturnClearSinceMs: 0
+
+    function rectOverlapArea(a, b) {
+        if (!a || !b || a.w <= 0 || a.h <= 0 || b.w <= 0 || b.h <= 0) return 0
+        var ox = Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x))
+        var oy = Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y))
+        return ox * oy
+    }
+
+    function rectCenterDist(a, b) {
+        var dx = (a.x + a.w * 0.5) - (b.x + b.w * 0.5)
+        var dy = (a.y + a.h * 0.5) - (b.y + b.h * 0.5)
+        return Math.sqrt(dx * dx + dy * dy)
+    }
+
+    function pipRectForZone(zone) {
+        var pw = 1920
+        var ph = 1080
+        var edge = 32
+        var w = (typeof pipOverlay !== "undefined" && pipOverlay) ? Math.max(200, pipOverlay.width) : 460
+        var h = (typeof pipOverlay !== "undefined" && pipOverlay) ? Math.max(150, pipOverlay.height) : 320
+        var rx = pw - w - edge
+        if (zone === "top-left" || zone === "mid-left" || zone === "bottom-left") rx = edge
+        else if (zone === "top-center" || zone === "bottom-center") rx = Math.round((pw - w) * 0.5)
+        var ry = edge
+        if (zone === "mid-left" || zone === "mid-right") ry = Math.round((ph - h) * 0.5)
+        else if (zone === "bottom-left" || zone === "bottom-center" || zone === "bottom-right") ry = ph - h - edge
+        return { x: rx, y: ry, w: w, h: h }
+    }
+
+    function newsRectForZone(zone, hasTopRightPip) {
+        var pw = 1920
+        var ph = 1080
+        var edge = 32
+        var sf = breakingNewsSize === "small" ? 0.80 : (breakingNewsSize === "large" ? 1.22 : 1.0)
+        var maxFull = pw - edge * 2
+        var natW = (typeof newsOverlay !== "undefined" && newsOverlay) ? Math.max(520, newsOverlay.naturalWidth) : 820
+        var w = maxFull
+        if (zone === "bottom-full" || zone === "top-full") {
+            w = maxFull
+        } else if (zone === "top-center") {
+            w = Math.max(420, pw - 605 - (hasTopRightPip ? 521 : edge))
+        } else if (zone === "mid-left" || zone === "mid-right") {
+            w = Math.min(maxFull, Math.min(Math.round(820 * sf), Math.max(Math.round(520 * sf), natW)))
+        } else if (zone === "bottom-center") {
+            w = Math.min(maxFull, Math.min(Math.round(1280 * sf), Math.max(Math.round(740 * sf), natW)))
+        } else if (zone === "top-right") {
+            w = Math.min(maxFull, Math.min(Math.round(960 * sf), Math.max(Math.round(600 * sf), natW)))
+        } else {
+            w = Math.min(maxFull, Math.min(Math.round(1020 * sf), Math.max(Math.round(660 * sf), natW)))
+        }
+        var h = (typeof newsOverlay !== "undefined" && newsOverlay) ? Math.max(90, newsOverlay.height) : Math.round(135 * sf)
+        var rx = Math.round((pw - w) * 0.5)
+        if (zone === "bottom-full" || zone === "top-full" || zone === "top-left" || zone === "mid-left" || zone === "bottom-left") {
+            rx = edge
+        } else if (zone === "top-right" || zone === "mid-right" || zone === "bottom-right") {
+            rx = pw - w - edge
+        } else if (zone === "top-center") {
+            rx = 605
+        }
+        var ry = ph - h - edge
+        if (zone === "top-full" || zone === "top-left" || zone === "top-center" || zone === "top-right") {
+            ry = edge
+        } else if (zone === "mid-left" || zone === "mid-right") {
+            ry = Math.round((ph - h) * 0.5)
+        }
+        return { x: rx, y: ry, w: w, h: h }
+    }
+
+    function tortoiseRectPadded(pad) {
+        var x1 = Math.max(0, Math.min(100, sensors.houseBoxX1)) / 100.0 * 1920.0
+        var y1 = Math.max(0, Math.min(100, sensors.houseBoxY1)) / 100.0 * 1080.0
+        var x2 = Math.max(0, Math.min(100, sensors.houseBoxX2)) / 100.0 * 1920.0
+        var y2 = Math.max(0, Math.min(100, sensors.houseBoxY2)) / 100.0 * 1080.0
+        if (x2 <= x1 + 4 || y2 <= y1 + 4) {
+            var cx = Math.max(0, Math.min(100, sensors.houseBoxCx)) / 100.0 * 1920.0
+            var cy = Math.max(0, Math.min(100, sensors.houseBoxCy)) / 100.0 * 1080.0
+            x1 = cx - 90; x2 = cx + 90; y1 = cy - 70; y2 = cy + 70
+        }
+        return { x: x1 - pad, y: y1 - pad, w: (x2 - x1) + pad * 2, h: (y2 - y1) + pad * 2 }
+    }
+
+    function resolveAvoidanceZones(immediate) {
+        var now = Date.now()
+        var dwellMs = 1500
+        var prefPip = window.preferredPipCorner
+        var prefNews = window.activeBreakingNewsPosition
+        var hasBox = window.activeCameraMatchesHouseBox && sensors.hasHouseBox
+
+        var hudRect = (settings.showEnvironmentalOverlay && typeof plcCornerHud !== "undefined" && plcCornerHud)
+            ? { x: 16, y: 16, w: Math.max(540, plcCornerHud.width) + 32, h: Math.max(300, plcCornerHud.height) + 32 }
+            : null
+
+        var tRect = hasBox ? tortoiseRectPadded(24) : null
+        var tHyst = hasBox ? tortoiseRectPadded(64) : null
+
+        // 1. Resolve PiP zone
+        var pipActive = !!(activePipConfig && activePipConfig.enabled && activePipConfig.sourceStream)
+        if (!window.pipAvoidTortoise || !pipActive) {
+            resolvedPipCorner = prefPip
+            pipReturnClearSinceMs = 0
+        } else if (!hasBox) {
+            if (immediate || resolvedPipCorner === prefPip) {
+                resolvedPipCorner = prefPip
+                pipReturnClearSinceMs = 0
+            } else {
+                if (pipReturnClearSinceMs <= 0) pipReturnClearSinceMs = now
+                else if (now - pipReturnClearSinceMs >= dwellMs) {
+                    resolvedPipCorner = prefPip
+                    pipReturnClearSinceMs = 0
+                }
+            }
+        } else {
+            var pipZones = ["top-right", "bottom-right", "bottom-left", "bottom-center", "mid-right", "top-center", "mid-left", "top-left"]
+            var prefR = pipRectForZone(prefPip)
+            var curZone = resolvedPipCorner || prefPip
+            var curR = pipRectForZone(curZone)
+
+            if (rectOverlapArea(prefR, tHyst) === 0) {
+                if (immediate || curZone === prefPip) {
+                    resolvedPipCorner = prefPip
+                    pipReturnClearSinceMs = 0
+                } else {
+                    if (pipReturnClearSinceMs <= 0) pipReturnClearSinceMs = now
+                    else if (now - pipReturnClearSinceMs >= dwellMs) {
+                        resolvedPipCorner = prefPip
+                        pipReturnClearSinceMs = 0
+                    }
+                }
+            } else {
+                pipReturnClearSinceMs = 0
+                var curBlocked = rectOverlapArea(curR, tRect) > 0 || (curZone === prefPip && rectOverlapArea(prefR, tRect) > 0)
+                if (curBlocked || immediate) {
+                    var bestZ = prefPip
+                    var bestScore = 1e18
+                    for (var i = 0; i < pipZones.length; i++) {
+                        var z = pipZones[i]
+                        var r = pipRectForZone(z)
+                        var score = rectOverlapArea(r, tRect) * 100.0
+                                  + rectOverlapArea(r, hudRect) * 20.0
+                                  + rectCenterDist(r, prefR) * 0.05
+                                  + (z === prefPip ? -15 : 0)
+                        if (score < bestScore) {
+                            bestScore = score
+                            bestZ = z
+                        }
+                    }
+                    resolvedPipCorner = bestZ
+                }
+            }
+        }
+
+        // 2. Resolve Newscast zone (also avoids resolved PiP rect when PiP is visible)
+        var newsActive = window.breakingNewsEnabled && window.breakingNewsHeadline.length > 0
+        var effPipRect = pipActive ? pipRectForZone(resolvedPipCorner) : null
+        var effTopRightPip = pipActive && resolvedPipCorner === "top-right"
+
+        if (!window.breakingNewsAvoidTortoise || !newsActive) {
+            resolvedNewsPlacement = prefNews
+            newsReturnClearSinceMs = 0
+        } else if (!hasBox) {
+            if (immediate || resolvedNewsPlacement === prefNews) {
+                resolvedNewsPlacement = prefNews
+                newsReturnClearSinceMs = 0
+            } else {
+                if (newsReturnClearSinceMs <= 0) newsReturnClearSinceMs = now
+                else if (now - newsReturnClearSinceMs >= dwellMs) {
+                    resolvedNewsPlacement = prefNews
+                    newsReturnClearSinceMs = 0
+                }
+            }
+        } else {
+            var newsZones = ["bottom-full", "bottom-right", "bottom-left", "bottom-center", "top-right", "top-center", "mid-right", "mid-left", "top-full", "top-left"]
+            var prefNR = newsRectForZone(prefNews, effTopRightPip)
+            var curNZ = resolvedNewsPlacement || prefNews
+            var curNR = newsRectForZone(curNZ, effTopRightPip)
+
+            if (rectOverlapArea(prefNR, tHyst) === 0) {
+                if (immediate || curNZ === prefNews) {
+                    resolvedNewsPlacement = prefNews
+                    newsReturnClearSinceMs = 0
+                } else {
+                    if (newsReturnClearSinceMs <= 0) newsReturnClearSinceMs = now
+                    else if (now - newsReturnClearSinceMs >= dwellMs) {
+                        resolvedNewsPlacement = prefNews
+                        newsReturnClearSinceMs = 0
+                    }
+                }
+            } else {
+                newsReturnClearSinceMs = 0
+                var curNBlocked = rectOverlapArea(curNR, tRect) > 0 || (curNZ === prefNews && rectOverlapArea(prefNR, tRect) > 0)
+                if (curNBlocked || immediate) {
+                    var isFullPref = (prefNews === "bottom-full" || prefNews === "top-full")
+                    var bestNZ = prefNews
+                    var bestNScore = 1e18
+                    for (var j = 0; j < newsZones.length; j++) {
+                        var nz = newsZones[j]
+                        var nr = newsRectForZone(nz, effTopRightPip)
+                        var isFullCand = (nz === "bottom-full" || nz === "top-full")
+                        var nScore = rectOverlapArea(nr, tRect) * 100.0
+                                   + rectOverlapArea(nr, hudRect) * 20.0
+                                   + rectOverlapArea(nr, effPipRect) * 15.0
+                                   + rectCenterDist(nr, prefNR) * 0.05
+                                   + (nz === prefNews ? -15 : 0)
+                                   + (isFullPref && isFullCand ? -8 : 0)
+                        if (nScore < bestNScore) {
+                            bestNScore = nScore
+                            bestNZ = nz
+                        }
+                    }
+                    resolvedNewsPlacement = bestNZ
+                }
+            }
+        }
+    }
+
+    onPreferredPipCornerChanged: resolveAvoidanceZones(true)
+    onPipAvoidTortoiseChanged: resolveAvoidanceZones(true)
+    onActivePipConfigChanged: resolveAvoidanceZones(true)
+    onActiveBreakingNewsPositionChanged: resolveAvoidanceZones(true)
+    onBreakingNewsAvoidTortoiseChanged: resolveAvoidanceZones(true)
+    onBreakingNewsSizeChanged: resolveAvoidanceZones(true)
+    onActiveCameraKeyChanged: resolveAvoidanceZones(true)
+
+    Connections {
+        target: sensors
+        function onHudTelemetryChanged() { window.resolveAvoidanceZones(false) }
+    }
+
+    Timer {
+        id: avoidanceDwellTimer
+        interval: 500
+        repeat: true
+        running: (window.resolvedPipCorner !== window.preferredPipCorner) ||
+                 (window.resolvedNewsPlacement !== window.activeBreakingNewsPosition)
+        onTriggered: window.resolveAvoidanceZones(false)
     }
 
     property var enabledLocalCameraIndices: {
@@ -107,7 +371,7 @@ ApplicationWindow {
     property var activePipConfig: {
         var _rev = go2rtc.pipRevision
         if (!activeCameraKey || activeCameraKey.length === 0) {
-            return { enabled: false, sourceStream: "", corner: "top-right", sizePercent: 24, label: "" }
+            return { enabled: false, sourceStream: "", corner: "top-right", sizePercent: 24, label: "", avoidTortoise: false }
         }
         return go2rtc.pipConfigFor(activeCameraKey)
     }
@@ -756,10 +1020,11 @@ ApplicationWindow {
                 active: window.breakingNewsEnabled && window.breakingNewsHeadline.length > 0
                 newsStyle: window.breakingNewsStyle
                 iconName: window.breakingNewsIcon
+                newsSize: window.breakingNewsSize
                 kicker: window.breakingNewsKicker
                 headline: window.breakingNewsHeadline
                 subline: window.breakingNewsSubline
-                placement: window.activeBreakingNewsPosition
+                placement: window.breakingNewsAvoidTortoise ? window.resolvedNewsPlacement : window.activeBreakingNewsPosition
                 hasTopRightPip: pipOverlay.shouldShow && pipOverlay.corner === "top-right"
             }
 
@@ -768,7 +1033,7 @@ ApplicationWindow {
                 z: 8
                 active: !!(window.activePipConfig && window.activePipConfig.enabled && window.activePipConfig.sourceStream)
                 streamName: (window.activePipConfig && window.activePipConfig.sourceStream) ? window.activePipConfig.sourceStream : ""
-                corner: (window.activePipConfig && window.activePipConfig.corner) ? window.activePipConfig.corner : "top-right"
+                corner: window.pipAvoidTortoise ? window.resolvedPipCorner : window.preferredPipCorner
                 sizePercent: (window.activePipConfig && window.activePipConfig.sizePercent) ? window.activePipConfig.sizePercent : 24
                 label: (window.activePipConfig && window.activePipConfig.label) ? window.activePipConfig.label : ""
             }

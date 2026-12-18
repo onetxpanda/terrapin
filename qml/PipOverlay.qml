@@ -6,7 +6,7 @@ Item {
 
     property string streamName: ""
     property bool active: false
-    property string corner: "top-right"
+    property string corner: "top-right" // top-left | top-center | top-right | mid-left | mid-right | bottom-left | bottom-center | bottom-right
     property int sizePercent: 24
     property string label: ""
 
@@ -40,20 +40,30 @@ Item {
     readonly property int edgeMargin: 32
     readonly property int cardPad: 16
     readonly property int videoRadius: 14
-    readonly property int clampedSize: Math.max(12, Math.min(50, sizePercent))
+    readonly property int clampedSize: Math.max(12, Math.min(60, sizePercent))
     readonly property bool hasHeader: label.length > 0
 
-    width: Math.round((parent ? parent.width : 1920) * (clampedSize / 100.0))
+    readonly property real parentW: parent ? parent.width : 1920
+    readonly property real parentH: parent ? parent.height : 1080
+
+    width: Math.round(parentW * (clampedSize / 100.0))
     readonly property int videoBoxWidth: Math.max(64, width - (cardPad * 2))
     readonly property int videoBoxHeight: Math.round(videoBoxWidth / streamAspect)
     height: card.implicitHeight
 
-    x: (corner === "top-left" || corner === "bottom-left")
-        ? edgeMargin
-        : ((parent ? parent.width : 1920) - width - edgeMargin)
-    y: (corner === "top-left" || corner === "top-right")
-        ? edgeMargin
-        : ((parent ? parent.height : 1080) - height - edgeMargin)
+    x: {
+        if (corner === "top-left" || corner === "mid-left" || corner === "bottom-left") return edgeMargin
+        if (corner === "top-center" || corner === "bottom-center") return Math.round((parentW - width) * 0.5)
+        return Math.round(parentW - width - edgeMargin)
+    }
+    y: {
+        if (corner === "top-left" || corner === "top-center" || corner === "top-right") return edgeMargin
+        if (corner === "mid-left" || corner === "mid-right") return Math.round((parentH - height) * 0.5)
+        return Math.round(parentH - height - edgeMargin)
+    }
+
+    Behavior on x { NumberAnimation { duration: 300; easing.type: Easing.OutCubic } }
+    Behavior on y { NumberAnimation { duration: 300; easing.type: Easing.OutCubic } }
 
     // Soft drop shadow matching PlcCornerHud
     Rectangle {

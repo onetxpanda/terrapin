@@ -122,11 +122,22 @@ static QString sanitizeBnIcon(const QString &s) {
 
 static QString sanitizeBnPosition(const QString &p) {
     const QString v = p.trimmed().toLower();
-    if (v == QStringLiteral("bottom-left") || v == QStringLiteral("bottom-center") ||
-        v == QStringLiteral("bottom-right") || v == QStringLiteral("top-center")) {
+    if (v == QStringLiteral("top-full") || v == QStringLiteral("top-left") ||
+        v == QStringLiteral("top-center") || v == QStringLiteral("top-right") ||
+        v == QStringLiteral("mid-left") || v == QStringLiteral("mid-right") ||
+        v == QStringLiteral("bottom-left") || v == QStringLiteral("bottom-center") ||
+        v == QStringLiteral("bottom-right")) {
         return v;
     }
     return QStringLiteral("bottom-full");
+}
+
+static QString sanitizeBnSize(const QString &s) {
+    const QString v = s.trimmed().toLower();
+    if (v == QStringLiteral("small") || v == QStringLiteral("large")) {
+        return v;
+    }
+    return QStringLiteral("normal");
 }
 
 void Web::loadBreakingNews() {
@@ -134,6 +145,8 @@ void Web::loadBreakingNews() {
     m_bnEnabled = qs.value(QStringLiteral("breakingNews/enabled"), false).toBool();
     m_bnStyle = sanitizeBnStyle(qs.value(QStringLiteral("breakingNews/style"), QStringLiteral("breaking")).toString());
     m_bnIcon = sanitizeBnIcon(qs.value(QStringLiteral("breakingNews/icon"), QStringLiteral("hibiscus")).toString());
+    m_bnSize = sanitizeBnSize(qs.value(QStringLiteral("breakingNews/size"), QStringLiteral("normal")).toString());
+    m_bnAvoidTortoise = qs.value(QStringLiteral("breakingNews/avoidTortoise"), false).toBool();
     m_bnKicker = qs.value(QStringLiteral("breakingNews/kicker"), QStringLiteral("BREAKING NEWS")).toString().trimmed();
     m_bnHeadline = qs.value(QStringLiteral("breakingNews/headline"), QString()).toString().trimmed();
     m_bnSubline = qs.value(QStringLiteral("breakingNews/subline"), QString()).toString().trimmed();
@@ -148,8 +161,12 @@ void Web::loadBreakingNews() {
         if (doc.isObject()) {
             const QJsonObject obj = doc.object();
             for (auto it = obj.constBegin(); it != obj.constEnd(); ++it) {
-                if (!it.key().isEmpty() && it.value().isString()) {
-                    m_bnCameraPositions.insert(it.key(), sanitizeBnPosition(it.value().toString()));
+                if (!it.key().isEmpty()) {
+                    if (it.value().isString()) {
+                        m_bnCameraPositions.insert(it.key(), sanitizeBnPosition(it.value().toString()));
+                    } else if (it.value().isObject()) {
+                        m_bnCameraPositions.insert(it.key(), sanitizeBnPosition(it.value().toObject().value(QStringLiteral("mode")).toString()));
+                    }
                 }
             }
         }
@@ -220,6 +237,8 @@ void Web::saveBreakingNews() const {
     qs.setValue(QStringLiteral("breakingNews/enabled"), m_bnEnabled);
     qs.setValue(QStringLiteral("breakingNews/style"), m_bnStyle);
     qs.setValue(QStringLiteral("breakingNews/icon"), m_bnIcon);
+    qs.setValue(QStringLiteral("breakingNews/size"), m_bnSize);
+    qs.setValue(QStringLiteral("breakingNews/avoidTortoise"), m_bnAvoidTortoise);
     qs.setValue(QStringLiteral("breakingNews/kicker"), m_bnKicker);
     qs.setValue(QStringLiteral("breakingNews/headline"), m_bnHeadline);
     qs.setValue(QStringLiteral("breakingNews/subline"), m_bnSubline);
@@ -247,16 +266,20 @@ void Web::applyBreakingNewsToQml() {
     if (!m_window) {
         return;
     }
+    QVariantMap cfg;
+    cfg.insert(QStringLiteral("enabled"), m_bnEnabled);
+    cfg.insert(QStringLiteral("style"), m_bnStyle);
+    cfg.insert(QStringLiteral("icon"), m_bnIcon);
+    cfg.insert(QStringLiteral("size"), m_bnSize);
+    cfg.insert(QStringLiteral("avoidTortoise"), m_bnAvoidTortoise);
+    cfg.insert(QStringLiteral("kicker"), m_bnKicker);
+    cfg.insert(QStringLiteral("headline"), m_bnHeadline);
+    cfg.insert(QStringLiteral("subline"), m_bnSubline);
+    cfg.insert(QStringLiteral("defaultPosition"), m_bnDefaultPosition);
+    cfg.insert(QStringLiteral("cameraPositions"), m_bnCameraPositions);
+    cfg.insert(QStringLiteral("expiresAtMs"), static_cast<double>(m_bnExpiresAtEpochMs));
     QMetaObject::invokeMethod(m_window, "applyBreakingNews", Qt::DirectConnection,
-                              Q_ARG(QVariant, m_bnEnabled),
-                              Q_ARG(QVariant, m_bnStyle),
-                              Q_ARG(QVariant, m_bnIcon),
-                              Q_ARG(QVariant, m_bnKicker),
-                              Q_ARG(QVariant, m_bnHeadline),
-                              Q_ARG(QVariant, m_bnSubline),
-                              Q_ARG(QVariant, m_bnDefaultPosition),
-                              Q_ARG(QVariant, m_bnCameraPositions),
-                              Q_ARG(QVariant, static_cast<double>(m_bnExpiresAtEpochMs)));
+                              Q_ARG(QVariant, QVariant::fromValue(cfg)));
 }
 
 void Web::checkBreakingNewsExpiry() {
@@ -278,6 +301,8 @@ QJsonObject Web::buildBreakingNewsJson() const {
     bn.insert("enabled", m_bnEnabled);
     bn.insert("style", m_bnStyle);
     bn.insert("icon", m_bnIcon);
+    bn.insert("size", m_bnSize);
+    bn.insert("avoidTortoise", m_bnAvoidTortoise);
     bn.insert("kicker", m_bnKicker);
     bn.insert("headline", m_bnHeadline);
     bn.insert("subline", m_bnSubline);
@@ -333,6 +358,9 @@ void Web::refreshStateCache() {
             o.insert("pipEnabled", pipOn);
             o.insert("pipSummary", pip.value("summary").toString());
             o.insert("pipSource", pip.value("sourceStream").toString());
+            o.insert("pipCorner", pip.value("corner").toString());
+            o.insert("pipSizePercent", pip.value("sizePercent").toInt());
+            o.insert("pipAvoidTortoise", pip.value("avoidTortoise").toBool());
         }
         arr.append(o);
     }
@@ -1174,6 +1202,14 @@ void Web::serve() {
             }
             if (obj.contains("icon")) {
                 m_bnIcon = sanitizeBnIcon(obj.value("icon").toString());
+                dirty = true;
+            }
+            if (obj.contains("size")) {
+                m_bnSize = sanitizeBnSize(obj.value("size").toString());
+                dirty = true;
+            }
+            if (obj.contains("avoidTortoise")) {
+                m_bnAvoidTortoise = obj.value("avoidTortoise").toBool();
                 dirty = true;
             }
             if (obj.contains("kicker")) {

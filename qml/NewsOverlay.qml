@@ -7,13 +7,17 @@ Item {
     property bool active: false
     property string newsStyle: "breaking" // "breaking" | "glass" | "alert" | "classic" | "occasion"
     property string iconName: "hibiscus" // "clover" | "lettuce" | "cactus" | "hibiscus" | "tortoise" | "sun" | "bath" | "moon" | "strawberry"
+    property string newsSize: "normal" // "small" | "normal" | "large"
     property string kicker: "BREAKING NEWS"
     property string headline: ""
     property string subline: ""
-    property string placement: "bottom-full" // "bottom-full" | "bottom-left" | "bottom-center" | "bottom-right" | "top-center"
+    property string placement: "bottom-full" // top-full | top-left | top-center | top-right | mid-left | mid-right | bottom-left | bottom-center | bottom-right | bottom-full
     property bool hasTopRightPip: false
 
-    readonly property bool isTopCompact: placement === "top-center"
+    readonly property real sizeFactor: newsSize === "small" ? 0.80 : (newsSize === "large" ? 1.22 : 1.0)
+    function sz(px) { return Math.max(10, Math.round(px * sizeFactor)) }
+
+    readonly property bool isTopCompact: placement === "top-center" || placement === "mid-left" || placement === "mid-right" || width < 820
     readonly property string resolvedKicker: {
         var k = (kicker || "").trim()
         if (k.length > 0) return k.toUpperCase()
@@ -43,18 +47,25 @@ Item {
     }
 
     readonly property real targetWidth: {
-        if (placement === "bottom-full") {
-            return Math.max(400, parentW - edgeMargin * 2)
+        var maxFull = Math.max(400, parentW - edgeMargin * 2)
+        if (placement === "bottom-full" || placement === "top-full") {
+            return maxFull
         }
         if (placement === "top-center") {
             var rightPad = hasTopRightPip ? 521 : edgeMargin
             return Math.max(420, parentW - 605 - rightPad)
         }
-        if (placement === "bottom-center") {
-            return Math.min(1280, Math.max(760, naturalWidth))
+        if (placement === "mid-left" || placement === "mid-right") {
+            return Math.min(maxFull, Math.min(Math.round(820 * sizeFactor), Math.max(Math.round(520 * sizeFactor), naturalWidth)))
         }
-        // bottom-left / bottom-right
-        return Math.min(1020, Math.max(680, naturalWidth))
+        if (placement === "bottom-center") {
+            return Math.min(maxFull, Math.min(Math.round(1280 * sizeFactor), Math.max(Math.round(740 * sizeFactor), naturalWidth)))
+        }
+        if (placement === "top-right") {
+            return Math.min(maxFull, Math.min(Math.round(960 * sizeFactor), Math.max(Math.round(600 * sizeFactor), naturalWidth)))
+        }
+        // top-left / bottom-left / bottom-right
+        return Math.min(maxFull, Math.min(Math.round(1020 * sizeFactor), Math.max(Math.round(660 * sizeFactor), naturalWidth)))
     }
 
     readonly property real targetHeight: {
@@ -69,18 +80,32 @@ Item {
     height: Math.round(targetHeight)
 
     x: {
-        if (placement === "bottom-full" || placement === "bottom-left") return edgeMargin
-        if (placement === "bottom-right") return Math.round(parentW - width - edgeMargin)
-        if (placement === "top-center") return 605
+        if (placement === "bottom-full" || placement === "top-full" ||
+            placement === "top-left" || placement === "mid-left" || placement === "bottom-left") {
+            return edgeMargin
+        }
+        if (placement === "top-right" || placement === "mid-right" || placement === "bottom-right") {
+            return Math.round(parentW - width - edgeMargin)
+        }
+        if (placement === "top-center") {
+            return 605
+        }
         return Math.round((parentW - width) * 0.5)
     }
-    y: placement === "top-center"
-        ? edgeMargin
-        : Math.round(parentH - height - edgeMargin)
+    y: {
+        if (placement === "top-full" || placement === "top-left" ||
+            placement === "top-center" || placement === "top-right") {
+            return edgeMargin
+        }
+        if (placement === "mid-left" || placement === "mid-right") {
+            return Math.round((parentH - height) * 0.5)
+        }
+        return Math.round(parentH - height - edgeMargin)
+    }
 
-    Behavior on x { NumberAnimation { duration: 260; easing.type: Easing.OutCubic } }
-    Behavior on y { NumberAnimation { duration: 260; easing.type: Easing.OutCubic } }
-    Behavior on width { NumberAnimation { duration: 260; easing.type: Easing.OutCubic } }
+    Behavior on x { NumberAnimation { duration: 300; easing.type: Easing.OutCubic } }
+    Behavior on y { NumberAnimation { duration: 300; easing.type: Easing.OutCubic } }
+    Behavior on width { NumberAnimation { duration: 300; easing.type: Easing.OutCubic } }
 
     // ── STYLE 1: BREAKING NEWS (Crimson Broadcast Glass) ─────────────────────
     Item {
@@ -162,7 +187,7 @@ Item {
                         Text {
                             text: newsRoot.resolvedKicker
                             color: "#FFFFFF"
-                            font.pixelSize: newsRoot.isTopCompact ? 16 : 21
+                            font.pixelSize: newsRoot.sz(newsRoot.isTopCompact ? 16 : 21)
                             font.weight: Font.Black
                             font.letterSpacing: 1.8
                             elide: Text.ElideRight
@@ -173,7 +198,7 @@ Item {
 
                 Item {
                     Layout.fillWidth: true
-                    implicitHeight: breakingBodyCol.implicitHeight + (newsRoot.isTopCompact ? 22 : 34)
+                    implicitHeight: breakingBodyCol.implicitHeight + newsRoot.sz(newsRoot.isTopCompact ? 22 : 34)
                     Layout.preferredHeight: implicitHeight
 
                     Rectangle {
@@ -201,7 +226,7 @@ Item {
                             Layout.fillWidth: true
                             text: newsRoot.headline
                             color: "#FFFFFF"
-                            font.pixelSize: newsRoot.isTopCompact ? 28 : 40
+                            font.pixelSize: newsRoot.sz(newsRoot.isTopCompact ? 28 : 40)
                             font.weight: Font.ExtraBold
                             font.letterSpacing: -0.4
                             elide: Text.ElideRight
@@ -212,7 +237,7 @@ Item {
                             Layout.fillWidth: true
                             text: newsRoot.subline
                             color: "#CBD5E1"
-                            font.pixelSize: newsRoot.isTopCompact ? 18 : 22
+                            font.pixelSize: newsRoot.sz(newsRoot.isTopCompact ? 18 : 22)
                             font.weight: Font.Medium
                             elide: Text.ElideRight
                         }
@@ -249,7 +274,7 @@ Item {
             id: glassCard
             width: parent.width
             implicitWidth: glassRow.implicitWidth + 52
-            implicitHeight: Math.max(glassRow.implicitHeight + (newsRoot.isTopCompact ? 26 : 36), newsRoot.isTopCompact ? 76 : 96)
+            implicitHeight: Math.max(glassRow.implicitHeight + newsRoot.sz(newsRoot.isTopCompact ? 26 : 36), newsRoot.sz(newsRoot.isTopCompact ? 76 : 96))
             height: implicitHeight
             radius: 22
             color: "#C70B0F17"
@@ -270,8 +295,8 @@ Item {
                     color: "#294CD4A4"
                     border.color: "#734CD4A4"
                     border.width: 2
-                    implicitWidth: glassKickerTxt.implicitWidth + (newsRoot.isTopCompact ? 22 : 32)
-                    implicitHeight: glassKickerTxt.implicitHeight + (newsRoot.isTopCompact ? 12 : 16)
+                    implicitWidth: glassKickerTxt.implicitWidth + newsRoot.sz(newsRoot.isTopCompact ? 22 : 32)
+                    implicitHeight: glassKickerTxt.implicitHeight + newsRoot.sz(newsRoot.isTopCompact ? 12 : 16)
                     Layout.alignment: Qt.AlignVCenter
 
                     Text {
@@ -279,7 +304,7 @@ Item {
                         anchors.centerIn: parent
                         text: newsRoot.resolvedKicker
                         color: "#6EE7B7"
-                        font.pixelSize: newsRoot.isTopCompact ? 15 : 19
+                        font.pixelSize: newsRoot.sz(newsRoot.isTopCompact ? 15 : 19)
                         font.weight: Font.ExtraBold
                         font.letterSpacing: 1.1
                     }
@@ -293,7 +318,7 @@ Item {
                         Layout.fillWidth: true
                         text: newsRoot.headline
                         color: "#FFFFFF"
-                        font.pixelSize: newsRoot.isTopCompact ? 27 : 36
+                        font.pixelSize: newsRoot.sz(newsRoot.isTopCompact ? 27 : 36)
                         font.weight: Font.Bold
                         elide: Text.ElideRight
                     }
@@ -303,7 +328,7 @@ Item {
                         Layout.fillWidth: true
                         text: newsRoot.subline
                         color: "#CBD5E1"
-                        font.pixelSize: newsRoot.isTopCompact ? 17 : 21
+                        font.pixelSize: newsRoot.sz(newsRoot.isTopCompact ? 17 : 21)
                         elide: Text.ElideRight
                     }
                 }
@@ -372,14 +397,14 @@ Item {
                         Text {
                             text: "▲"
                             color: "#FCD34D"
-                            font.pixelSize: newsRoot.isTopCompact ? 15 : 19
+                            font.pixelSize: newsRoot.sz(newsRoot.isTopCompact ? 15 : 19)
                             font.weight: Font.Bold
                         }
 
                         Text {
                             text: newsRoot.resolvedKicker
                             color: "#FCD34D"
-                            font.pixelSize: newsRoot.isTopCompact ? 16 : 20
+                            font.pixelSize: newsRoot.sz(newsRoot.isTopCompact ? 16 : 20)
                             font.weight: Font.ExtraBold
                             font.letterSpacing: 1.4
                             elide: Text.ElideRight
@@ -398,7 +423,7 @@ Item {
 
                 Item {
                     Layout.fillWidth: true
-                    implicitHeight: alertBodyCol.implicitHeight + (newsRoot.isTopCompact ? 22 : 34)
+                    implicitHeight: alertBodyCol.implicitHeight + newsRoot.sz(newsRoot.isTopCompact ? 22 : 34)
                     Layout.preferredHeight: implicitHeight
 
                     ColumnLayout {
@@ -414,7 +439,7 @@ Item {
                             Layout.fillWidth: true
                             text: newsRoot.headline
                             color: "#FFFFFF"
-                            font.pixelSize: newsRoot.isTopCompact ? 27 : 38
+                            font.pixelSize: newsRoot.sz(newsRoot.isTopCompact ? 27 : 38)
                             font.weight: Font.ExtraBold
                             elide: Text.ElideRight
                         }
@@ -424,7 +449,7 @@ Item {
                             Layout.fillWidth: true
                             text: newsRoot.subline
                             color: "#CBD5E1"
-                            font.pixelSize: newsRoot.isTopCompact ? 18 : 22
+                            font.pixelSize: newsRoot.sz(newsRoot.isTopCompact ? 18 : 22)
                             elide: Text.ElideRight
                         }
                     }
@@ -473,17 +498,17 @@ Item {
                 anchors.centerIn: parent
                 text: newsRoot.resolvedKicker
                 color: "#FFFFFF"
-                font.pixelSize: newsRoot.isTopCompact ? 18 : 24
+                font.pixelSize: newsRoot.sz(newsRoot.isTopCompact ? 18 : 24)
                 font.weight: Font.Black
                 font.letterSpacing: 1.4
             }
         }
 
-        // Main light-slate chyron bar with dark clock box on left
+        // Main light-slate chyron bar
         Item {
             Layout.fillWidth: true
             implicitWidth: classicRow.implicitWidth
-            implicitHeight: Math.max(classicTextCol.implicitHeight + (newsRoot.isTopCompact ? 22 : 28), newsRoot.isTopCompact ? 62 : 78)
+            implicitHeight: Math.max(classicTextCol.implicitHeight + newsRoot.sz(newsRoot.isTopCompact ? 22 : 28), newsRoot.sz(newsRoot.isTopCompact ? 62 : 78))
             Layout.preferredHeight: implicitHeight
 
             Rectangle {
@@ -532,7 +557,7 @@ Item {
                                 Layout.fillWidth: true
                                 text: newsRoot.headline
                                 color: "#0F172A"
-                                font.pixelSize: newsRoot.isTopCompact ? 28 : 40
+                                font.pixelSize: newsRoot.sz(newsRoot.isTopCompact ? 28 : 40)
                                 font.weight: Font.Black
                                 elide: Text.ElideRight
                             }
@@ -542,7 +567,7 @@ Item {
                                 Layout.fillWidth: true
                                 text: newsRoot.subline
                                 color: "#475569"
-                                font.pixelSize: newsRoot.isTopCompact ? 17 : 21
+                                font.pixelSize: newsRoot.sz(newsRoot.isTopCompact ? 17 : 21)
                                 font.weight: Font.DemiBold
                                 elide: Text.ElideRight
                             }
@@ -571,7 +596,7 @@ Item {
             id: occasionCard
             width: parent.width
             implicitWidth: occasionRow.implicitWidth + 52
-            implicitHeight: Math.max(occasionRow.implicitHeight + (newsRoot.isTopCompact ? 24 : 34), newsRoot.isTopCompact ? 80 : 108)
+            implicitHeight: Math.max(occasionRow.implicitHeight + newsRoot.sz(newsRoot.isTopCompact ? 24 : 34), newsRoot.sz(newsRoot.isTopCompact ? 80 : 108))
             height: implicitHeight
             radius: 22
             color: "#C70B0F17"
@@ -588,10 +613,10 @@ Item {
                 spacing: 20
 
                 Rectangle {
-                    readonly property int boxSize: newsRoot.isTopCompact ? 56 : 74
+                    readonly property int boxSize: newsRoot.sz(newsRoot.isTopCompact ? 56 : 74)
                     implicitWidth: boxSize
                     implicitHeight: boxSize
-                    radius: newsRoot.isTopCompact ? 14 : 18
+                    radius: newsRoot.sz(newsRoot.isTopCompact ? 14 : 18)
                     color: Qt.rgba(occIcon.accentColor.r, occIcon.accentColor.g, occIcon.accentColor.b, 0.16)
                     border.color: Qt.rgba(occIcon.accentColor.r, occIcon.accentColor.g, occIcon.accentColor.b, 0.44)
                     border.width: 2
@@ -600,7 +625,7 @@ Item {
                     OccasionIcon {
                         id: occIcon
                         anchors.centerIn: parent
-                        width: newsRoot.isTopCompact ? 42 : 56
+                        width: newsRoot.sz(newsRoot.isTopCompact ? 42 : 56)
                         height: width
                         iconName: newsRoot.iconName
                     }
@@ -615,7 +640,7 @@ Item {
                         Layout.fillWidth: true
                         text: (newsRoot.kicker || "").trim().toUpperCase()
                         color: occIcon.accentColor
-                        font.pixelSize: newsRoot.isTopCompact ? 14 : 17
+                        font.pixelSize: newsRoot.sz(newsRoot.isTopCompact ? 14 : 17)
                         font.weight: Font.ExtraBold
                         font.letterSpacing: 1.5
                         elide: Text.ElideRight
@@ -625,7 +650,7 @@ Item {
                         Layout.fillWidth: true
                         text: newsRoot.headline
                         color: "#FFFFFF"
-                        font.pixelSize: newsRoot.isTopCompact ? 26 : 36
+                        font.pixelSize: newsRoot.sz(newsRoot.isTopCompact ? 26 : 36)
                         font.weight: Font.Bold
                         elide: Text.ElideRight
                     }
@@ -635,7 +660,7 @@ Item {
                         Layout.fillWidth: true
                         text: newsRoot.subline
                         color: "#CBD5E1"
-                        font.pixelSize: newsRoot.isTopCompact ? 17 : 21
+                        font.pixelSize: newsRoot.sz(newsRoot.isTopCompact ? 17 : 21)
                         elide: Text.ElideRight
                     }
                 }

@@ -121,7 +121,9 @@
     showStreamKey: false,
 
     maskModal: null,         // { cameraKey, title, enabled, inverted, zones: [], selectedIdx: -1 }
-    pipModal: null,          // { cameraKey, title, enabled, sourceStream, corner, sizePercent, label, allStreams: [] }
+    pipModal: null,          // { cameraKey, title, enabled, avoidTortoise, sourceStream, corner, sizePercent, label, allStreams: [] }
+    bnPreview: false,
+    bnPosDraftByCam: {},
     toast: null,
     toastTimer: null,
   };
@@ -320,10 +322,26 @@
 
   // ── Cameras Tab (ha-rtsp-switcher layout + Terrapin mask access) ───────────
   function renderCamerasTab() {
+    const bnGridCells = [
+      { id: 'top-left', label: 'TL', title: 'Top Left' },
+      { id: 'top-center', label: 'TC', title: 'Top Center' },
+      { id: 'top-right', label: 'TR', title: 'Top Right' },
+      { id: 'mid-left', label: 'ML', title: 'Middle Left' },
+      null,
+      { id: 'mid-right', label: 'MR', title: 'Middle Right' },
+      { id: 'bottom-left', label: 'BL', title: 'Bottom Left' },
+      { id: 'bottom-center', label: 'BC', title: 'Bottom Center' },
+      { id: 'bottom-right', label: 'BR', title: 'Bottom Right' },
+    ];
+
     elContent.innerHTML = `
       <div class="page-wrap">
         <div class="snapshot-outer" id="previewStage">
           <img id="previewImg" alt="" style="display:${state.screenLoaded ? 'block' : 'none'};" ${state.lastScreenUrl ? `src="${state.lastScreenUrl}"` : ''}>
+          <div class="draft-stage-layer" id="bnDraftLayer" style="${EMBED ? 'display:none;' : ''}">
+            <div class="draft-pill-badge" id="bnDraftBadge" style="display:none;">Draft Preview · Not Live</div>
+            <div class="draft-canvas-1080" id="bnDraftCanvas"></div>
+          </div>
           <div id="previewWaiting" class="snapshot-loading waiting" style="display:${state.screenLoaded ? 'none' : 'flex'};">
             <div class="snapshot-spinner"></div>
             <span id="previewWaitingText">Waiting for video…</span>
@@ -342,7 +360,10 @@
               <span>Newscast Banner</span>
               <span class="bn-badge" id="bnBadge">OFF</span>
             </div>
-            <button type="button" class="btn btn-ghost btn-small" id="btnBnQuickHide" style="display:none;">Hide</button>
+            <div class="bn-head-actions">
+              <button type="button" class="btn btn-ghost btn-small${state.bnPreview ? ' btn-preview-on' : ''}" id="btnBnPreview" title="Preview draft overlay on the video stage without going live">${state.bnPreview ? 'Preview: ON' : 'Preview'}</button>
+              <button type="button" class="btn btn-ghost btn-small" id="btnBnQuickHide" style="display:none;">Hide</button>
+            </div>
           </div>
 
           <div class="bn-row">
@@ -353,56 +374,79 @@
           </div>
 
           <div class="bn-grid-2">
-            <div class="bn-field">
-              <label for="selBnStyle">Broadcast Style</label>
-              <select id="selBnStyle">
-                <option value="breaking">Breaking News (Crimson Glass)</option>
-                <option value="occasion">Icon Card (Nature / Tortoise)</option>
-                <option value="glass">Live Update (Variant-A Glass)</option>
-                <option value="alert">Special Alert (Amber Glass)</option>
-                <option value="classic">Classic TV Chyron (Vector)</option>
-              </select>
-            </div>
-            <div class="bn-field">
-              <label for="selBnPosition" id="lblBnPosition">Placement (Active Camera)</label>
-              <select id="selBnPosition">
-                <option value="bottom-full">Bottom Full-Width</option>
-                <option value="bottom-left">Bottom Left</option>
-                <option value="bottom-center">Bottom Center</option>
-                <option value="bottom-right">Bottom Right</option>
-                <option value="top-center">Top Center</option>
-              </select>
-            </div>
-          </div>
+            <div style="display:flex;flex-direction:column;gap:10px;min-width:0;">
+              <div class="bn-field">
+                <label for="selBnStyle">Broadcast Style</label>
+                <select id="selBnStyle">
+                  <option value="breaking">Breaking News (Crimson Glass)</option>
+                  <option value="occasion">Icon Card (Nature / Tortoise)</option>
+                  <option value="glass">Live Update (Variant-A Glass)</option>
+                  <option value="alert">Special Alert (Amber Glass)</option>
+                  <option value="classic">Classic TV Chyron (Vector)</option>
+                </select>
+              </div>
 
-          <div class="bn-field" id="wrapBnIcon" style="display:none;margin-bottom:10px;">
-            <label for="selBnIcon">Card Icon</label>
-            <select id="selBnIcon">
-              <option value="hibiscus">🌺 Hibiscus Flower</option>
-              <option value="clover">🍀 Clover Leaf</option>
-              <option value="lettuce">🥬 Lettuce / Greens</option>
-              <option value="cactus">🌵 Cactus</option>
-              <option value="tortoise">🐢 Tortoise</option>
-              <option value="strawberry">🍓 Strawberry Treat</option>
-              <option value="sun">☀️ Sun / Basking</option>
-              <option value="bath">💧 Bath / Soak</option>
-              <option value="moon">🌙 Moon / Nap</option>
-            </select>
-          </div>
+              <div class="bn-field" id="wrapBnIcon" style="display:none;">
+                <label for="selBnIcon">Card Icon</label>
+                <select id="selBnIcon">
+                  <option value="hibiscus">Hibiscus Flower</option>
+                  <option value="clover">Clover Leaf</option>
+                  <option value="lettuce">Lettuce / Greens</option>
+                  <option value="cactus">Cactus</option>
+                  <option value="tortoise">Tortoise</option>
+                  <option value="strawberry">Strawberry Treat</option>
+                  <option value="sun">Sun / Basking</option>
+                  <option value="bath">Bath / Soak</option>
+                  <option value="moon">Moon / Nap</option>
+                </select>
+              </div>
 
-          <div class="bn-grid-2">
-            <div class="bn-field">
-              <label for="inBnKicker">Tag / Kicker</label>
-              <input id="inBnKicker" type="text" placeholder="BREAKING NEWS" autocomplete="off">
+              <div class="bn-field">
+                <label>Banner Size</label>
+                <div class="size-seg-3" id="bnSizeSeg">
+                  <button type="button" class="zone-btn" data-bn-size="small">Small</button>
+                  <button type="button" class="zone-btn active" data-bn-size="normal">Medium</button>
+                  <button type="button" class="zone-btn" data-bn-size="large">Large</button>
+                </div>
+              </div>
+
+              <div class="bn-field">
+                <label for="inBnKicker">Tag / Kicker</label>
+                <input id="inBnKicker" type="text" placeholder="BREAKING NEWS" autocomplete="off">
+              </div>
             </div>
-            <div class="bn-field">
-              <label for="inBnSubline">Subline (optional)</label>
-              <input id="inBnSubline" type="text" placeholder="Optional detail line…" autocomplete="off">
+
+            <div style="display:flex;flex-direction:column;gap:10px;min-width:0;">
+              <div class="bn-field">
+                <label id="lblBnPosition">Placement (Active Camera)</label>
+                <div class="zone-picker" id="bnZonePicker">
+                  <button type="button" class="zone-btn zone-bar" data-bn-zone="top-full" title="Top Full-Width">Top Full-Width</button>
+                  <div class="zone-grid">
+                    ${bnGridCells.map(c => c
+                      ? `<button type="button" class="zone-btn" data-bn-zone="${c.id}" title="${c.title}">${c.label}</button>`
+                      : `<div class="zone-center" aria-hidden="true">•</div>`
+                    ).join('')}
+                  </div>
+                  <button type="button" class="zone-btn zone-bar" data-bn-zone="bottom-full" title="Bottom Full-Width">Bottom Full-Width</button>
+                </div>
+              </div>
+
+              <label class="toggle-row" style="margin:0;padding:8px 10px;border-radius:9px;background:var(--surface2);border:1px solid var(--border);">
+                <span>
+                  <span style="font-size:12px;font-weight:600;display:block;">Auto-move away from tortoise</span>
+                  <span style="font-size:11px;color:var(--muted);">Shifts to a clear zone if Pickle is underneath</span>
+                </span>
+                <span class="toggle"><input type="checkbox" id="chkBnAvoid"><span class="toggle-slider"></span></span>
+              </label>
             </div>
           </div>
 
           <div class="bn-row">
             <input id="inBnHeadline" type="text" placeholder="Type a custom headline…" autocomplete="off">
+          </div>
+
+          <div class="bn-row">
+            <input id="inBnSubline" type="text" placeholder="Optional subline / detail…" autocomplete="off">
           </div>
 
           <div class="bn-footer">
@@ -430,6 +474,7 @@
     updateCameraListDom();
     updateBreakingNewsDom(true);
     updatePreviewOverlayDom();
+    requestAnimationFrame(updateBreakingNewsPreview);
   }
 
   const BN_DEFAULT_KICKERS = {
@@ -452,6 +497,63 @@
     moon: 'NAP TIME',
   };
 
+  const OCCASION_ICONS = {
+    hibiscus: {
+      color: '#FB7185',
+      bg: 'rgba(251,113,133,0.16)',
+      border: 'rgba(251,113,133,0.44)',
+      svg: '<svg viewBox="-32 -32 64 64"><g fill="#FB7185"><ellipse cx="0" cy="-14" rx="9" ry="13"/><ellipse cx="13" cy="-4" rx="9" ry="13" transform="rotate(72 13 -4)"/><ellipse cx="8" cy="12" rx="9" ry="13" transform="rotate(144 8 12)"/><ellipse cx="-8" cy="12" rx="9" ry="13" transform="rotate(216 -8 12)"/><ellipse cx="-13" cy="-4" rx="9" ry="13" transform="rotate(288 -13 -4)"/></g><circle cx="0" cy="0" r="6" fill="#BE123C"/><line x1="0" y1="0" x2="10" y2="-13" stroke="#FDE047" stroke-width="2.6" stroke-linecap="round"/><circle cx="11" cy="-14" r="3" fill="#FEF08A"/></svg>',
+    },
+    clover: {
+      color: '#4ADE80',
+      bg: 'rgba(74,222,128,0.16)',
+      border: 'rgba(74,222,128,0.44)',
+      svg: '<svg viewBox="-32 -32 64 64"><path d="M0 4 Q3 18 12 26" fill="none" stroke="#22C55E" stroke-width="3.6" stroke-linecap="round"/><g><path d="M0 0 C-11 -6 -13 -21 -2 -22 C0 -18 0 -18 2 -22 C13 -21 11 -6 0 0Z" fill="#4ADE80" transform="rotate(-135)"/><path d="M0 0 C-11 -6 -13 -21 -2 -22 C0 -18 0 -18 2 -22 C13 -21 11 -6 0 0Z" fill="#22C55E" transform="rotate(-45)"/><path d="M0 0 C-11 -6 -13 -21 -2 -22 C0 -18 0 -18 2 -22 C13 -21 11 -6 0 0Z" fill="#4ADE80" transform="rotate(45)"/><path d="M0 0 C-11 -6 -13 -21 -2 -22 C0 -18 0 -18 2 -22 C13 -21 11 -6 0 0Z" fill="#22C55E" transform="rotate(135)"/></g><circle cx="0" cy="0" r="3.2" fill="#BBF7D0"/></svg>',
+    },
+    lettuce: {
+      color: '#86EFAC',
+      bg: 'rgba(134,239,172,0.16)',
+      border: 'rgba(134,239,172,0.44)',
+      svg: '<svg viewBox="-32 -32 64 64"><path d="M-4 22 C-24 14 -27 -8 -14 -19 C-8 -25 2 -20 4 -10 C6 4 2 16 -4 22Z" fill="#22C55E"/><path d="M4 22 C24 14 27 -6 15 -18 C8 -25 -2 -18 -4 -8 C-6 4 -2 16 4 22Z" fill="#4ADE80"/><path d="M0 24 C-14 16 -14 -14 0 -24 C14 -14 14 16 0 24Z" fill="#86EFAC"/><path d="M0 22 L0 -14" stroke="#ECFDF5" stroke-width="2.6" stroke-linecap="round"/></svg>',
+    },
+    cactus: {
+      color: '#34D399',
+      bg: 'rgba(52,211,153,0.16)',
+      border: 'rgba(52,211,153,0.44)',
+      svg: '<svg viewBox="-32 -32 64 64"><rect x="-6.5" y="-22" width="13" height="46" rx="6.5" fill="#10B981"/><path d="M-6 2 L-16 2 Q-20 2 -20 -3 L-20 -11" fill="none" stroke="#34D399" stroke-width="7.5" stroke-linecap="round"/><path d="M6 -3 L16 -3 Q20 -3 20 -8 L20 -16" fill="none" stroke="#34D399" stroke-width="7.5" stroke-linecap="round"/><circle cx="0" cy="-23" r="4" fill="#FB7185"/></svg>',
+    },
+    tortoise: {
+      color: '#FBBF24',
+      bg: 'rgba(251,191,36,0.16)',
+      border: 'rgba(251,191,36,0.44)',
+      svg: '<svg viewBox="-32 -32 64 64"><ellipse cx="-12" cy="14" rx="5" ry="6" fill="#65A30D"/><ellipse cx="10" cy="14" rx="5" ry="6" fill="#65A30D"/><circle cx="21" cy="3" r="7" fill="#84CC16"/><circle cx="23.5" cy="1" r="1.6" fill="#0F172A"/><path d="M-20 10 C-20 -16 14 -16 14 10 Z" fill="#D97706"/><path d="M-14 10 C-14 -9 8 -9 8 10 Z" fill="#FBBF24"/><rect x="-22" y="8" width="38" height="5" rx="2.5" fill="#92400E"/></svg>',
+    },
+    strawberry: {
+      color: '#F87171',
+      bg: 'rgba(248,113,113,0.16)',
+      border: 'rgba(248,113,113,0.44)',
+      svg: '<svg viewBox="-32 -32 64 64"><path d="M0 24 C-18 14 -21 -8 -10 -14 C-4 -17 4 -17 10 -14 C21 -8 18 14 0 24Z" fill="#EF4444"/><path d="M-12 -14 L0 -10 L12 -14 L6 -21 L0 -16 L-6 -21 Z" fill="#22C55E"/><g fill="#FEF08A"><circle cx="-6" cy="-4" r="1.6"/><circle cx="6" cy="-4" r="1.6"/><circle cx="0" cy="3" r="1.6"/><circle cx="-7" cy="8" r="1.6"/><circle cx="7" cy="8" r="1.6"/><circle cx="0" cy="14" r="1.6"/></g></svg>',
+    },
+    sun: {
+      color: '#FCD34D',
+      bg: 'rgba(252,211,77,0.16)',
+      border: 'rgba(252,211,77,0.44)',
+      svg: '<svg viewBox="-32 -32 64 64"><g stroke="#FBBF24" stroke-width="3.4" stroke-linecap="round"><line x1="0" y1="-25" x2="0" y2="-19"/><line x1="0" y1="19" x2="0" y2="25"/><line x1="-25" y1="0" x2="-19" y2="0"/><line x1="19" y1="0" x2="25" y2="0"/><line x1="-18" y1="-18" x2="-13.5" y2="-13.5"/><line x1="13.5" y1="13.5" x2="18" y2="18"/><line x1="18" y1="-18" x2="13.5" y2="-13.5"/><line x1="-13.5" y1="13.5" x2="-18" y2="18"/></g><circle cx="0" cy="0" r="13" fill="#FCD34D"/></svg>',
+    },
+    bath: {
+      color: '#38BDF8',
+      bg: 'rgba(56,189,248,0.16)',
+      border: 'rgba(56,189,248,0.44)',
+      svg: '<svg viewBox="-32 -32 64 64"><path d="M0 -24 C14 -4 18 4 18 11 C18 20 10 25 0 25 C-10 25 -18 20 -18 11 C-18 4 -14 -4 0 -24Z" fill="#38BDF8"/><path d="M-7 10 C-7 15 -3 18 2 18" fill="none" stroke="#E0F2FE" stroke-width="3" stroke-linecap="round"/></svg>',
+    },
+    moon: {
+      color: '#A5B4FC',
+      bg: 'rgba(165,180,252,0.16)',
+      border: 'rgba(165,180,252,0.44)',
+      svg: '<svg viewBox="-32 -32 64 64"><path d="M8 -20 C-8 -20 -20 -8 -20 6 C-20 18 -8 24 6 22 C13 21 18 17 21 12 C12 14 2 8 1 -2 C0 -10 4 -16 8 -20Z" fill="#A5B4FC"/><circle cx="14" cy="-12" r="2.6" fill="#E0E7FF"/><circle cx="21" cy="-2" r="1.8" fill="#E0E7FF"/></svg>',
+    },
+  };
+
   function isDefaultKicker(val) {
     const up = (val || '').trim().toUpperCase();
     if (!up) return true;
@@ -464,20 +566,201 @@
     return cams.find(c => c.index === idx) || cams[0] || null;
   }
 
+  function getSavedBnPos(camKey) {
+    const bn = state.live?.breakingNews;
+    const map = bn?.cameraPositions || {};
+    if (camKey && map[camKey]) {
+      const entry = map[camKey];
+      return (typeof entry === 'object' && entry.mode) ? entry.mode : String(entry);
+    }
+    return bn?.defaultPosition || 'bottom-full';
+  }
+
+  function getActiveBnPos() {
+    const cam = activeCameraInfo();
+    const key = cam?.name || '__default__';
+    if (state.bnPosDraftByCam[key]) return state.bnPosDraftByCam[key];
+    return getSavedBnPos(cam?.name || '');
+  }
+
+  function syncBnZoneButtons(pos) {
+    document.querySelectorAll('[data-bn-zone]').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.bnZone === pos);
+    });
+  }
+
+  function syncBnSizeButtons(sz) {
+    document.querySelectorAll('[data-bn-size]').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.bnSize === sz);
+    });
+  }
+
+  function syncBnPreviewButton() {
+    const btn = document.getElementById('btnBnPreview');
+    if (!btn) return;
+    btn.classList.toggle('btn-preview-on', !!state.bnPreview);
+    btn.textContent = state.bnPreview ? 'Preview: ON' : 'Preview';
+  }
+
+  function updateBreakingNewsPreview() {
+    const stageEl = document.getElementById('previewStage');
+    const canvasEl = document.getElementById('bnDraftCanvas');
+    const badgeEl = document.getElementById('bnDraftBadge');
+    if (!stageEl || !canvasEl) return;
+
+    if (EMBED || !state.bnPreview) {
+      canvasEl.innerHTML = '';
+      if (badgeEl) badgeEl.style.display = 'none';
+      syncBnPreviewButton();
+      return;
+    }
+
+    const stageW = stageEl.clientWidth || 640;
+    canvasEl.style.transform = `scale(${stageW / 1920})`;
+
+    const selStyle = document.getElementById('selBnStyle');
+    const selIcon = document.getElementById('selBnIcon');
+    const inKicker = document.getElementById('inBnKicker');
+    const inSub = document.getElementById('inBnSubline');
+    const inHead = document.getElementById('inBnHeadline');
+    const chkAvoid = document.getElementById('chkBnAvoid');
+
+    const style = selStyle ? selStyle.value : (state.bnStyleDraft || state.live?.breakingNews?.style || 'breaking');
+    const icon = selIcon ? selIcon.value : (state.bnIconDraft || state.live?.breakingNews?.icon || 'hibiscus');
+    const size = state.bnSizeDraft || state.live?.breakingNews?.size || 'normal';
+    const avoid = chkAvoid ? chkAvoid.checked : !!state.bnAvoidDraft;
+    const rawKicker = (inKicker ? inKicker.value : (state.bnKickerDraft ?? '')).trim();
+    const kicker = rawKicker || (style === 'occasion' ? (BN_ICON_KICKERS[icon] || 'SNACK TIME') : (BN_DEFAULT_KICKERS[style] || 'BREAKING NEWS'));
+    const headline = (inHead ? inHead.value : (state.bnDraft || '')).trim() || 'Headline preview — type below…';
+    const subline = (inSub ? inSub.value : (state.bnSublineDraft || '')).trim();
+    const pos = getActiveBnPos();
+
+    if (badgeEl) {
+      badgeEl.style.display = '';
+      badgeEl.textContent = avoid ? 'Draft Preview · Not Live · Auto-Avoid ON' : 'Draft Preview · Not Live';
+    }
+    syncBnPreviewButton();
+
+    const cam = activeCameraInfo();
+    const hasTopRightPip = !!(cam && cam.pipEnabled && (!cam.pipCorner || cam.pipCorner === 'top-right'));
+    const sf = size === 'small' ? 0.80 : (size === 'large' ? 1.22 : 1.0);
+    const edge = 32;
+    const maxFull = 1920 - edge * 2;
+    const clampW = (v) => Math.min(maxFull, Math.round(v * sf));
+
+    let anchorStyle = '';
+    if (pos === 'top-full') {
+      anchorStyle = `left:${edge}px;right:${edge}px;top:${edge}px;`;
+    } else if (pos === 'bottom-full') {
+      anchorStyle = `left:${edge}px;right:${edge}px;bottom:${edge}px;`;
+    } else if (pos === 'top-left') {
+      anchorStyle = `left:${edge}px;top:${edge}px;min-width:${clampW(660)}px;max-width:${clampW(1020)}px;`;
+    } else if (pos === 'top-center') {
+      const topCenterW = Math.max(420, 1920 - 605 - (hasTopRightPip ? 521 : edge));
+      anchorStyle = `left:605px;top:${edge}px;width:${topCenterW}px;`;
+    } else if (pos === 'top-right') {
+      anchorStyle = `right:${edge}px;top:${edge}px;min-width:${clampW(600)}px;max-width:${clampW(960)}px;`;
+    } else if (pos === 'mid-left') {
+      anchorStyle = `left:${edge}px;top:50%;transform:translateY(-50%);min-width:${clampW(520)}px;max-width:${clampW(820)}px;`;
+    } else if (pos === 'mid-right') {
+      anchorStyle = `right:${edge}px;top:50%;transform:translateY(-50%);min-width:${clampW(520)}px;max-width:${clampW(820)}px;`;
+    } else if (pos === 'bottom-left') {
+      anchorStyle = `left:${edge}px;bottom:${edge}px;min-width:${clampW(660)}px;max-width:${clampW(1020)}px;`;
+    } else if (pos === 'bottom-center') {
+      anchorStyle = `left:50%;bottom:${edge}px;transform:translateX(-50%);min-width:${clampW(740)}px;max-width:${clampW(1280)}px;`;
+    } else {
+      // bottom-right
+      anchorStyle = `right:${edge}px;bottom:${edge}px;min-width:${clampW(660)}px;max-width:${clampW(1020)}px;`;
+    }
+
+    const isCompact = (pos === 'top-center' || pos === 'mid-left' || pos === 'mid-right');
+    const cls = `bn-prev-anchor bn-size-${size}${isCompact ? ' bn-compact' : ''}`;
+
+    let inner = '';
+    if (style === 'glass') {
+      inner = `
+        <div class="bn-prev-card-glass">
+          <div class="kpill">${esc(kicker)}</div>
+          <div class="tcol">
+            <div class="hl">${esc(headline)}</div>
+            ${subline ? `<div class="sl">${esc(subline)}</div>` : ''}
+          </div>
+        </div>
+      `;
+    } else if (style === 'alert') {
+      inner = `
+        <div class="bn-prev-card-alert">
+          <div class="kbar"><span>▲</span><span>${esc(kicker)}</span></div>
+          <div class="bwrap">
+            <div class="hl">${esc(headline)}</div>
+            ${subline ? `<div class="sl">${esc(subline)}</div>` : ''}
+          </div>
+        </div>
+      `;
+    } else if (style === 'classic') {
+      inner = `
+        <div class="bn-prev-card-classic">
+          <div class="ktab">${esc(kicker)}</div>
+          <div class="cbar">
+            <div class="hl">${esc(headline)}</div>
+            ${subline ? `<div class="sl">${esc(subline)}</div>` : ''}
+          </div>
+        </div>
+      `;
+    } else if (style === 'occasion') {
+      const ic = OCCASION_ICONS[icon] || OCCASION_ICONS.hibiscus;
+      inner = `
+        <div class="bn-prev-card-occasion">
+          <div class="imed" style="background:${ic.bg};border-color:${ic.border};">${ic.svg}</div>
+          <div class="tcol">
+            ${rawKicker ? `<div class="klbl" style="color:${ic.color};">${esc(rawKicker)}</div>` : ''}
+            <div class="hl">${esc(headline)}</div>
+            ${subline ? `<div class="sl">${esc(subline)}</div>` : ''}
+          </div>
+        </div>
+      `;
+    } else {
+      inner = `
+        <div class="bn-prev-card-breaking">
+          <div class="kbar"><span class="kdot"></span><span>${esc(kicker)}</span></div>
+          <div class="bwrap">
+            <div class="hl">${esc(headline)}</div>
+            ${subline ? `<div class="sl">${esc(subline)}</div>` : ''}
+          </div>
+        </div>
+      `;
+    }
+
+    canvasEl.innerHTML = `<div class="${cls}" style="${anchorStyle}">${inner}</div>`;
+  }
+
   function wireBreakingNewsHandlers() {
     const selHist = document.getElementById('selBnHistory');
     const btnDel = document.getElementById('btnBnDelHist');
     const selStyle = document.getElementById('selBnStyle');
     const selIcon = document.getElementById('selBnIcon');
     const wrapIcon = document.getElementById('wrapBnIcon');
-    const selPos = document.getElementById('selBnPosition');
+    const chkAvoid = document.getElementById('chkBnAvoid');
     const inKicker = document.getElementById('inBnKicker');
     const inSub = document.getElementById('inBnSubline');
     const inHead = document.getElementById('inBnHeadline');
     const selDur = document.getElementById('selBnDuration');
+    const btnPreview = document.getElementById('btnBnPreview');
     const btnShow = document.getElementById('btnBnShow');
     const btnHide = document.getElementById('btnBnHide');
     const btnQuickHide = document.getElementById('btnBnQuickHide');
+
+    const activatePreview = () => {
+      state.bnPreview = true;
+      updateBreakingNewsPreview();
+    };
+
+    if (btnPreview) {
+      btnPreview.onclick = () => {
+        state.bnPreview = !state.bnPreview;
+        updateBreakingNewsPreview();
+      };
+    }
 
     if (selHist) {
       selHist.onchange = () => {
@@ -509,11 +792,12 @@
             state.bnSublineDraft = inSub.value;
           }
         }
+        activatePreview();
         if (inHead) inHead.focus();
       };
     }
     if (selStyle) {
-      selStyle.onchange = async () => {
+      selStyle.onchange = () => {
         const st = selStyle.value;
         state.bnStyleDraft = st;
         if (wrapIcon) wrapIcon.style.display = st === 'occasion' ? '' : 'none';
@@ -524,53 +808,52 @@
             : (BN_DEFAULT_KICKERS[st] || 'BREAKING NEWS');
           state.bnKickerDraft = inKicker.value;
         }
-        if (state.live?.breakingNews?.enabled) {
-          await submitBreakingNews(true);
-        }
+        activatePreview();
       };
     }
     if (selIcon) {
-      selIcon.onchange = async () => {
+      selIcon.onchange = () => {
         const ic = selIcon.value;
         state.bnIconDraft = ic;
         if (inKicker && isDefaultKicker(inKicker.value)) {
           inKicker.value = BN_ICON_KICKERS[ic] || 'SNACK TIME';
           state.bnKickerDraft = inKicker.value;
         }
-        if (state.live?.breakingNews?.enabled) {
-          await submitBreakingNews(true);
-        }
+        activatePreview();
       };
     }
-    if (selPos) {
-      selPos.onchange = async () => {
-        const pos = selPos.value;
+    document.querySelectorAll('[data-bn-size]').forEach(btn => {
+      btn.onclick = () => {
+        state.bnSizeDraft = btn.dataset.bnSize;
+        syncBnSizeButtons(state.bnSizeDraft);
+        activatePreview();
+      };
+    });
+    document.querySelectorAll('[data-bn-zone]').forEach(btn => {
+      btn.onclick = () => {
         const cam = activeCameraInfo();
-        const camKey = cam?.name || '';
-        try {
-          const bn = await apiJson('/api/breaking-news', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(camKey ? { cameraKey: camKey, position: pos } : { defaultPosition: pos }),
-          });
-          if (state.live) state.live.breakingNews = bn;
-          setTimeout(fetchScreenFrame, 250);
-          showToast(`Banner placement saved for ${cam?.title || 'camera'}`, true);
-        } catch (e) {
-          showToast(e.message || 'Failed to save placement', false);
-        }
+        const key = cam?.name || '__default__';
+        state.bnPosDraftByCam[key] = btn.dataset.bnZone;
+        syncBnZoneButtons(btn.dataset.bnZone);
+        activatePreview();
+      };
+    });
+    if (chkAvoid) {
+      chkAvoid.onchange = () => {
+        state.bnAvoidDraft = chkAvoid.checked;
+        activatePreview();
       };
     }
     if (inKicker) {
-      inKicker.oninput = () => { state.bnKickerDraft = inKicker.value; };
+      inKicker.oninput = () => { state.bnKickerDraft = inKicker.value; activatePreview(); };
       inKicker.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); submitBreakingNews(true); } };
     }
     if (inSub) {
-      inSub.oninput = () => { state.bnSublineDraft = inSub.value; };
+      inSub.oninput = () => { state.bnSublineDraft = inSub.value; activatePreview(); };
       inSub.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); submitBreakingNews(true); } };
     }
     if (inHead) {
-      inHead.oninput = () => { state.bnDraft = inHead.value; };
+      inHead.oninput = () => { state.bnDraft = inHead.value; activatePreview(); };
       inHead.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); submitBreakingNews(true); } };
     }
     if (btnShow) btnShow.onclick = () => submitBreakingNews(true);
@@ -604,7 +887,7 @@
   async function submitBreakingNews(enable) {
     const selStyle = document.getElementById('selBnStyle');
     const selIcon = document.getElementById('selBnIcon');
-    const selPos = document.getElementById('selBnPosition');
+    const chkAvoid = document.getElementById('chkBnAvoid');
     const inKicker = document.getElementById('inBnKicker');
     const inSub = document.getElementById('inBnSubline');
     const inHead = document.getElementById('inBnHeadline');
@@ -612,12 +895,14 @@
 
     const style = selStyle ? selStyle.value : (state.bnStyleDraft || 'breaking');
     const icon = selIcon ? selIcon.value : (state.bnIconDraft || 'hibiscus');
+    const size = state.bnSizeDraft || state.live?.breakingNews?.size || 'normal';
+    const avoidTortoise = chkAvoid ? chkAvoid.checked : !!state.bnAvoidDraft;
     const kicker = (inKicker ? inKicker.value : (state.bnKickerDraft ?? BN_DEFAULT_KICKERS[style])).trim();
     const headline = (inHead ? inHead.value : (state.bnDraft || '')).trim();
     const subline = (inSub ? inSub.value : (state.bnSublineDraft || '')).trim();
     const durationMinutes = selDur ? (parseInt(selDur.value, 10) || 0) : 0;
     const cam = activeCameraInfo();
-    const pos = selPos ? selPos.value : 'bottom-full';
+    const pos = getActiveBnPos();
 
     if (enable && !headline) {
       showToast('Enter or pick a headline first', false);
@@ -630,6 +915,8 @@
             enabled: true,
             style,
             icon,
+            size,
+            avoidTortoise,
             kicker,
             headline,
             subline,
@@ -648,7 +935,12 @@
       state.bnSublineDraft = bn.subline || '';
       state.bnStyleDraft = bn.style || 'breaking';
       state.bnIconDraft = bn.icon || 'hibiscus';
+      state.bnSizeDraft = bn.size || 'normal';
+      state.bnAvoidDraft = !!bn.avoidTortoise;
+      delete state.bnPosDraftByCam[cam?.name || '__default__'];
+      state.bnPreview = false;
       updateBreakingNewsDom(true);
+      updateBreakingNewsPreview();
       setTimeout(fetchScreenFrame, 250);
       showToast(enable ? 'Banner updated on stream' : 'Banner hidden', true);
     } catch (e) {
@@ -671,7 +963,7 @@
     const selStyle = document.getElementById('selBnStyle');
     const selIcon = document.getElementById('selBnIcon');
     const wrapIcon = document.getElementById('wrapBnIcon');
-    const selPos = document.getElementById('selBnPosition');
+    const chkAvoid = document.getElementById('chkBnAvoid');
     const lblPos = document.getElementById('lblBnPosition');
     const inKicker = document.getElementById('inBnKicker');
     const inSub = document.getElementById('inBnSubline');
@@ -693,17 +985,10 @@
     if (btnQuickHide) btnQuickHide.style.display = onAir ? '' : 'none';
 
     const cam = activeCameraInfo();
-    const camKey = cam?.name || '';
     if (lblPos) {
       lblPos.textContent = cam?.title ? `Placement (${cam.title})` : 'Placement (Active Camera)';
     }
-    if (selPos && document.activeElement !== selPos) {
-      const camMap = bn.cameraPositions || {};
-      const desiredPos = (camKey && camMap[camKey]) ? camMap[camKey] : (bn.defaultPosition || 'bottom-full');
-      if (selPos.value !== desiredPos) {
-        selPos.value = desiredPos;
-      }
-    }
+    syncBnZoneButtons(getActiveBnPos());
 
     if (selHist) {
       const hist = bn.history || [];
@@ -736,6 +1021,16 @@
     if (wrapIcon && selStyle) {
       wrapIcon.style.display = selStyle.value === 'occasion' ? '' : 'none';
     }
+    if (shouldSync) {
+      const sz = state.bnSizeDraft || bn.size || 'normal';
+      state.bnSizeDraft = sz;
+      syncBnSizeButtons(sz);
+    }
+    if (chkAvoid && shouldSync && document.activeElement !== chkAvoid) {
+      const av = (state.bnAvoidDraft !== undefined) ? !!state.bnAvoidDraft : !!bn.avoidTortoise;
+      state.bnAvoidDraft = av;
+      chkAvoid.checked = av;
+    }
     if (inKicker && shouldSync && document.activeElement !== inKicker) {
       const k = (state.bnKickerDraft !== undefined) ? state.bnKickerDraft : (bn.kicker || BN_DEFAULT_KICKERS[bn.style || 'breaking'] || 'BREAKING NEWS');
       inKicker.value = k;
@@ -756,6 +1051,7 @@
         selDur.value = dVal;
       }
     }
+    if (state.bnPreview) updateBreakingNewsPreview();
   }
 
   function updateCameraListDom() {
@@ -1153,6 +1449,7 @@
         corner: data.corner || 'top-right',
         sizePercent: Number(data.sizePercent || 24),
         label: data.label || '',
+        avoidTortoise: !!data.avoidTortoise,
         allStreams: data.allStreams || [],
       };
       renderPipModal();
@@ -1164,6 +1461,7 @@
 
   function closePipModal() {
     state.pipModal = null;
+    state._updatePipPreview = null;
     elModalRoot.innerHTML = '';
   }
 
@@ -1172,26 +1470,42 @@
     if (!p) { elModalRoot.innerHTML = ''; return; }
     const streams = p.allStreams || [];
     const isDirectUrl = /^rtsps?:\/\//i.test(p.sourceStream || '');
-    const corners = [
-      { id: 'top-right', label: 'Top-Right' },
-      { id: 'bottom-right', label: 'Bottom-Right' },
-      { id: 'bottom-left', label: 'Bottom-Left' },
-      { id: 'top-left', label: 'Top-Left' },
+    const gridCells = [
+      { id: 'top-left', label: 'TL', title: 'Top Left' },
+      { id: 'top-center', label: 'TC', title: 'Top Center' },
+      { id: 'top-right', label: 'TR', title: 'Top Right' },
+      { id: 'mid-left', label: 'ML', title: 'Middle Left' },
+      null,
+      { id: 'mid-right', label: 'MR', title: 'Middle Right' },
+      { id: 'bottom-left', label: 'BL', title: 'Bottom Left' },
+      { id: 'bottom-center', label: 'BC', title: 'Bottom Center' },
+      { id: 'bottom-right', label: 'BR', title: 'Bottom Right' },
+    ];
+
+    const sizePresets = [
+      { label: 'S · 18%', val: 18 },
+      { label: 'M · 24%', val: 24 },
+      { label: 'L · 34%', val: 34 },
+      { label: 'XL · 46%', val: 46 },
     ];
 
     elModalRoot.innerHTML = `
-      <div class="modal-backdrop" id="pipBackdrop">
+      <div class="modal-bg" id="pipBackdrop">
         <div class="modal" role="dialog" aria-modal="true">
           <div class="modal-head">
             <div>
-              <h3>Picture-in-Picture — ${esc(p.title)}</h3>
-              <div style="font-size:12px;color:var(--muted);margin-top:2px;">Applies only when <strong>${esc(p.title)}</strong> is the active camera. Pick any go2rtc stream or enter a direct RTSP URL.</div>
+              <div class="modal-title">Picture-in-Picture · ${esc(p.title)}</div>
+              <div style="font-size:12px;color:var(--muted);margin-top:2px;">Preview placement &amp; size below before clicking <strong>Apply &amp; Save</strong> — changes do not go live until saved.</div>
             </div>
             <button type="button" class="btn btn-ghost btn-small" id="btnPipClose">Close</button>
           </div>
 
-          <div class="mask-stage" style="cursor:default;margin-bottom:14px;">
+          <div class="mask-stage" id="pipStage" style="cursor:default;margin-bottom:14px;">
             <img id="pipPreviewImg" alt="" ${state.lastScreenUrl ? `src="${state.lastScreenUrl}"` : ''}>
+            <div class="draft-stage-layer" id="pipDraftLayer">
+              <div class="draft-pill-badge" id="pipDraftBadge" style="display:none;">PiP Preview · Not Saved</div>
+              <div class="draft-canvas-1080" id="pipDraftCanvas"></div>
+            </div>
           </div>
 
           <div class="form-grid" style="margin-bottom:12px;">
@@ -1199,6 +1513,16 @@
               <label class="toggle-row" style="margin:0;">
                 <span style="font-size:14px;font-weight:600;">Enable PiP Overlay on ${esc(p.title)}</span>
                 <span class="toggle"><input type="checkbox" id="chkPipEnabled" ${p.enabled ? 'checked' : ''}><span class="toggle-slider"></span></span>
+              </label>
+            </div>
+
+            <div class="field field-full">
+              <label class="toggle-row" style="margin:0;">
+                <span>
+                  <span style="font-size:13px;font-weight:600;display:block;">Auto-move away from tortoise</span>
+                  <span style="font-size:11px;color:var(--muted);">Shifts PiP to a clear snap zone whenever Pickle's bounding box overlaps it (works even with the box hidden).</span>
+                </span>
+                <span class="toggle"><input type="checkbox" id="chkPipAvoid" ${p.avoidTortoise ? 'checked' : ''}><span class="toggle-slider"></span></span>
               </label>
             </div>
 
@@ -1219,24 +1543,31 @@
             </div>
 
             <div class="field">
-              <label class="flabel" for="selPipCorner">Corner Position</label>
-              <select id="selPipCorner">
-                ${corners.map(c => `<option value="${c.id}" ${p.corner === c.id ? 'selected' : ''}>${c.label}</option>`).join('')}
-              </select>
+              <label class="flabel">Preferred Snap Zone</label>
+              <div class="zone-picker">
+                <div class="zone-grid" id="pipZoneGrid">
+                  ${gridCells.map(c => c
+                    ? `<button type="button" class="zone-btn${p.corner === c.id ? ' active' : ''}" data-pip-zone="${c.id}" title="${c.title}">${c.label}</button>`
+                    : `<div class="zone-center" aria-hidden="true">•</div>`
+                  ).join('')}
+                </div>
+              </div>
             </div>
 
-            <div class="field">
-              <label class="flabel" for="inPipLabel">Corner Label (optional)</label>
-              <input id="inPipLabel" type="text" value="${esc(p.label || '')}" placeholder="e.g. Thermal (leave blank for none)">
-            </div>
-
-            <div class="field field-full">
+            <div class="field" style="display:flex;flex-direction:column;gap:10px;">
+              <div>
+                <label class="flabel" for="inPipLabel">Header Label (optional)</label>
+                <input id="inPipLabel" type="text" value="${esc(p.label || '')}" placeholder="e.g. Thermal (blank for none)">
+              </div>
               <div class="slider-card" style="padding:10px 12px;">
                 <div class="slider-head">
                   <span class="slider-title">PiP Width</span>
                   <span class="slider-val" id="valPipSize">${p.sizePercent}%</span>
                 </div>
-                <input type="range" id="rngPipSize" min="15" max="45" step="1" value="${p.sizePercent}">
+                <input type="range" id="rngPipSize" min="12" max="60" step="1" value="${p.sizePercent}">
+                <div class="size-presets" id="pipSizePresets">
+                  ${sizePresets.map(pr => `<button type="button" class="zone-btn${p.sizePercent === pr.val ? ' active' : ''}" data-pip-size="${pr.val}">${pr.label}</button>`).join('')}
+                </div>
               </div>
             </div>
           </div>
@@ -1249,14 +1580,84 @@
       </div>
     `;
 
-    const applyPip = async (closeAfter) => {
+    const updatePipPreview = () => {
+      const stageEl = document.getElementById('pipStage');
+      const canvasEl = document.getElementById('pipDraftCanvas');
+      const badgeEl = document.getElementById('pipDraftBadge');
+      if (!stageEl || !canvasEl) return;
+
       const enabled = document.getElementById('chkPipEnabled').checked;
+      const avoid = document.getElementById('chkPipAvoid').checked;
       const customUrl = document.getElementById('inPipUrl').value.trim();
       const sourceStream = customUrl || document.getElementById('selPipSource').value;
-      const corner = document.getElementById('selPipCorner').value;
+      const sizePercent = Math.max(12, Math.min(60, parseInt(document.getElementById('rngPipSize').value, 10) || 24));
+      const label = document.getElementById('inPipLabel').value.trim();
+      const zone = p.corner || 'top-right';
+
+      const stageW = stageEl.clientWidth || 640;
+      canvasEl.style.transform = `scale(${stageW / 1920})`;
+
+      if (!enabled || !sourceStream) {
+        canvasEl.innerHTML = '';
+        if (badgeEl) badgeEl.style.display = 'none';
+        return;
+      }
+
+      if (badgeEl) {
+        badgeEl.style.display = '';
+        badgeEl.textContent = avoid ? 'PiP Preview · Not Saved · Auto-Avoid ON' : 'PiP Preview · Not Saved';
+      }
+      // Match PipOverlay.qml aspect & pixel geometry on 1920x1080 logical canvas
+      const info = streams.find(s => s.name === sourceStream);
+      let aspect = 16 / 9;
+      if (info && info.width > 0 && info.height > 0) {
+        aspect = Math.max(0.75, Math.min(2.4, info.width / info.height));
+      } else if (/thermal/i.test(sourceStream) || /thermal/i.test(label)) {
+        aspect = 4 / 3;
+      }
+
+      const cardW = Math.round(1920 * (sizePercent / 100));
+      const cardPad = 16;
+      const vidW = Math.max(64, cardW - cardPad * 2);
+      const vidH = Math.round(vidW / aspect);
+      const headerH = label ? 50 : 0;
+      const cardH = vidH + cardPad * 2 + headerH;
+      const edge = 32;
+
+      let left = 1920 - cardW - edge;
+      if (zone === 'top-left' || zone === 'mid-left' || zone === 'bottom-left') left = edge;
+      else if (zone === 'top-center' || zone === 'bottom-center') left = Math.round((1920 - cardW) / 2);
+
+      let top = edge;
+      if (zone === 'mid-left' || zone === 'mid-right') top = Math.round((1080 - cardH) / 2);
+      else if (zone === 'bottom-left' || zone === 'bottom-center' || zone === 'bottom-right') top = 1080 - cardH - edge;
+
+      const srcLabel = (info && info.title) ? info.title : sourceStream;
+      canvasEl.innerHTML = `
+        <div class="pip-prev-card" style="left:${left}px;top:${top}px;width:${cardW}px;">
+          ${label ? `
+            <div class="pip-prev-head"><span>${esc(label.toUpperCase())}</span><span class="pip-prev-dot"></span></div>
+            <div class="pip-prev-div"></div>
+          ` : ''}
+          <div class="pip-prev-vid" style="height:${vidH}px;">
+            <span>${esc(srcLabel)}</span>
+            <small>${sizePercent}% · ${zone.replace('-', ' ')}${avoid ? ' · auto-avoid' : ''}</small>
+          </div>
+        </div>
+      `;
+    };
+    state._updatePipPreview = updatePipPreview;
+
+    const applyPip = async () => {
+      const enabled = document.getElementById('chkPipEnabled').checked;
+      const avoidTortoise = document.getElementById('chkPipAvoid').checked;
+      const customUrl = document.getElementById('inPipUrl').value.trim();
+      const sourceStream = customUrl || document.getElementById('selPipSource').value;
+      const corner = p.corner || 'top-right';
       const sizePercent = parseInt(document.getElementById('rngPipSize').value, 10) || 24;
       const label = document.getElementById('inPipLabel').value.trim();
       p.enabled = enabled;
+      p.avoidTortoise = avoidTortoise;
       p.sourceStream = sourceStream;
       p.corner = corner;
       p.sizePercent = sizePercent;
@@ -1268,6 +1669,7 @@
           body: JSON.stringify({
             cameraKey: p.cameraKey,
             enabled,
+            avoidTortoise,
             sourceStream,
             corner,
             sizePercent,
@@ -1275,12 +1677,9 @@
           }),
         });
         await Promise.all([loadState(), loadCamerasConfig()]);
-        if (closeAfter) {
-          closePipModal();
-          showToast(enabled && sourceStream ? 'PiP overlay saved' : 'PiP overlay disabled', true);
-        } else {
-          fetchScreenFrame();
-        }
+        closePipModal();
+        fetchScreenFrame();
+        showToast(enabled && sourceStream ? 'PiP overlay saved' : 'PiP overlay disabled', true);
       } catch (e) {
         showToast(e.message || 'Save failed', false);
       }
@@ -1289,29 +1688,55 @@
     document.getElementById('btnPipClose').onclick = closePipModal;
     document.getElementById('btnPipCancel').onclick = closePipModal;
     document.getElementById('pipBackdrop').onclick = e => { if (e.target.id === 'pipBackdrop') closePipModal(); };
-    document.getElementById('btnPipSave').onclick = () => applyPip(true);
+    document.getElementById('btnPipSave').onclick = applyPip;
 
-    // Live apply when toggling or changing source/corner/size so user sees it live in preview
-    document.getElementById('chkPipEnabled').onchange = () => applyPip(false);
+    document.getElementById('chkPipEnabled').onchange = updatePipPreview;
+    document.getElementById('chkPipAvoid').onchange = updatePipPreview;
     document.getElementById('selPipSource').onchange = () => {
       if (document.getElementById('selPipSource').value) {
         document.getElementById('inPipUrl').value = '';
         document.getElementById('chkPipEnabled').checked = true;
       }
-      applyPip(false);
+      updatePipPreview();
     };
-    document.getElementById('inPipUrl').onchange = () => {
-      const val = document.getElementById('inPipUrl').value.trim();
-      if (val) {
+    document.getElementById('inPipUrl').oninput = () => {
+      if (document.getElementById('inPipUrl').value.trim()) {
         document.getElementById('selPipSource').value = '';
         document.getElementById('chkPipEnabled').checked = true;
       }
-      applyPip(false);
+      updatePipPreview();
     };
-    document.getElementById('selPipCorner').onchange = () => applyPip(false);
+    document.getElementById('inPipLabel').oninput = updatePipPreview;
+    document.querySelectorAll('[data-pip-zone]').forEach(btn => {
+      btn.onclick = () => {
+        p.corner = btn.dataset.pipZone;
+        document.querySelectorAll('[data-pip-zone]').forEach(b => b.classList.toggle('active', b === btn));
+        updatePipPreview();
+      };
+    });
+    const syncSizePresets = (val) => {
+      document.querySelectorAll('[data-pip-size]').forEach(b => {
+        b.classList.toggle('active', parseInt(b.dataset.pipSize, 10) === val);
+      });
+    };
     const rng = document.getElementById('rngPipSize');
-    rng.oninput = () => { document.getElementById('valPipSize').textContent = `${rng.value}%`; };
-    rng.onchange = () => applyPip(false);
+    rng.oninput = () => {
+      const val = parseInt(rng.value, 10) || 24;
+      document.getElementById('valPipSize').textContent = `${val}%`;
+      syncSizePresets(val);
+      updatePipPreview();
+    };
+    document.querySelectorAll('[data-pip-size]').forEach(btn => {
+      btn.onclick = () => {
+        const val = parseInt(btn.dataset.pipSize, 10) || 24;
+        rng.value = String(val);
+        document.getElementById('valPipSize').textContent = `${val}%`;
+        syncSizePresets(val);
+        updatePipPreview();
+      };
+    });
+
+    requestAnimationFrame(updatePipPreview);
   }
 
   // ── YouTube Tab (ha-rtsp-switcher + Terrapin RTMP tiles) ───────────────────
@@ -2462,6 +2887,10 @@
   for (const ev of ['focus', 'pageshow', 'pointerdown', 'keydown']) {
     window.addEventListener(ev, () => setHidden(false), true);
   }
+  window.addEventListener('resize', () => {
+    if (state.bnPreview) updateBreakingNewsPreview();
+    if (state.pipModal && typeof state._updatePipPreview === 'function') state._updatePipPreview();
+  });
 
   renderMain();
   refreshAll();

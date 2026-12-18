@@ -677,6 +677,12 @@ QVariantList Go2RtcClient::allStreamsInfo() const {
     return list;
 }
 
+static bool isValidPipCorner(const QString &c) {
+    return c == QStringLiteral("top-left") || c == QStringLiteral("top-center") || c == QStringLiteral("top-right") ||
+           c == QStringLiteral("mid-left") || c == QStringLiteral("mid-right") ||
+           c == QStringLiteral("bottom-left") || c == QStringLiteral("bottom-center") || c == QStringLiteral("bottom-right");
+}
+
 QVariantMap Go2RtcClient::pipConfigFor(const QString &cameraKey) const {
     QVariantMap cfg;
     cfg.insert(QStringLiteral("enabled"), false);
@@ -684,6 +690,7 @@ QVariantMap Go2RtcClient::pipConfigFor(const QString &cameraKey) const {
     cfg.insert(QStringLiteral("corner"), QStringLiteral("top-right"));
     cfg.insert(QStringLiteral("sizePercent"), 24);
     cfg.insert(QStringLiteral("label"), QString());
+    cfg.insert(QStringLiteral("avoidTortoise"), false);
 
     auto it = m_pipConfigs.constFind(cameraKey);
     if (it != m_pipConfigs.constEnd()) {
@@ -691,16 +698,16 @@ QVariantMap Go2RtcClient::pipConfigFor(const QString &cameraKey) const {
         cfg.insert(QStringLiteral("enabled"), saved.value(QStringLiteral("enabled"), false).toBool());
         cfg.insert(QStringLiteral("sourceStream"), saved.value(QStringLiteral("sourceStream"), QString()).toString());
         QString corner = saved.value(QStringLiteral("corner"), QStringLiteral("top-right")).toString();
-        if (corner != QStringLiteral("top-right") && corner != QStringLiteral("bottom-right") &&
-            corner != QStringLiteral("bottom-left") && corner != QStringLiteral("top-left")) {
+        if (!isValidPipCorner(corner)) {
             corner = QStringLiteral("top-right");
         }
         cfg.insert(QStringLiteral("corner"), corner);
         int sz = saved.value(QStringLiteral("sizePercent"), 24).toInt();
         if (sz < 12) sz = 12;
-        if (sz > 50) sz = 50;
+        if (sz > 60) sz = 60;
         cfg.insert(QStringLiteral("sizePercent"), sz);
         cfg.insert(QStringLiteral("label"), saved.value(QStringLiteral("label"), QString()).toString().trimmed());
+        cfg.insert(QStringLiteral("avoidTortoise"), saved.value(QStringLiteral("avoidTortoise"), false).toBool());
     }
     cfg.insert(QStringLiteral("summary"), pipSummary(cameraKey));
     return cfg;
@@ -721,19 +728,21 @@ void Go2RtcClient::setPipConfig(const QString &cameraKey, const QVariantMap &cfg
     }
     if (cfg.contains(QStringLiteral("corner"))) {
         QString corner = cfg.value(QStringLiteral("corner")).toString().trimmed();
-        if (corner == QStringLiteral("top-right") || corner == QStringLiteral("bottom-right") ||
-            corner == QStringLiteral("bottom-left") || corner == QStringLiteral("top-left")) {
+        if (isValidPipCorner(corner)) {
             cur.insert(QStringLiteral("corner"), corner);
         }
     }
     if (cfg.contains(QStringLiteral("sizePercent"))) {
         int sz = cfg.value(QStringLiteral("sizePercent")).toInt();
         if (sz < 12) sz = 12;
-        if (sz > 50) sz = 50;
+        if (sz > 60) sz = 60;
         cur.insert(QStringLiteral("sizePercent"), sz);
     }
     if (cfg.contains(QStringLiteral("label"))) {
         cur.insert(QStringLiteral("label"), cfg.value(QStringLiteral("label")).toString().trimmed());
+    }
+    if (cfg.contains(QStringLiteral("avoidTortoise"))) {
+        cur.insert(QStringLiteral("avoidTortoise"), cfg.value(QStringLiteral("avoidTortoise")).toBool());
     }
 
     m_pipConfigs.insert(cameraKey, cur);
@@ -765,12 +774,21 @@ QString Go2RtcClient::pipSummary(const QString &cameraKey) const {
         }
     }
     QString corner = saved.value(QStringLiteral("corner"), QStringLiteral("top-right")).toString();
-    if (corner == QStringLiteral("top-right")) corner = QStringLiteral("Top-Right");
-    else if (corner == QStringLiteral("bottom-right")) corner = QStringLiteral("Bottom-Right");
+    if (corner == QStringLiteral("top-left")) corner = QStringLiteral("Top-Left");
+    else if (corner == QStringLiteral("top-center")) corner = QStringLiteral("Top-Center");
+    else if (corner == QStringLiteral("top-right")) corner = QStringLiteral("Top-Right");
+    else if (corner == QStringLiteral("mid-left")) corner = QStringLiteral("Mid-Left");
+    else if (corner == QStringLiteral("mid-right")) corner = QStringLiteral("Mid-Right");
     else if (corner == QStringLiteral("bottom-left")) corner = QStringLiteral("Bottom-Left");
-    else if (corner == QStringLiteral("top-left")) corner = QStringLiteral("Top-Left");
+    else if (corner == QStringLiteral("bottom-center")) corner = QStringLiteral("Bottom-Center");
+    else if (corner == QStringLiteral("bottom-right")) corner = QStringLiteral("Bottom-Right");
     const int sz = saved.value(QStringLiteral("sizePercent"), 24).toInt();
-    return QStringLiteral("%1 \u00B7 %2 (%3%)").arg(title, corner).arg(sz);
+    const bool avoid = saved.value(QStringLiteral("avoidTortoise"), false).toBool();
+    QString out = QStringLiteral("%1 \u00B7 %2 (%3%)").arg(title, corner).arg(sz);
+    if (avoid) {
+        out += QStringLiteral(" \u00B7 Auto-avoid");
+    }
+    return out;
 }
 
 QString Go2RtcClient::extractGroupKey(const QString &streamName) {
