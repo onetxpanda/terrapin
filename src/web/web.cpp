@@ -419,9 +419,11 @@ void Web::refreshStateCache() {
         root.insert("bitrateKbps", m_renderStream->rtmpBitrateKbps());
         root.insert("renderFps", m_renderStream->measuredRenderFps());
         root.insert("encodeFps", m_renderStream->measuredEncodeFps());
+        root.insert("maxFrameGapMs", static_cast<qint64>(m_renderStream->measuredMaxFrameGapMs()));
         root.insert("droppedBusyFrames", static_cast<qint64>(m_renderStream->droppedBusyFrames()));
         root.insert("nativeFenceActive", m_renderStream->nativeFenceActive());
     }
+    root.insert("cameraFps", m_window->property("activeCameraFps").toDouble());
     root.insert("breakingNews", buildBreakingNewsJson());
 
     QByteArray json = QJsonDocument(root).toJson(QJsonDocument::Compact);
@@ -687,6 +689,7 @@ QJsonObject Web::buildDiagnosticsJson(int maxLogLines) const {
     out.insert("activeIndex", activeIdx);
     out.insert("activeCameraKey", activeKey);
     out.insert("activeCamera", activeTitle);
+    out.insert("cameraFps", std::round((m_window ? m_window->property("activeCameraFps").toDouble() : 0.0) * 10.0) / 10.0);
     out.insert("cameras", camArr);
 
     int64_t updatedMs = m_screenUpdatedMs.load();
@@ -705,6 +708,7 @@ QJsonObject Web::buildDiagnosticsJson(int maxLogLines) const {
         out.insert("bitrateKbps", m_renderStream->rtmpBitrateKbps());
         out.insert("renderFps", std::round(m_renderStream->measuredRenderFps() * 10.0) / 10.0);
         out.insert("encodeFps", std::round(m_renderStream->measuredEncodeFps() * 10.0) / 10.0);
+        out.insert("maxFrameGapMs", static_cast<qint64>(m_renderStream->measuredMaxFrameGapMs()));
         out.insert("droppedBusyFrames", static_cast<qint64>(m_renderStream->droppedBusyFrames()));
         out.insert("nativeFenceActive", m_renderStream->nativeFenceActive());
         out.insert("rtmpEnabled", m_renderStream->rtmpEnabled());
@@ -747,9 +751,11 @@ void Web::publishDiagnosticsToHa() {
     attrs.insert("unit_of_measurement", QStringLiteral("fps"));
     attrs.insert("state_class", QStringLiteral("measurement"));
     attrs.insert("icon", QStringLiteral("mdi:video-check"));
+    attrs.insert("camera_fps", d.value("cameraFps"));
     attrs.insert("render_fps", d.value("renderFps"));
     attrs.insert("encode_fps", d.value("encodeFps"));
     attrs.insert("target_fps", d.value("outputFramerate"));
+    attrs.insert("max_frame_gap_ms", d.value("maxFrameGapMs"));
     attrs.insert("dropped_frames", d.value("droppedBusyFrames"));
     attrs.insert("native_fence", d.value("nativeFenceActive"));
     attrs.insert("encoder_backend", d.value("encoderBackend"));

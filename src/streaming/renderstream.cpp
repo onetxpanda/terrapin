@@ -495,6 +495,7 @@ void RenderStream::watchdog()
             const uint64_t eCur = m_encode_frame_count.load();
             m_measured_render_fps.store(static_cast<double>(rCur - m_prev_render_count) / dtSec);
             m_measured_encode_fps.store(static_cast<double>(eCur - m_prev_encode_count) / dtSec);
+            m_measured_max_gap_ms.store(m_window_max_gap_ms.exchange(0));
             m_prev_render_count = rCur;
             m_prev_encode_count = eCur;
             m_prev_stats_ms = now_ms;
@@ -563,12 +564,11 @@ void RenderStream::run()
     m_watchdog.start(1000);
     QObject::connect(&m_watchdog, &QTimer::timeout, this, &RenderStream::watchdog);
 
-    // Fallback frame pacer: if no camera frame triggered a scene repaint within
-    // a frame interval (e.g., during camera switch or RTSP reconnect), nudge Qt
-    // to repaint so the H.264/RTMP stream keeps a steady cadence without stalls.
+    // Drift-free fixed-cadence output clock: polls every 8ms and triggers a scene repaint
+    // precisely when the next target_fps deadline arrives, preventing PiP/UI repaints from
+    // creating uneven frame gaps or stealing encode slots from the main camera.
     m_frame_pacer.setSingleShot(false);
     m_frame_pacer.setTimerType(Qt::PreciseTimer);
-    const int pacerMs = std::max(16, 1000 / std::max(10, m_target_fps));
     QObject::connect(&m_frame_pacer, &QTimer::timeout, this, [this]() {
         if (!m_encoding.load() || !window() || !window()->isExposed()) {
             return;
@@ -576,15 +576,14 @@ void RenderStream::run()
         if (m_inflight_fences.load() >= 2) {
             return;
         }
-        int64_t now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+        const int64_t now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
             std::chrono::steady_clock::now().time_since_epoch()).count();
-        int64_t lastSubmit = m_last_submit_steady_ms.load();
-        int64_t staleThreshold = std::max<int64_t>(20, (1000 / std::max(10, m_target_fps)) + 4);
-        if (lastSubmit == 0 || (now_ms - lastSubmit) >= staleThreshold) {
+        const int64_t next_ns = m_next_frame_ns.load(std::memory_order_relaxed);
+        if (next_ns == 0 || (now_ns + 2000000LL) >= next_ns) {
             window()->update();
         }
     });
-    m_frame_pacer.start(pacerMs);
+    m_frame_pacer.start(8);
 
     if (rtmpEnabled()) {
         startRtmpOutput();
@@ -1047,14 +1046,16 @@ void RenderStream::render()
         return;
     }
 
-    int64_t now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+    const int64_t now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
         std::chrono::steady_clock::now().time_since_epoch()).count();
+    const int64_t now_ms = now_ns / 1000000LL;
     m_last_render_ms.store(now_ms);
 
-    // Allow jittered camera frames (down to ~65% of nominal frame period) without dropping,
-    // while still rate-limiting rapid QML animation repaints.
-    int64_t minIntervalMs = std::max<int64_t>(12, (1000 / std::max(10, m_target_fps)) * 65 / 100);
-    if (m_last_submit_ms > 0 && (now_ms - m_last_submit_ms) < minIntervalMs) {
+    // Fixed-cadence output clock: ignore intermediate QML/PiP repaints until the next
+    // frame deadline (with 3ms early snap window so timely camera frames hit cleanly).
+    const int64_t period_ns = 1000000000LL / std::max(10, m_target_fps);
+    const int64_t next_ns = m_next_frame_ns.load(std::memory_order_relaxed);
+    if (next_ns > 0 && (now_ns + 3000000LL) < next_ns) {
         return;
     }
 
@@ -1149,8 +1150,18 @@ void RenderStream::render()
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
     const bool logFirst = (m_last_submit_ms == 0);
+    if (m_last_submit_ms > 0) {
+        const int64_t gap = now_ms - m_last_submit_ms;
+        int64_t curMax = m_window_max_gap_ms.load(std::memory_order_relaxed);
+        while (gap > curMax && !m_window_max_gap_ms.compare_exchange_weak(curMax, gap)) {}
+    }
     m_last_submit_ms = now_ms;
     m_last_submit_steady_ms.store(now_ms, std::memory_order_relaxed);
+    int64_t updated_next_ns = (next_ns > 0) ? (next_ns + period_ns) : (now_ns + period_ns);
+    if (updated_next_ns < now_ns - period_ns) {
+        updated_next_ns = now_ns + period_ns;
+    }
+    m_next_frame_ns.store(updated_next_ns, std::memory_order_relaxed);
     m_render_frame_count.fetch_add(1, std::memory_order_relaxed);
 
     if (!m_native_fence_disabled.load() &&

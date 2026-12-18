@@ -23,6 +23,7 @@ class GSTCameraItem : public QQuickItem {
     Q_PROPERTY(bool playing READ playing NOTIFY playingChanged)
     Q_PROPERTY(int videoWidth READ videoWidth NOTIFY videoSizeChanged)
     Q_PROPERTY(int videoHeight READ videoHeight NOTIFY videoSizeChanged)
+    Q_PROPERTY(double measuredFps READ measuredFps NOTIFY measuredFpsChanged)
 
 public:
     explicit GSTCameraItem(QQuickItem *parent = nullptr);
@@ -44,6 +45,7 @@ public:
     bool playing() const { return m_playing; }
     int videoWidth() const { return m_videoWidth; }
     int videoHeight() const { return m_videoHeight; }
+    double measuredFps() const { return m_measuredFps; }
 
     Q_INVOKABLE void start();
     Q_INVOKABLE void stop();
@@ -54,6 +56,7 @@ Q_SIGNALS:
     void activeChanged();
     void playingChanged();
     void videoSizeChanged();
+    void measuredFpsChanged();
     void streamError(const QString &message);
     void streamEos();
 
@@ -92,6 +95,9 @@ private:
     bool m_playing = false;
     int m_videoWidth = 0;
     int m_videoHeight = 0;
+    double m_measuredFps = 0.0;
+    uint64_t m_prevFrameCount = 0;
+    qint64 m_prevFpsMs = 0;
 
     GstElement *m_pipeline = nullptr;
     GstElement *m_qmlglsink = nullptr;

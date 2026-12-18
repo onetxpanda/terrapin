@@ -1,6 +1,7 @@
 #include "gstcameraitem.hpp"
 
 #include <chrono>
+#include <cmath>
 #include <thread>
 
 #include <QMetaObject>
@@ -65,7 +66,7 @@ GSTCameraItem::GSTCameraItem(QQuickItem *parent)
     : QQuickItem{parent}
 {
     m_frameWatchdog = new QTimer(this);
-    m_frameWatchdog->setInterval(2000);
+    m_frameWatchdog->setInterval(1000);
     m_frameWatchdog->setSingleShot(false);
     connect(m_frameWatchdog, &QTimer::timeout, this, &GSTCameraItem::checkFrameStall);
 }
@@ -215,6 +216,21 @@ void GSTCameraItem::checkFrameStall() {
     const qint64 now = steadyNowMs();
     const qint64 lastFrame = m_lastFrameMs ? m_lastFrameMs->load(std::memory_order_relaxed) : 0;
     const uint64_t totalFrames = m_frameCount ? m_frameCount->load(std::memory_order_relaxed) : 0;
+    if (m_prevFpsMs > 0) {
+        const double dtSec = static_cast<double>(now - m_prevFpsMs) / 1000.0;
+        if (dtSec >= 0.5) {
+            const double fps = static_cast<double>(totalFrames - m_prevFrameCount) / dtSec;
+            m_prevFrameCount = totalFrames;
+            m_prevFpsMs = now;
+            if (std::abs(fps - m_measuredFps) >= 0.05) {
+                m_measuredFps = fps;
+                Q_EMIT measuredFpsChanged();
+            }
+        }
+    } else {
+        m_prevFpsMs = now;
+        m_prevFrameCount = totalFrames;
+    }
     const qint64 refMs = (lastFrame > 0) ? lastFrame : m_startMs;
     const qint64 elapsed = now - refMs;
     if (elapsed >= kFrameStallTimeoutMs) {
@@ -427,6 +443,12 @@ void GSTCameraItem::stopInternal() {
         m_frameWatchdog->stop();
     }
     m_startMs = 0;
+    m_prevFpsMs = 0;
+    m_prevFrameCount = 0;
+    if (m_measuredFps != 0.0) {
+        m_measuredFps = 0.0;
+        Q_EMIT measuredFpsChanged();
+    }
     setPlaying(false);
     setVideoSize(0, 0);
 

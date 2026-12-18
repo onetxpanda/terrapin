@@ -368,6 +368,17 @@ ApplicationWindow {
         }
         return list[idx].name || ""
     }
+    readonly property double activeCameraFps: {
+        var idx = cameraSwitcher.currentIndex
+        var localCount = localCameraRepeater.count
+        if (idx < 0) return 0.0
+        if (idx < localCount) {
+            var lc = localCameraRepeater.itemAt(idx)
+            return (lc && lc.measuredFramerate) ? Number(lc.measuredFramerate) : 0.0
+        }
+        var rc = remoteStreamRepeater.itemAt(idx - localCount)
+        return (rc && rc.measuredFps) ? Number(rc.measuredFps) : 0.0
+    }
     property var activePipConfig: {
         var _rev = go2rtc.pipRevision
         if (!activeCameraKey || activeCameraKey.length === 0) {

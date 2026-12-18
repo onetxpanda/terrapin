@@ -2665,8 +2665,8 @@
             <span class="diag-val">${esc(outFmt)}</span>
           </div>
           <div class="diag-row">
-            <span class="diag-label">Live FPS (Render / Encode)</span>
-            <span class="diag-val ${(Number(live.encodeFps || 0) >= Math.max(15, (outFps || 30) * 0.75)) ? 'ok' : 'warn'}">${Number(live.renderFps || 0).toFixed(1)} / ${Number(live.encodeFps || 0).toFixed(1)} fps · Dropped: ${Number(live.droppedBusyFrames || 0)} · ${live.nativeFenceActive === false ? 'glFinish fallback' : 'Native fence'}</span>
+            <span class="diag-label">Live FPS (Cam / Render / Encode)</span>
+            <span class="diag-val ${(Number(live.encodeFps || 0) >= Math.max(15, (outFps || 30) * 0.75)) ? 'ok' : 'warn'}">${Number(live.cameraFps || 0).toFixed(1)} / ${Number(live.renderFps || 0).toFixed(1)} / ${Number(live.encodeFps || 0).toFixed(1)} fps · Max gap: ${Number(live.maxFrameGapMs || 0)} ms · Dropped: ${Number(live.droppedBusyFrames || 0)} · ${live.nativeFenceActive === false ? 'glFinish' : 'Native fence'}</span>
           </div>
           <div class="diag-row">
             <span class="diag-label">RTMP Output</span>

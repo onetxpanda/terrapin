@@ -118,6 +118,7 @@ public:
     double rtmpStableSec() const;
     double measuredRenderFps() const { return m_measured_render_fps.load(); }
     double measuredEncodeFps() const { return m_measured_encode_fps.load(); }
+    int64_t measuredMaxFrameGapMs() const { return m_measured_max_gap_ms.load(); }
     uint64_t droppedBusyFrames() const { return m_dropped_busy_total.load(); }
     bool nativeFenceActive() const { return !m_native_fence_disabled.load(); }
 
@@ -170,6 +171,7 @@ private:
 
     std::atomic<int64_t> m_last_render_ms{0};
     std::atomic<int64_t> m_last_submit_steady_ms{0};
+    std::atomic<int64_t> m_next_frame_ns{0};
     std::atomic<int64_t> m_last_h264_ms{0};
     std::atomic<int64_t> m_rtmp_live_since_ms{0};
     std::atomic<uint64_t> m_render_frame_count{0};
@@ -177,6 +179,8 @@ private:
     std::atomic<uint64_t> m_dropped_busy_total{0};
     std::atomic<double> m_measured_render_fps{0.0};
     std::atomic<double> m_measured_encode_fps{0.0};
+    std::atomic<int64_t> m_window_max_gap_ms{0};
+    std::atomic<int64_t> m_measured_max_gap_ms{0};
     uint64_t m_prev_render_count = 0;
     uint64_t m_prev_encode_count = 0;
     int64_t m_prev_stats_ms = 0;

@@ -1106,11 +1106,16 @@ QString Go2RtcClient::rtspPipelineFor(const QString &name) const {
     const bool smallStream = (meta.width > 0 && meta.width <= 800) ||
                              name.contains(QStringLiteral("thermal"), Qt::CaseInsensitive);
     const bool hw = !smallStream && (canHardwareDecode(meta) || (isDirectUrl && !meta.probed && m_hwH264Available));
+    // Smooth TCP packet bursts on IP cameras via rtspsrc's 200ms jitterbuffer + sink clock sync;
+    // keep sync=false on small/ESP32 thermal streams whose MCU RTP timestamps may be irregular.
+    const QString sinkProps = smallStream
+        ? QStringLiteral("sync=false enable-last-sample=false")
+        : QStringLiteral("sync=true qos=false max-lateness=100000000 enable-last-sample=false");
     const QString glTail = QStringLiteral(
         " ! queue max-size-buffers=2 leaky=downstream ! glupload ! glcolorconvert ! "
         "video/x-raw(memory:GLMemory),format=RGBA,texture-target=2D ! "
-        "qml6glsink name=qml6glsink sync=false enable-last-sample=false"
-    );
+        "qml6glsink name=qml6glsink %1"
+    ).arg(sinkProps);
     auto decChain = [](const QString &dec) -> QString {
         if (dec.startsWith(QStringLiteral("va"))) {
             // Decouple vah264dec/vah265dec DPB surface pool from downstream queue/glupload/qml6glsink

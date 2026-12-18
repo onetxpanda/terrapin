@@ -16,6 +16,7 @@ Item {
     property string currentPipeline: ""
     readonly property int videoWidth: _player.videoWidth
     readonly property int videoHeight: _player.videoHeight
+    readonly property double measuredFps: _player.measuredFps
 
     function startStream(force) {
         if (!isActive || streamName.length === 0) {
