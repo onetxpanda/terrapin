@@ -17,6 +17,7 @@
 #include <QPointer>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QStringList>
 #include <QTimer>
 
 class Go2RtcClient;
@@ -63,6 +64,11 @@ private:
     QJsonObject buildCamerasConfigJson() const;
     QJsonObject buildSettingsJson() const;
     QJsonObject buildMaskJson(const QString &cameraKey) const;
+    QJsonObject buildBreakingNewsJson() const;
+    void loadBreakingNews();
+    void saveBreakingNews() const;
+    void applyBreakingNewsToQml();
+    void checkBreakingNewsExpiry();
 
     QString renderHtmlPage(const QString &ingressPath, bool embed) const;
     QByteArray loadResourceBytes(const QString &qrcPath) const;
@@ -104,6 +110,12 @@ private:
 
     std::mutex m_stateMutex;
     QByteArray m_cachedStateJson;
+
+    bool m_bnEnabled = false;
+    QString m_bnHeadline;
+    QStringList m_bnHistory;
+    int m_bnDurationMinutes = 0;
+    int64_t m_bnExpiresAtEpochMs = 0;
 };
 
 #endif // WEB_H

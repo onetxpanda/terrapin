@@ -42,10 +42,15 @@ ApplicationWindow {
     width: headlessMode ? 1280 : Screen.width
     height: headlessMode ? 720 : Screen.height
 
-    property var breaking_news_states: [
-        "",
-        "breaking-news",
-    ];
+    property bool breakingNewsEnabled: false
+    property string breakingNewsHeadline: ""
+    property double breakingNewsExpiresAtMs: 0
+
+    function applyBreakingNews(enabled, headline, expiresAtMs) {
+        breakingNewsEnabled = !!enabled && (headline || "").trim().length > 0
+        breakingNewsHeadline = (headline || "").trim()
+        breakingNewsExpiresAtMs = Number(expiresAtMs || 0)
+    }
 
     property var enabledLocalCameraIndices: {
         var list = []
@@ -375,16 +380,6 @@ ApplicationWindow {
         heaterPowerMin: settings.heaterPowerMin
         heaterPowerMax: settings.heaterPowerMax
 
-        onCurrentMessageChanged: function(currentMessage) {
-            if (sensors.currentMessage == " ") {
-                renderStream.state = window.breaking_news_states[0];
-            }
-            else {
-                renderStream.state = window.breaking_news_states[1];
-            }
-            newsOverlay.headline = sensors.currentMessage
-        }
-
         onConnectionStateChanged: function(connectionState) {
             switch (sensors.connectionState) {
                 case SensorTypes.Connection.Connected:
@@ -665,16 +660,6 @@ ApplicationWindow {
             transformOrigin: Item.TopLeft
             scale: Math.min(rootObject.width / width, rootObject.height / height)
 
-            states: [
-                State {
-                    name: "breaking-news"
-                    PropertyChanges {
-                        target: newsOverlay
-                        visible: true
-                    }
-                }
-            ]
-            
             StackLayout {
                 id: cameraSwitcher
                 anchors.fill: parent
@@ -745,12 +730,14 @@ ApplicationWindow {
 
             NewsOverlay {
                 id: newsOverlay
+                z: 12
 
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
 
-                visible: false
+                active: window.breakingNewsEnabled && window.breakingNewsHeadline.length > 0
+                headline: window.breakingNewsHeadline
             }
 
             PipOverlay {

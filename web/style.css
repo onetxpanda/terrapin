@@ -832,10 +832,91 @@ input[type="password"] { font-family: monospace; }
 .toast-ok  { background: rgba(20,39,36,.94); border-color: var(--accent-strong); color: var(--accent); }
 .toast-err { background: rgba(48,20,22,.94); border-color: var(--danger); color: var(--danger); }
 
+/* ── Breaking News Card (Cameras tab) ───────────────────────────────────── */
+.bn-card {
+  margin-top: 16px;
+}
+.bn-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.bn-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: .07em;
+  color: var(--muted);
+}
+.bn-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 999px;
+  text-transform: uppercase;
+  letter-spacing: .06em;
+  background: rgba(138,155,174,.14);
+  color: var(--muted);
+}
+.bn-badge.live {
+  background: rgba(239,68,68,.18);
+  color: #fca5a5;
+  border: 1px solid rgba(239,68,68,.45);
+}
+.bn-badge.live::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #ef4444;
+}
+.bn-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 10px;
+}
+.bn-row:last-child { margin-bottom: 0; }
+.bn-row select,
+.bn-row input[type="text"] {
+  flex: 1;
+  min-width: 0;
+}
+.bn-footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+}
+.bn-footer-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.bn-footer-left select {
+  width: auto;
+  min-width: 120px;
+}
+.bn-footer-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 /* ── HA Dashboard Embed Mode (ha-rtsp-switcher) ─────────────────────────── */
 html.embed .tabbar { display: none; }
 html.embed .cam-actions { display: none; }
 html.embed .btn-add { display: none; }
+html.embed .bn-card { display: none; }
 html.embed body, html.embed .content { overflow: hidden; }
 html.embed.light .yt-strip-time { color: #111; }
 html.embed.light .yt-strip.s-live {

@@ -6,16 +6,29 @@ Image {
     id: _image
     source: "qrc:/images/breaking-news.png"
 
+    property bool active: false
     property alias headline: _headline.text
     property int textSize: 48
 
+    visible: opacity > 0.01
+    opacity: active ? 1.0 : 0.0
+
+    Behavior on opacity {
+        NumberAnimation { duration: 240; easing.type: Easing.OutCubic }
+    }
+
+    function updateTime() {
+        _time.text = Qt.formatTime(new Date(), "h:mm:ss AP").slice(0, -2);
+    }
+
+    Component.onCompleted: updateTime()
+    onActiveChanged: if (active) updateTime()
+
     Timer {
         interval: 1000
-        running: true
+        running: _image.active
         repeat: true
-        onTriggered: function updateTime() {
-            _time.text = Qt.formatTime(new Date(), "h:mm:ss AP").slice(0, -2);
-        }
+        onTriggered: _image.updateTime()
     }
 
     Text {
@@ -35,12 +48,15 @@ Image {
     Text {
         id: _headline
         anchors.verticalCenter: _time.verticalCenter
-        anchors.left:  parent.left
+        anchors.left: parent.left
         anchors.leftMargin: 312
+        anchors.right: parent.right
+        anchors.rightMargin: 28
         color: "black"
         font.family: "Helvetica"
         font.bold: true
         font.pixelSize: textSize
+        elide: Text.ElideRight
         style: Text.Raised
         styleColor: "black"
     }

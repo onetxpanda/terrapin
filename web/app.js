@@ -335,12 +335,197 @@
           <div id="cameraList" class="camera-list"></div>
           <button type="button" class="btn-add" id="btnManageCameras">+ Manage Cameras &amp; go2rtc Sources</button>
         </div>
+
+        <div class="card bn-card" id="bnCard">
+          <div class="bn-head">
+            <div class="bn-title">
+              <span>Breaking News Banner</span>
+              <span class="bn-badge" id="bnBadge">OFF</span>
+            </div>
+            <button type="button" class="btn btn-ghost btn-small" id="btnBnQuickHide" style="display:none;">Hide</button>
+          </div>
+          <div class="bn-row">
+            <select id="selBnHistory" aria-label="Previous breaking news headlines">
+              <option value="">— Previous headlines —</option>
+            </select>
+            <button type="button" class="btn btn-ghost btn-small" id="btnBnDelHist" title="Remove selected headline from history" disabled>Remove</button>
+          </div>
+          <div class="bn-row">
+            <input id="inBnHeadline" type="text" placeholder="Type a custom breaking news headline…" autocomplete="off">
+          </div>
+          <div class="bn-footer">
+            <div class="bn-footer-left">
+              <span style="font-size:12px;color:var(--muted);">Auto-hide:</span>
+              <select id="selBnDuration" aria-label="Auto-hide duration">
+                <option value="0">Stay on</option>
+                <option value="15">15 min</option>
+                <option value="30">30 min</option>
+                <option value="60">1 hour</option>
+                <option value="120">2 hours</option>
+              </select>
+            </div>
+            <div class="bn-footer-right">
+              <button type="button" class="btn btn-ghost" id="btnBnHide" style="display:none;">Hide</button>
+              <button type="button" class="btn btn-primary" id="btnBnShow">Show on Stream</button>
+            </div>
+          </div>
+        </div>
       </div>
     `;
     const manageBtn = document.getElementById('btnManageCameras');
     if (manageBtn) manageBtn.onclick = () => switchTab('settings', 'cameras');
+    wireBreakingNewsHandlers();
     updateCameraListDom();
+    updateBreakingNewsDom(true);
     updatePreviewOverlayDom();
+  }
+
+  function wireBreakingNewsHandlers() {
+    const selHist = document.getElementById('selBnHistory');
+    const btnDel = document.getElementById('btnBnDelHist');
+    const inHead = document.getElementById('inBnHeadline');
+    const selDur = document.getElementById('selBnDuration');
+    const btnShow = document.getElementById('btnBnShow');
+    const btnHide = document.getElementById('btnBnHide');
+    const btnQuickHide = document.getElementById('btnBnQuickHide');
+
+    if (selHist) {
+      selHist.onchange = () => {
+        const val = selHist.value;
+        if (btnDel) btnDel.disabled = !val;
+        if (val && inHead) {
+          inHead.value = val;
+          state.bnDraft = val;
+          inHead.focus();
+        }
+      };
+    }
+    if (inHead) {
+      inHead.oninput = () => {
+        state.bnDraft = inHead.value;
+      };
+      inHead.onkeydown = (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          submitBreakingNews(true);
+        }
+      };
+    }
+    if (btnShow) btnShow.onclick = () => submitBreakingNews(true);
+    if (btnHide) btnHide.onclick = () => submitBreakingNews(false);
+    if (btnQuickHide) btnQuickHide.onclick = () => submitBreakingNews(false);
+    if (btnDel) {
+      btnDel.onclick = async () => {
+        const val = selHist ? selHist.value : '';
+        if (!val) return;
+        try {
+          const bn = await apiJson('/api/breaking-news', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ deleteHistory: val }),
+          });
+          if (state.live) state.live.breakingNews = bn;
+          if (selHist) selHist.value = '';
+          btnDel.disabled = true;
+          updateBreakingNewsDom(false);
+          showToast('Removed from history', true);
+        } catch (e) {
+          showToast(e.message || 'Failed to remove headline', false);
+        }
+      };
+    }
+    if (selDur) {
+      selDur.onchange = () => {
+        state.bnDurationDraft = parseInt(selDur.value, 10) || 0;
+      };
+    }
+  }
+
+  async function submitBreakingNews(enable) {
+    const inHead = document.getElementById('inBnHeadline');
+    const selDur = document.getElementById('selBnDuration');
+    const headline = (inHead ? inHead.value : (state.bnDraft || '')).trim();
+    const durationMinutes = selDur ? (parseInt(selDur.value, 10) || 0) : 0;
+    if (enable && !headline) {
+      showToast('Enter or pick a headline first', false);
+      if (inHead) inHead.focus();
+      return;
+    }
+    try {
+      const bn = await apiJson('/api/breaking-news', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(enable ? { enabled: true, headline, durationMinutes } : { enabled: false }),
+      });
+      if (state.live) state.live.breakingNews = bn;
+      state.bnDraft = bn.headline || '';
+      updateBreakingNewsDom(true);
+      setTimeout(fetchScreenFrame, 250);
+      showToast(enable ? 'Breaking news banner live' : 'Breaking news banner hidden', true);
+    } catch (e) {
+      showToast(e.message || 'Failed to update banner', false);
+    }
+  }
+
+  function updateBreakingNewsDom(syncInput) {
+    const card = document.getElementById('bnCard');
+    if (!card) return;
+    const bn = state.live?.breakingNews;
+    if (!bn) return;
+
+    const badge = document.getElementById('bnBadge');
+    const btnShow = document.getElementById('btnBnShow');
+    const btnHide = document.getElementById('btnBnHide');
+    const btnQuickHide = document.getElementById('btnBnQuickHide');
+    const selHist = document.getElementById('selBnHistory');
+    const btnDel = document.getElementById('btnBnDelHist');
+    const inHead = document.getElementById('inBnHeadline');
+    const selDur = document.getElementById('selBnDuration');
+
+    const onAir = !!bn.enabled && !!(bn.headline || '').trim();
+    if (badge) {
+      badge.className = 'bn-badge' + (onAir ? ' live' : '');
+      let txt = onAir ? 'ON AIR' : 'OFF';
+      if (onAir && bn.remainingSeconds > 0) {
+        const mins = Math.ceil(bn.remainingSeconds / 60);
+        txt = `ON AIR · ${mins >= 60 ? `${Math.floor(mins / 60)}h ${mins % 60}m` : `${mins}m`} left`;
+      }
+      badge.textContent = txt;
+    }
+    if (btnShow) btnShow.textContent = onAir ? 'Update Banner' : 'Show on Stream';
+    if (btnHide) btnHide.style.display = onAir ? '' : 'none';
+    if (btnQuickHide) btnQuickHide.style.display = onAir ? '' : 'none';
+
+    if (selHist) {
+      const hist = bn.history || [];
+      const key = JSON.stringify(hist);
+      if (selHist.dataset.histKey !== key) {
+        const prevVal = selHist.value;
+        selHist.dataset.histKey = key;
+        selHist.innerHTML = `<option value="">— Previous headlines (${hist.length}) —</option>` +
+          hist.map(h => `<option value="${esc(h)}">${esc(h)}</option>`).join('');
+        if (prevVal && hist.includes(prevVal)) {
+          selHist.value = prevVal;
+        }
+        if (btnDel) btnDel.disabled = !selHist.value;
+      }
+    }
+
+    const shouldSync = syncInput || !state.bnInitialized;
+    if (shouldSync) state.bnInitialized = true;
+    if (inHead && shouldSync && document.activeElement !== inHead) {
+      if (state.bnDraft !== undefined && state.bnDraft !== null && state.bnDraft !== '') {
+        inHead.value = state.bnDraft;
+      } else if (bn.headline) {
+        inHead.value = bn.headline;
+      }
+    }
+    if (selDur && shouldSync && document.activeElement !== selDur) {
+      const dVal = String(bn.durationMinutes || 0);
+      if ([...selDur.options].some(o => o.value === dVal)) {
+        selDur.value = dVal;
+      }
+    }
   }
 
   function updateCameraListDom() {
@@ -1691,7 +1876,6 @@
       { key: 'yardHumidityEntity', label: 'Yard Humidity', ph: 'sensor.back_porch_sensor_humidity' },
       { key: 'weatherEntity', label: 'Yard Weather', ph: 'weather.home' },
       { key: 'fanEntity', label: 'Cooling Fan (optional)', ph: 'Auto from thermostat cooling' },
-      { key: 'messageEntity', label: 'Breaking News Message', ph: 'input_select.tortoise_message' },
     ];
 
     container.innerHTML = `
@@ -1969,6 +2153,7 @@
       renderYtStrip();
       if (state.tab === 'cameras') {
         updateCameraListDom();
+        updateBreakingNewsDom(false);
         updatePreviewOverlayDom();
       } else if (state.tab === 'settings' && state.settingsSub === 'diagnostics') {
         const ta = document.getElementById('inImportJson');

@@ -1,9 +1,11 @@
 #include "web.hpp"
 
+#include <algorithm>
 #include <chrono>
 
 #include <QBuffer>
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -85,14 +87,123 @@ void Web::startCaptureLoop() {
             if (!m_running.load()) {
                 return;
             }
+            checkBreakingNewsExpiry();
             if (nowMs() - m_lastViewerMs.load() <= 5000) {
                 refreshStateCache();
                 requestGrab();
             }
         });
         timer->start();
+        loadBreakingNews();
         refreshStateCache();
     }, Qt::QueuedConnection);
+}
+
+void Web::loadBreakingNews() {
+    QSettings qs;
+    m_bnEnabled = qs.value(QStringLiteral("breakingNews/enabled"), false).toBool();
+    m_bnHeadline = qs.value(QStringLiteral("breakingNews/headline"), QString()).toString().trimmed();
+    m_bnDurationMinutes = qs.value(QStringLiteral("breakingNews/durationMinutes"), 0).toInt();
+    m_bnExpiresAtEpochMs = qs.value(QStringLiteral("breakingNews/expiresAtMs"), 0).toLongLong();
+
+    m_bnHistory.clear();
+    const bool initialized = qs.value(QStringLiteral("breakingNews/historyInitialized"), false).toBool();
+    const QByteArray rawHist = qs.value(QStringLiteral("breakingNews/history")).toByteArray();
+    if (!rawHist.isEmpty()) {
+        QJsonDocument doc = QJsonDocument::fromJson(rawHist);
+        if (doc.isArray()) {
+            for (const QJsonValue &v : doc.array()) {
+                QString s = v.toString().trimmed();
+                if (!s.isEmpty() && !m_bnHistory.contains(s, Qt::CaseInsensitive)) {
+                    m_bnHistory.append(s);
+                }
+            }
+        }
+    }
+    if (!initialized) {
+        static const char *kDefaultHeadlines[] = {
+            "Local Tortoise Takes Nap",
+            "Local Tortoise Has Food Delivered",
+            "Local Tortoise Takes Bath",
+            "Local Tortoise Takes Vacation",
+            "Local Tortoise Enjoys The Heat",
+            "Pickle went outside to play"
+        };
+        for (const char *h : kDefaultHeadlines) {
+            QString s = QString::fromLatin1(h);
+            if (!m_bnHistory.contains(s, Qt::CaseInsensitive)) {
+                m_bnHistory.append(s);
+            }
+        }
+        qs.setValue(QStringLiteral("breakingNews/historyInitialized"), true);
+        saveBreakingNews();
+    }
+
+    const int64_t nowEpoch = QDateTime::currentMSecsSinceEpoch();
+    if (m_bnEnabled && (m_bnHeadline.isEmpty() || (m_bnExpiresAtEpochMs > 0 && nowEpoch >= m_bnExpiresAtEpochMs))) {
+        m_bnEnabled = false;
+        m_bnExpiresAtEpochMs = 0;
+        saveBreakingNews();
+    }
+    applyBreakingNewsToQml();
+}
+
+void Web::saveBreakingNews() const {
+    QSettings qs;
+    qs.setValue(QStringLiteral("breakingNews/enabled"), m_bnEnabled);
+    qs.setValue(QStringLiteral("breakingNews/headline"), m_bnHeadline);
+    qs.setValue(QStringLiteral("breakingNews/durationMinutes"), m_bnDurationMinutes);
+    qs.setValue(QStringLiteral("breakingNews/expiresAtMs"), static_cast<qint64>(m_bnExpiresAtEpochMs));
+    QJsonArray arr;
+    for (const QString &s : m_bnHistory) {
+        arr.append(s);
+    }
+    qs.setValue(QStringLiteral("breakingNews/history"), QJsonDocument(arr).toJson(QJsonDocument::Compact));
+    qs.setValue(QStringLiteral("breakingNews/historyInitialized"), true);
+    qs.sync();
+}
+
+void Web::applyBreakingNewsToQml() {
+    if (!m_window) {
+        return;
+    }
+    QMetaObject::invokeMethod(m_window, "applyBreakingNews", Qt::DirectConnection,
+                              Q_ARG(QVariant, m_bnEnabled),
+                              Q_ARG(QVariant, m_bnHeadline),
+                              Q_ARG(QVariant, static_cast<double>(m_bnExpiresAtEpochMs)));
+}
+
+void Web::checkBreakingNewsExpiry() {
+    if (!m_bnEnabled || m_bnExpiresAtEpochMs <= 0) {
+        return;
+    }
+    if (QDateTime::currentMSecsSinceEpoch() >= m_bnExpiresAtEpochMs) {
+        m_bnEnabled = false;
+        m_bnExpiresAtEpochMs = 0;
+        saveBreakingNews();
+        applyBreakingNewsToQml();
+        refreshStateCache();
+        requestGrab();
+    }
+}
+
+QJsonObject Web::buildBreakingNewsJson() const {
+    QJsonObject bn;
+    bn.insert("enabled", m_bnEnabled);
+    bn.insert("headline", m_bnHeadline);
+    bn.insert("durationMinutes", m_bnDurationMinutes);
+    bn.insert("expiresAtMs", static_cast<qint64>(m_bnExpiresAtEpochMs));
+    int64_t remSec = 0;
+    if (m_bnEnabled && m_bnExpiresAtEpochMs > 0) {
+        remSec = std::max<int64_t>(0, (m_bnExpiresAtEpochMs - QDateTime::currentMSecsSinceEpoch()) / 1000);
+    }
+    bn.insert("remainingSeconds", static_cast<qint64>(remSec));
+    QJsonArray hist;
+    for (const QString &s : m_bnHistory) {
+        hist.append(s);
+    }
+    bn.insert("history", hist);
+    return bn;
 }
 
 void Web::refreshStateCache() {
@@ -150,6 +261,7 @@ void Web::refreshStateCache() {
         root.insert("outputFramerate", m_renderStream->outputFramerate());
         root.insert("bitrateKbps", m_renderStream->rtmpBitrateKbps());
     }
+    root.insert("breakingNews", buildBreakingNewsJson());
 
     QByteArray json = QJsonDocument(root).toJson(QJsonDocument::Compact);
     std::lock_guard<std::mutex> lock(m_stateMutex);
@@ -913,6 +1025,93 @@ void Web::serve() {
             out = buildSettingsJson();
         })) {
             sendJson(res, QJsonObject{{"error", "UI thread timeout"}}, 503);
+            return;
+        }
+        sendJson(res, out);
+    });
+
+    m_server->Get("/api/breaking-news", [this](const httplib::Request &, httplib::Response &res) {
+        m_lastViewerMs.store(nowMs());
+        QJsonObject out;
+        if (!runOnUiThread([&]() {
+            checkBreakingNewsExpiry();
+            out = buildBreakingNewsJson();
+        })) {
+            sendJson(res, QJsonObject{{"error", "UI thread timeout"}}, 503);
+            return;
+        }
+        sendJson(res, out);
+    });
+
+    m_server->Post("/api/breaking-news", [this](const httplib::Request &req, httplib::Response &res) {
+        m_lastViewerMs.store(nowMs());
+        QJsonDocument doc = QJsonDocument::fromJson(QByteArray::fromStdString(req.body));
+        if (!doc.isObject()) {
+            sendJson(res, QJsonObject{{"error", "invalid body"}}, 400);
+            return;
+        }
+        QJsonObject obj = doc.object();
+        QJsonObject out;
+        QString err;
+        if (!runOnUiThread([&]() {
+            if (obj.contains("deleteHistory")) {
+                const QString target = obj.value("deleteHistory").toString().trimmed();
+                if (!target.isEmpty()) {
+                    for (int i = m_bnHistory.size() - 1; i >= 0; --i) {
+                        if (m_bnHistory[i].compare(target, Qt::CaseInsensitive) == 0) {
+                            m_bnHistory.removeAt(i);
+                        }
+                    }
+                    saveBreakingNews();
+                }
+            }
+            if (obj.value("clearHistory").toBool(false)) {
+                m_bnHistory.clear();
+                saveBreakingNews();
+            }
+            if (obj.contains("enabled") || obj.contains("headline") || obj.contains("durationMinutes")) {
+                if (obj.contains("headline")) {
+                    m_bnHeadline = obj.value("headline").toString().trimmed();
+                }
+                if (obj.contains("durationMinutes")) {
+                    m_bnDurationMinutes = std::max(0, std::min(1440, obj.value("durationMinutes").toInt(0)));
+                }
+                const bool wantEnabled = obj.contains("enabled") ? obj.value("enabled").toBool() : m_bnEnabled;
+                if (wantEnabled) {
+                    if (m_bnHeadline.isEmpty()) {
+                        err = QStringLiteral("Headline cannot be empty");
+                        out = buildBreakingNewsJson();
+                        return;
+                    }
+                    m_bnEnabled = true;
+                    m_bnExpiresAtEpochMs = (m_bnDurationMinutes > 0)
+                        ? (QDateTime::currentMSecsSinceEpoch() + static_cast<int64_t>(m_bnDurationMinutes) * 60000LL)
+                        : 0;
+                    for (int i = m_bnHistory.size() - 1; i >= 0; --i) {
+                        if (m_bnHistory[i].compare(m_bnHeadline, Qt::CaseInsensitive) == 0) {
+                            m_bnHistory.removeAt(i);
+                        }
+                    }
+                    m_bnHistory.prepend(m_bnHeadline);
+                    while (m_bnHistory.size() > 25) {
+                        m_bnHistory.removeLast();
+                    }
+                } else {
+                    m_bnEnabled = false;
+                    m_bnExpiresAtEpochMs = 0;
+                }
+                saveBreakingNews();
+                applyBreakingNewsToQml();
+            }
+            refreshStateCache();
+            requestGrab();
+            out = buildBreakingNewsJson();
+        })) {
+            sendJson(res, QJsonObject{{"error", "UI thread timeout"}}, 503);
+            return;
+        }
+        if (!err.isEmpty()) {
+            sendJson(res, QJsonObject{{"error", err}}, 400);
             return;
         }
         sendJson(res, out);
