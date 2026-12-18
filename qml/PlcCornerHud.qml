@@ -15,6 +15,9 @@ Item {
     property real floorTemp: 0.0
     property bool hasFloorTemp: false
 
+    property real shellTemp: 0.0
+    property bool hasShellTemp: false
+
     property real yardTemp: 0.0
     property bool hasYardTemp: false
     property real yardRh: 0.0
@@ -436,17 +439,42 @@ Item {
                 color: "#1AFFFFFF"
             }
 
-            // House footer: Floor + Yard
+            // House footer: Shell (when strictly valid) + Floor + Yard
             RowLayout {
                 visible: !hud.isYard
                 Layout.fillWidth: true
-                spacing: 12
+                spacing: 10
+
+                RowLayout {
+                    visible: hud.hasShellTemp
+                    spacing: 7
+
+                    Rectangle {
+                        width: 10
+                        height: 10
+                        radius: 5
+                        color: "#F59E0B"
+                        Layout.alignment: Qt.AlignVCenter
+                    }
+
+                    Text {
+                        textFormat: Text.RichText
+                        text: "Shell: <b style='color:#FDE68A;'>" + hud.fmtTemp(hud.shellTemp, hud.hasShellTemp, "°F") + "</b>"
+                        color: "#CBD5E1"
+                        font.pixelSize: 21
+                    }
+                }
+
+                Item {
+                    visible: hud.hasShellTemp
+                    Layout.fillWidth: true
+                }
 
                 Text {
                     textFormat: Text.RichText
                     text: "Floor: <b style='color:#FFFFFF;'>" + hud.fmtTemp(hud.floorTemp, hud.hasFloorTemp, "°F") + "</b>"
                     color: "#CBD5E1"
-                    font.pixelSize: 24
+                    font.pixelSize: hud.hasShellTemp ? 21 : 24
                 }
 
                 Item { Layout.fillWidth: true }
@@ -455,7 +483,7 @@ Item {
                     textFormat: Text.RichText
                     text: "Yard: <b style='color:#FFFFFF;'>" + hud.fmtTemp(hud.yardTemp, hud.hasYardTemp, "°F") + "</b>"
                     color: "#CBD5E1"
-                    font.pixelSize: 24
+                    font.pixelSize: hud.hasShellTemp ? 21 : 24
                 }
             }
 

@@ -3,6 +3,7 @@
         <file>qml/EnvironmentalOverlay.qml</file>
         <file>qml/PlcCornerHud.qml</file>
         <file>qml/PipOverlay.qml</file>
+        <file>qml/ThermalReticleOverlay.qml</file>
         <file>qml/NewsOverlay.qml</file>
         <file>qml/StatsOverlay.qml</file>
         <file>qml/TimeOverlay.qml</file>

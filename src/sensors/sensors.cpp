@@ -12,6 +12,7 @@
  *
  *
  */
+#include <cmath>
 #include <iostream>
 
 #include <QDebug>
@@ -171,6 +172,11 @@ void Sensors::notifyCameraSelected(const QString &cameraTitle) {
 void Sensors::reloadEntityMappings() {
     m_settings.sync();
     m_fan_explicit = !configuredEntity(HAFanEntityKey, "").isEmpty();
+    m_has_shell_temp_value = false;
+    m_shell_valid = false;
+    m_has_shell_temp = false;
+    m_has_thermal_pos = false;
+    Q_EMIT hudTelemetryChanged();
     if (m_home_assistant) {
         QMetaObject::invokeMethod(m_home_assistant, "reapplyCachedStates", Qt::QueuedConnection);
     }
@@ -249,6 +255,10 @@ void Sensors::process(SensorValue sensorValue) {
         const QString houseTempEnt = configuredEntity(HAHouseTempEntityKey, "sensor.tortoise_plc_effective_temperature");
         const QString houseHumEnt = configuredEntity(HAHouseHumidityEntityKey, "sensor.tortoise_plc_humidity");
         const QString floorTempEnt = configuredEntity(HAFloorTempEntityKey, "sensor.p1_center_temperature");
+        const QString shellTempEnt = configuredEntity(HAShellTempEntityKey, "sensor.tortoise_shell_temperature");
+        const QString shellValidEnt = configuredEntity(HAShellValidEntityKey, "binary_sensor.tortoise_shell_valid");
+        const QString thermalPosEnt = configuredEntity(HAThermalPositionEntityKey, "sensor.tortoise_thermal_position");
+        const QString thermalCamEnt = configuredEntity(HAThermalCameraInUseEntityKey, "sensor.esp32_p4_dev_kit_thermal_camera_in_use");
         const QString yardTempEnt = configuredEntity(HAYardTempEntityKey, "sensor.back_porch_sensor_temperature");
         const QString yardHumEnt = configuredEntity(HAYardHumidityEntityKey, "sensor.back_porch_sensor_humidity");
         const QString thermostatEnt = configuredEntity(HAThermostatEntityKey, "climate.tortoise_plc_tortoise_thermostat");
@@ -256,6 +266,16 @@ void Sensors::process(SensorValue sensorValue) {
         const QString fanEnt = configuredEntity(HAFanEntityKey, "");
         const QString weatherEnt = configuredEntity(HAWeatherEntityKey, "weather.home");
 
+        if (sensorValue.sensor_type == SensorTypes::SensorType::Temperature && idLower == shellTempEnt) {
+            if (sensorValue.temperature.has_value() && std::isfinite(sensorValue.temperature.value())) {
+                m_shell_temp = sensorValue.temperature.value();
+                m_has_shell_temp_value = true;
+            } else {
+                m_has_shell_temp_value = false;
+            }
+            m_has_shell_temp = m_shell_valid && m_has_shell_temp_value && std::isfinite(m_shell_temp);
+            hudChanged = true;
+        }
         if (sensorValue.temperature.has_value()) {
             const double t = sensorValue.temperature.value();
             if (idLower == houseTempEnt) {
@@ -318,11 +338,32 @@ void Sensors::process(SensorValue sensorValue) {
                 m_uv_on = sensorValue.state.value();
                 hudChanged = true;
             }
+            if (idLower == shellValidEnt) {
+                m_shell_valid = sensorValue.state.value();
+                m_has_shell_temp = m_shell_valid && m_has_shell_temp_value && std::isfinite(m_shell_temp);
+                hudChanged = true;
+            }
             if (!fanEnt.isEmpty() && idLower == fanEnt) {
                 m_fan_explicit = true;
                 m_fan_on = sensorValue.state.value();
                 hudChanged = true;
             }
+        }
+        if (sensorValue.sensor_type == SensorTypes::SensorType::ThermalPosition && idLower == thermalPosEnt) {
+            const bool valid = sensorValue.thermal_position_valid.value_or(false) &&
+                               sensorValue.thermal_x_pct.has_value() &&
+                               sensorValue.thermal_y_pct.has_value();
+            m_has_thermal_pos = valid;
+            if (valid) {
+                m_thermal_pos_x = sensorValue.thermal_x_pct.value();
+                m_thermal_pos_y = sensorValue.thermal_y_pct.value();
+                m_thermal_score = sensorValue.thermal_score.value_or(0.0);
+            }
+            hudChanged = true;
+        }
+        if (sensorValue.sensor_type == SensorTypes::SensorType::TextValue && idLower == thermalCamEnt) {
+            m_thermal_camera_in_use = sensorValue.text_value.value_or(QString());
+            hudChanged = true;
         }
         if (sensorValue.sensor_type == SensorTypes::SensorType::Weather && idLower == weatherEnt) {
             if (sensorValue.weather_condition.has_value()) {

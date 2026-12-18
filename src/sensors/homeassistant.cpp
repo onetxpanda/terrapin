@@ -1,3 +1,4 @@
+#include <cmath>
 #include <iostream>
 
 #include <QtEndian>
@@ -242,7 +243,13 @@ static QString formatWeatherCondition(const QString &raw) {
     return out;
 }
 
+static QString haEntityOrDefault(const QSettings &settings, const char *key, const char *fallback) {
+    QString val = settings.value(key).toString().trimmed();
+    return val.isEmpty() ? QString::fromLatin1(fallback) : val;
+}
+
 void HomeAssistant::reapplyCachedStates() {
+    m_settings.sync();
     for (auto it = m_stateCache.constBegin(); it != m_stateCache.constEnd(); ++it) {
         handleNewStateData(it.key(), it.value(), true);
     }
@@ -321,6 +328,68 @@ void HomeAssistant::handleNewStateData(QString entity_id, QVariantMap state, boo
         if (ok) {
             sensorValue.humidity = h;
         }
+    } else if (entity_id.startsWith(QStringLiteral("switch.")) ||
+               entity_id.startsWith(QStringLiteral("fan.")) ||
+               entity_id.startsWith(QStringLiteral("binary_sensor."))) {
+        sensorValue.sensor_type = SensorTypes::SensorType::Power;
+        if (stateStr == QStringLiteral("on")) {
+            sensorValue.state = true;
+        } else if (stateStr == QStringLiteral("off") ||
+                   stateStr == QStringLiteral("unknown") ||
+                   stateStr == QStringLiteral("unavailable") ||
+                   stateStr.isEmpty()) {
+            sensorValue.state = false;
+        }
+    } else if (entity_id.compare(haEntityOrDefault(m_settings, HAThermalPositionEntityKey,
+                                     "sensor.tortoise_thermal_position"),
+                                 Qt::CaseInsensitive) == 0 ||
+               (attributes.contains(QStringLiteral("x_pct")) && attributes.contains(QStringLiteral("y_pct")))) {
+        sensorValue.sensor_type = SensorTypes::SensorType::ThermalPosition;
+        const QString lowered = stateStr.trimmed().toLower();
+        bool validPos = false;
+        double xPct = 0.0;
+        double yPct = 0.0;
+        if (!lowered.isEmpty() && lowered != QStringLiteral("none") &&
+            lowered != QStringLiteral("unknown") && lowered != QStringLiteral("unavailable")) {
+            bool okX = false;
+            bool okY = false;
+            if (attributes.contains(QStringLiteral("x_pct")) && attributes.contains(QStringLiteral("y_pct"))) {
+                xPct = attributes.value(QStringLiteral("x_pct")).toDouble(&okX);
+                yPct = attributes.value(QStringLiteral("y_pct")).toDouble(&okY);
+            }
+            if (!okX || !okY) {
+                const QStringList parts = stateStr.split(',');
+                if (parts.size() >= 2) {
+                    xPct = parts[0].trimmed().toDouble(&okX);
+                    yPct = parts[1].trimmed().toDouble(&okY);
+                }
+            }
+            if (okX && okY && std::isfinite(xPct) && std::isfinite(yPct) &&
+                xPct >= 0.0 && xPct <= 100.0 && yPct >= 0.0 && yPct <= 100.0) {
+                validPos = true;
+            }
+        }
+        sensorValue.thermal_position_valid = validPos;
+        if (validPos) {
+            sensorValue.thermal_x_pct = xPct;
+            sensorValue.thermal_y_pct = yPct;
+            bool okS = false;
+            double sc = attributes.value(QStringLiteral("score")).toDouble(&okS);
+            if (okS && std::isfinite(sc)) {
+                sensorValue.thermal_score = sc;
+            }
+        }
+    } else if (entity_id.compare(haEntityOrDefault(m_settings, HAThermalCameraInUseEntityKey,
+                                     "sensor.esp32_p4_dev_kit_thermal_camera_in_use"),
+                                 Qt::CaseInsensitive) == 0) {
+        sensorValue.sensor_type = SensorTypes::SensorType::TextValue;
+        const QString trimmed = stateStr.trimmed();
+        if (trimmed.compare(QStringLiteral("unknown"), Qt::CaseInsensitive) == 0 ||
+            trimmed.compare(QStringLiteral("unavailable"), Qt::CaseInsensitive) == 0) {
+            sensorValue.text_value = QString();
+        } else {
+            sensorValue.text_value = trimmed;
+        }
     } else if (attributes.contains("device_class")) {
         auto device_class = attributes.value("device_class").toString();
 
@@ -328,14 +397,14 @@ void HomeAssistant::handleNewStateData(QString entity_id, QVariantMap state, boo
             sensorValue.sensor_type = SensorTypes::SensorType::Humidity;
             bool ok = false;
             double val = stateStr.toDouble(&ok);
-            if (ok) {
+            if (ok && std::isfinite(val)) {
                 sensorValue.humidity = val;
             }
         } else if (device_class == "temperature") {
             sensorValue.sensor_type = SensorTypes::SensorType::Temperature;
             bool ok = false;
             double val = stateStr.toDouble(&ok);
-            if (ok) {
+            if (ok && std::isfinite(val)) {
                 sensorValue.temperature = val;
             }
         } else if (device_class == "switch" || device_class == "outlet") {
@@ -347,19 +416,12 @@ void HomeAssistant::handleNewStateData(QString entity_id, QVariantMap state, boo
             sensorValue.sensor_type = SensorTypes::SensorType::Power;
             bool ok = false;
             double val = stateStr.toDouble(&ok);
-            if (ok) {
+            if (ok && std::isfinite(val)) {
                 sensorValue.current_power = val;
             }
         }
     } else {
-        if (entity_id.startsWith(QStringLiteral("switch.")) ||
-            entity_id.startsWith(QStringLiteral("fan.")) ||
-            entity_id.startsWith(QStringLiteral("binary_sensor."))) {
-            if (stateStr == "on" || stateStr == "off") {
-                sensorValue.sensor_type = SensorTypes::SensorType::Power;
-                sensorValue.state = (stateStr == "on");
-            }
-        } else if (sensorValue.id == "input_select.tortoise_camera_view") {
+        if (sensorValue.id == "input_select.tortoise_camera_view") {
             sensorValue.sensor_type = SensorTypes::SensorType::CameraSwitcher;
             if (state.contains("state")) {
                 sensorValue.current_camera = stateStr;
@@ -383,14 +445,18 @@ void HomeAssistant::handleNewStateData(QString entity_id, QVariantMap state, boo
         } else if (entity_id.startsWith(QStringLiteral("sensor."))) {
             bool ok = false;
             double val = stateStr.toDouble(&ok);
-            if (ok) {
-                const QString unit = attributes.value("unit_of_measurement").toString();
-                if (unit.contains(QStringLiteral("°")) || unit == QStringLiteral("F") || unit == QStringLiteral("C") ||
-                    entity_id.contains(QStringLiteral("temp"), Qt::CaseInsensitive)) {
-                    sensorValue.sensor_type = SensorTypes::SensorType::Temperature;
+            const QString unit = attributes.value("unit_of_measurement").toString();
+            const bool looksTemp = unit.contains(QStringLiteral("°")) || unit == QStringLiteral("F") || unit == QStringLiteral("C") ||
+                                   entity_id.contains(QStringLiteral("temp"), Qt::CaseInsensitive);
+            const bool looksHum = unit == QStringLiteral("%") && entity_id.contains(QStringLiteral("humid"), Qt::CaseInsensitive);
+            if (looksTemp) {
+                sensorValue.sensor_type = SensorTypes::SensorType::Temperature;
+                if (ok && std::isfinite(val)) {
                     sensorValue.temperature = val;
-                } else if (unit == QStringLiteral("%") && entity_id.contains(QStringLiteral("humid"), Qt::CaseInsensitive)) {
-                    sensorValue.sensor_type = SensorTypes::SensorType::Humidity;
+                }
+            } else if (looksHum) {
+                sensorValue.sensor_type = SensorTypes::SensorType::Humidity;
+                if (ok && std::isfinite(val)) {
                     sensorValue.humidity = val;
                 }
             }

@@ -44,6 +44,7 @@
     home: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>',
     warn: '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2L1 21h22L12 2zm0 3.5L20.5 19h-17L12 5.5zM11 10v4h2v-4h-2zm0 6v2h2v-2h-2z"/></svg>',
     video: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>',
+    crosshair: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><line x1="22" y1="12" x2="18" y2="12"/><line x1="6" y1="12" x2="2" y2="12"/><line x1="12" y1="6" x2="12" y2="2"/><line x1="12" y1="22" x2="12" y2="18"/></svg>',
   };
 
   // ── Formatting & Helpers ───────────────────────────────────────────────────
@@ -798,7 +799,7 @@
 
             <div class="field field-full">
               <label class="flabel" for="inPipUrl">Or Direct RTSP URL (overrides dropdown)</label>
-              <input id="inPipUrl" type="text" value="${isDirectUrl ? esc(p.sourceStream) : ''}" placeholder="rtsp://192.168.1.204:554/stream" autocomplete="off" spellcheck="false">
+              <input id="inPipUrl" type="text" value="${isDirectUrl ? esc(p.sourceStream) : ''}" placeholder="rtsp://192.168.1.12:8554/thermal_camera" autocomplete="off" spellcheck="false">
             </div>
 
             <div class="field">
@@ -1503,6 +1504,15 @@
           <span class="pill-badge${ov.showEnvironmentalOverlay ? ' on' : ''}">${ov.showEnvironmentalOverlay ? 'ON' : 'OFF'}</span>
         </button>
 
+        <button type="button" class="toggle-tile${ov.showThermalReticle ? ' on' : ''}" data-ov="showThermalReticle">
+          <div class="tile-icon">${ICONS.crosshair}</div>
+          <div class="tile-body">
+            <div class="tile-title">Thermal Reticle</div>
+            <div class="tile-sub">Tracked shell marker on thermal view</div>
+          </div>
+          <span class="pill-badge${ov.showThermalReticle ? ' on' : ''}">${ov.showThermalReticle ? 'ON' : 'OFF'}</span>
+        </button>
+
         <button type="button" class="toggle-tile${ov.showStatsOverlay ? ' on' : ''}" data-ov="showStatsOverlay">
           <div class="tile-icon">${ICONS.activity}</div>
           <div class="tile-body">
@@ -1663,6 +1673,10 @@
       { key: 'thermostatEntity', label: 'PLC Thermostat (climate)', ph: 'climate.tortoise_plc_tortoise_thermostat' },
       { key: 'uvSwitchEntity', label: 'UV Light Switch', ph: 'switch.tortoise_plc_uv_light' },
       { key: 'floorTempEntity', label: 'Floor Temp (Thermal)', ph: 'sensor.p1_center_temperature' },
+      { key: 'shellTempEntity', label: 'Tortoise Shell Temp', ph: 'sensor.tortoise_shell_temperature' },
+      { key: 'shellValidEntity', label: 'Tortoise Shell Valid', ph: 'binary_sensor.tortoise_shell_valid' },
+      { key: 'thermalPositionEntity', label: 'Thermal Position', ph: 'sensor.tortoise_thermal_position' },
+      { key: 'thermalCameraInUseEntity', label: 'Thermal Sensor In Use', ph: 'sensor.esp32_p4_dev_kit_thermal_camera_in_use' },
       { key: 'yardTempEntity', label: 'Yard Temp', ph: 'sensor.back_porch_sensor_temperature' },
       { key: 'yardHumidityEntity', label: 'Yard Humidity', ph: 'sensor.back_porch_sensor_humidity' },
       { key: 'weatherEntity', label: 'Yard Weather', ph: 'weather.home' },
@@ -1855,6 +1869,14 @@
           <div class="diag-row">
             <span class="diag-label">Floor Temp</span>
             <span class="diag-val ${tel.hasFloorTemp ? 'ok' : ''}">${tel.hasFloorTemp ? `${Number(tel.floorTemp).toFixed(1)}°F` : '--'}</span>
+          </div>
+          <div class="diag-row">
+            <span class="diag-label">Tortoise Shell</span>
+            <span class="diag-val ${tel.hasShellTemp ? 'ok' : ''}">${tel.hasShellTemp ? `${Number(tel.shellTemp).toFixed(1)}°F · Valid` : (tel.shellValid ? 'Valid · Waiting for numeric' : 'Not in thermal view')}</span>
+          </div>
+          <div class="diag-row">
+            <span class="diag-label">Thermal Tracking</span>
+            <span class="diag-val ${tel.hasThermalPosition ? 'ok' : ''}">${tel.hasThermalPosition ? `${Number(tel.thermalPosX).toFixed(1)}%, ${Number(tel.thermalPosY).toFixed(1)}%${tel.thermalScore > 0 ? ` (${Math.round(tel.thermalScore * 100)}%)` : ''}` : 'None'}${tel.thermalCameraInUse ? ` · ${esc(tel.thermalCameraInUse)}` : ''}</span>
           </div>
           <div class="diag-row">
             <span class="diag-label">Yard / Weather</span>

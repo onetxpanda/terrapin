@@ -468,6 +468,7 @@ QJsonObject Web::buildSettingsJson() const {
     if (m_appSettings) {
         overlays.insert("showTimeOverlay", m_appSettings->property("showTimeOverlay").toBool());
         overlays.insert("showEnvironmentalOverlay", m_appSettings->property("showEnvironmentalOverlay").toBool());
+        overlays.insert("showThermalReticle", m_appSettings->property("showThermalReticle").toBool());
         overlays.insert("showStatsOverlay", m_appSettings->property("showStatsOverlay").toBool());
 
         alerts.insert("notificationsEnabled", m_appSettings->property("notificationsEnabled").toBool());
@@ -506,7 +507,9 @@ QJsonObject Web::buildSettingsJson() const {
         QJsonObject mapping;
         static const char *kMapKeys[] = {
             "houseTempEntity", "houseHumidityEntity", "thermostatEntity", "uvSwitchEntity",
-            "fanEntity", "floorTempEntity", "yardTempEntity", "yardHumidityEntity",
+            "fanEntity", "floorTempEntity", "shellTempEntity", "shellValidEntity",
+            "thermalPositionEntity", "thermalCameraInUseEntity",
+            "yardTempEntity", "yardHumidityEntity",
             "weatherEntity", "messageEntity",
             "heaterPowerEntity", "heaterSwitchEntity", "lightPowerEntity", "lightSwitchEntity",
             "temperatureEntity", "humidityEntity", "indoorTemperatureEntity", "indoorHumidityEntity"
@@ -532,6 +535,14 @@ QJsonObject Web::buildSettingsJson() const {
         tel.insert("hasHouseHumidity", m_sensors->property("hasHouseHumidity").toBool());
         tel.insert("floorTemp", m_sensors->property("floorTemp").toDouble());
         tel.insert("hasFloorTemp", m_sensors->property("hasFloorTemp").toBool());
+        tel.insert("shellTemp", m_sensors->property("shellTemp").toDouble());
+        tel.insert("hasShellTemp", m_sensors->property("hasShellTemp").toBool());
+        tel.insert("shellValid", m_sensors->property("shellValid").toBool());
+        tel.insert("hasThermalPosition", m_sensors->property("hasThermalPosition").toBool());
+        tel.insert("thermalPosX", m_sensors->property("thermalPosX").toDouble());
+        tel.insert("thermalPosY", m_sensors->property("thermalPosY").toDouble());
+        tel.insert("thermalScore", m_sensors->property("thermalScore").toDouble());
+        tel.insert("thermalCameraInUse", m_sensors->property("thermalCameraInUse").toString());
         tel.insert("yardTemp", m_sensors->property("yardTemp").toDouble());
         tel.insert("hasYardTemp", m_sensors->property("hasYardTemp").toBool());
         tel.insert("yardHumidity", m_sensors->property("yardHumidity").toDouble());
@@ -822,6 +833,7 @@ void Web::serve() {
                 QJsonObject ov = obj.value("overlays").toObject();
                 if (ov.contains("showTimeOverlay")) m_appSettings->setProperty("showTimeOverlay", ov.value("showTimeOverlay").toBool());
                 if (ov.contains("showEnvironmentalOverlay")) m_appSettings->setProperty("showEnvironmentalOverlay", ov.value("showEnvironmentalOverlay").toBool());
+                if (ov.contains("showThermalReticle")) m_appSettings->setProperty("showThermalReticle", ov.value("showThermalReticle").toBool());
                 if (ov.contains("showStatsOverlay")) m_appSettings->setProperty("showStatsOverlay", ov.value("showStatsOverlay").toBool());
             }
             if (m_appSettings && obj.contains("alerts") && obj.value("alerts").isObject()) {
@@ -866,7 +878,9 @@ void Web::serve() {
                         QJsonObject mp = ha.value("mapping").toObject();
                         static const char *kMapKeys[] = {
                             "houseTempEntity", "houseHumidityEntity", "thermostatEntity", "uvSwitchEntity",
-                            "fanEntity", "floorTempEntity", "yardTempEntity", "yardHumidityEntity",
+                            "fanEntity", "floorTempEntity", "shellTempEntity", "shellValidEntity",
+                            "thermalPositionEntity", "thermalCameraInUseEntity",
+                            "yardTempEntity", "yardHumidityEntity",
                             "weatherEntity", "messageEntity",
                             "heaterPowerEntity", "heaterSwitchEntity", "lightPowerEntity", "lightSwitchEntity",
                             "temperatureEntity", "humidityEntity", "indoorTemperatureEntity", "indoorHumidityEntity"

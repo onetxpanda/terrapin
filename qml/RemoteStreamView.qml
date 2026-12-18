@@ -11,6 +11,7 @@ Item {
 
     property string streamName: ""
     property bool isActive: false
+    property bool enableReticle: true
     property bool restarting: false
     property string currentPipeline: ""
     readonly property int videoWidth: _player.videoWidth
@@ -139,6 +140,23 @@ Item {
                 startupWatchdog.stop()
             }
         }
+    }
+
+    ThermalReticleOverlay {
+        anchors.fill: parent
+        z: 3
+        compact: false
+        active: _root.enableReticle &&
+                _root.isActive &&
+                _root.streamName.toLowerCase().indexOf("thermal") >= 0 &&
+                settings.showThermalReticle &&
+                sensors.hasThermalPosition
+        xPct: sensors.thermalPosX
+        yPct: sensors.thermalPosY
+        shellTemp: sensors.shellTemp
+        hasShellTemp: sensors.hasShellTemp
+        videoWidth: _root.videoWidth
+        videoHeight: _root.videoHeight
     }
 
     PrivacyMaskOverlay {

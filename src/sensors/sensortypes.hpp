@@ -31,7 +31,9 @@ public:
         TextSelection,
         CameraSwitcher,
         Climate,
-        Weather
+        Weather,
+        ThermalPosition,
+        TextValue
     };
     Q_ENUM(SensorType)
 
@@ -82,6 +84,11 @@ public:
     std::optional<double> target_temp_low;
     std::optional<double> target_temp_high;
     std::optional<QString> weather_condition;
+    std::optional<bool> thermal_position_valid;
+    std::optional<double> thermal_x_pct;
+    std::optional<double> thermal_y_pct;
+    std::optional<double> thermal_score;
+    std::optional<QString> text_value;
 };
 
 Q_DECLARE_METATYPE(SensorValue)

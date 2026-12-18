@@ -598,10 +598,22 @@ void Go2RtcClient::loadPipConfigs() {
         return;
     }
     const QJsonObject obj = doc.object();
+    bool migrated = false;
     for (auto it = obj.constBegin(); it != obj.constEnd(); ++it) {
         if (it.value().isObject()) {
-            m_pipConfigs.insert(it.key(), it.value().toObject().toVariantMap());
+            QVariantMap cfg = it.value().toObject().toVariantMap();
+            const QString src = cfg.value(QStringLiteral("sourceStream")).toString().trimmed();
+            if (src.startsWith(QStringLiteral("rtsp://192.168.1.204"), Qt::CaseInsensitive)) {
+                qInfo(go2rtcclient) << "Migrating PiP source for" << it.key()
+                                    << "from direct ESP32-P4 URL" << src << "to go2rtc stream thermal_camera";
+                cfg.insert(QStringLiteral("sourceStream"), QStringLiteral("thermal_camera"));
+                migrated = true;
+            }
+            m_pipConfigs.insert(it.key(), cfg);
         }
+    }
+    if (migrated) {
+        savePipConfigs();
     }
 }
 

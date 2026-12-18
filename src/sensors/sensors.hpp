@@ -94,6 +94,14 @@ public:
     Q_PROPERTY(bool hasHouseHumidity MEMBER m_has_house_humidity NOTIFY hudTelemetryChanged)
     Q_PROPERTY(double floorTemp MEMBER m_floor_temp NOTIFY hudTelemetryChanged)
     Q_PROPERTY(bool hasFloorTemp MEMBER m_has_floor_temp NOTIFY hudTelemetryChanged)
+    Q_PROPERTY(double shellTemp MEMBER m_shell_temp NOTIFY hudTelemetryChanged)
+    Q_PROPERTY(bool hasShellTemp MEMBER m_has_shell_temp NOTIFY hudTelemetryChanged)
+    Q_PROPERTY(bool shellValid MEMBER m_shell_valid NOTIFY hudTelemetryChanged)
+    Q_PROPERTY(bool hasThermalPosition MEMBER m_has_thermal_pos NOTIFY hudTelemetryChanged)
+    Q_PROPERTY(double thermalPosX MEMBER m_thermal_pos_x NOTIFY hudTelemetryChanged)
+    Q_PROPERTY(double thermalPosY MEMBER m_thermal_pos_y NOTIFY hudTelemetryChanged)
+    Q_PROPERTY(double thermalScore MEMBER m_thermal_score NOTIFY hudTelemetryChanged)
+    Q_PROPERTY(QString thermalCameraInUse MEMBER m_thermal_camera_in_use NOTIFY hudTelemetryChanged)
     Q_PROPERTY(double yardTemp MEMBER m_yard_temp NOTIFY hudTelemetryChanged)
     Q_PROPERTY(bool hasYardTemp MEMBER m_has_yard_temp NOTIFY hudTelemetryChanged)
     Q_PROPERTY(double yardHumidity MEMBER m_yard_humidity NOTIFY hudTelemetryChanged)
@@ -256,6 +264,15 @@ private:
     bool m_has_house_humidity = false;
     double m_floor_temp = 0.0;
     bool m_has_floor_temp = false;
+    double m_shell_temp = 0.0;
+    bool m_has_shell_temp_value = false;
+    bool m_shell_valid = false;
+    bool m_has_shell_temp = false;
+    bool m_has_thermal_pos = false;
+    double m_thermal_pos_x = 0.0;
+    double m_thermal_pos_y = 0.0;
+    double m_thermal_score = 0.0;
+    QString m_thermal_camera_in_use;
     double m_yard_temp = 0.0;
     bool m_has_yard_temp = false;
     double m_yard_humidity = 0.0;
