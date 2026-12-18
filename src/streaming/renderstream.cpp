@@ -428,6 +428,7 @@ void RenderStream::cleanup_gl() {
 
 RenderStream::~RenderStream() {
     m_encoding.store(false);
+    m_frame_pacer.stop();
     m_watchdog.stop();
 
     if (window()) {
@@ -543,6 +544,25 @@ void RenderStream::run()
     m_watchdog.setSingleShot(false);
     m_watchdog.start(1000);
     QObject::connect(&m_watchdog, &QTimer::timeout, this, &RenderStream::watchdog);
+
+    // Fallback frame pacer: if no camera frame triggered a scene repaint within
+    // a frame interval (e.g., during camera switch or RTSP reconnect), nudge Qt
+    // to repaint so the H.264/RTMP stream keeps a steady cadence without stalls.
+    m_frame_pacer.setSingleShot(false);
+    m_frame_pacer.setTimerType(Qt::PreciseTimer);
+    const int pacerMs = std::max(16, 1000 / std::max(10, m_target_fps));
+    QObject::connect(&m_frame_pacer, &QTimer::timeout, this, [this]() {
+        if (!m_encoding.load() || !window() || !window()->isExposed()) {
+            return;
+        }
+        int64_t now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+        int64_t staleThreshold = std::max<int64_t>(20, (1000 / std::max(10, m_target_fps)) + 5);
+        if (now_ms - m_last_render_ms.load() >= staleThreshold) {
+            window()->update();
+        }
+    });
+    m_frame_pacer.start(pacerMs);
 
     if (rtmpEnabled()) {
         startRtmpOutput();
@@ -679,6 +699,7 @@ void RenderStream::startRtmpOutput()
     QObject::connect(thread, &QThread::started, output, &StreamOutput::run);
     QObject::connect(m_encoder, &VideoEncoder::h264DataReady, output, &StreamOutput::h264DataReceived);
     QObject::connect(output, &GstStreamOutput::statusChanged, this, &RenderStream::setRtmpStatus, Qt::QueuedConnection);
+    QObject::connect(output, &GstStreamOutput::keyframeRequested, this, &RenderStream::requestKeyframe, Qt::DirectConnection);
     setRtmpStatus(QStringLiteral("Connecting"));
     m_streams["rtmp"] = std::pair(thread, output);
     m_force_keyframe.store(true);

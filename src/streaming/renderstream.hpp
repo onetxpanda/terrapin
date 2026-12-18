@@ -169,6 +169,7 @@ private:
     int64_t m_last_submit_ms = 0;
     int m_target_fps = 30;
     QTimer m_watchdog;
+    QTimer m_frame_pacer;
     QThread *m_v4l2_capture_thread = nullptr;
 
     V4L2Capture *m_v4l2_capture = nullptr;

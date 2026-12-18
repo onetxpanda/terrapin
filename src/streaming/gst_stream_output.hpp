@@ -40,11 +40,13 @@ public:
     GstElement *m_rtmpsink= nullptr;
     GstElement *m_rtspclientsink= nullptr;
     GstElement *pipeline() const { return m_pipeline; }
+    StreamDestination destination() const { return m_destination; }
 
     Q_INVOKABLE void setAudioType(AudioType audioType) { m_audioType = audioType; }
 
 Q_SIGNALS:
     void statusChanged(const QString &status);
+    void keyframeRequested();
 
 public Q_SLOTS:
     /*

@@ -56,11 +56,11 @@ static GstBusSyncReply gst_bus_callback(GstBus *bus, GstMessage *msg, gpointer d
              * which will affect the rest of the system, such as a memory leak inside
              * gstreamer (queue element parameters don't seem to help).
              */
-            if (src == "rtmpsink") {
+            if (that->destination() == StreamDestination::RTMP || src == "rtmpsink") {
                 Q_EMIT that->statusChanged(QStringLiteral("Error: ") + errMsg);
                 if (that->beginRestart())
                 {
-                    qCritical(gststreamoutput) << "Restarting RTMP connection";
+                    qCritical(gststreamoutput) << "Restarting RTMP connection after error from" << src << ":" << errMsg;
                     Q_EMIT that->restart();
                 }
             }
@@ -68,13 +68,22 @@ static GstBusSyncReply gst_bus_callback(GstBus *bus, GstMessage *msg, gpointer d
             if (src == "rtspclientsink")
             {
                 if (that->beginRestart()) {
-                    //restarting = true;
-                    //qCritical(gststreamoutput) << "Restarting RTSP connection";
-                    //Q_EMIT that->restart();
                     QMetaObject::invokeMethod(qApp, []() { QCoreApplication::exit(1); }, Qt::QueuedConnection);
                 }
             }
 
+            break;
+        }
+        case GST_MESSAGE_WARNING: {
+            const char *src_name = (msg->src && GST_OBJECT_NAME(msg->src)) ? GST_OBJECT_NAME(msg->src) : "unknown";
+            GError *err = nullptr;
+            gchar *debug = nullptr;
+            gst_message_parse_warning(msg, &err, &debug);
+            qWarning(gststreamoutput) << "GStreamer warning from" << src_name << ":"
+                                      << (err ? err->message : "unknown")
+                                      << (debug ? debug : "");
+            if (err) g_error_free(err);
+            if (debug) g_free(debug);
             break;
         }
         case GST_MESSAGE_STATE_CHANGED: {
@@ -84,6 +93,7 @@ static GstBusSyncReply gst_bus_callback(GstBus *bus, GstMessage *msg, gpointer d
             if (GST_MESSAGE_SRC(msg) == GST_OBJECT(that->pipeline()) && old_state == GST_STATE_PAUSED && new_state == GST_STATE_PLAYING)
             {
                 that->endRestart();
+                Q_EMIT that->keyframeRequested();
                 Q_EMIT that->statusChanged(QStringLiteral("Live"));
             }
             break;
@@ -92,6 +102,13 @@ static GstBusSyncReply gst_bus_callback(GstBus *bus, GstMessage *msg, gpointer d
             break;
         }
         case GST_MESSAGE_EOS: {
+            if (that->destination() == StreamDestination::RTMP) {
+                Q_EMIT that->statusChanged(QStringLiteral("Reconnecting"));
+                if (that->beginRestart()) {
+                    qWarning(gststreamoutput) << "RTMP pipeline received EOS; restarting connection";
+                    Q_EMIT that->restart();
+                }
+            }
             break;
         }
         default: {
@@ -159,7 +176,7 @@ void GstStreamOutput::createPipeline() {
 
     render_s << "appsrc name=appsource ! ";
     render_s << "video/x-h264,stream-format=(string)byte-stream,alignment=(string)au ! ";
-    render_s << "h264parse ! ";
+    render_s << "h264parse config-interval=-1 ! ";
 
     QString urlKey = QString("%1/%2").arg(m_configKey, "url");
     QString url = m_settings->value(urlKey).toString().trimmed();
@@ -182,7 +199,7 @@ void GstStreamOutput::createPipeline() {
     url.replace('\'', "");
     Q_EMIT statusChanged(QStringLiteral("Connecting"));
 
-    render_s << "queue name=appsrc max-size-buffers=1 leaky=downstream ! ";
+    render_s << "queue name=vqueue max-size-buffers=0 max-size-bytes=0 max-size-time=2000000000 ! ";
 
     switch (m_destination)
     {
@@ -194,13 +211,14 @@ void GstStreamOutput::createPipeline() {
         }
         else if (m_audioType == AudioType::AAC)
         {
-            render_s << "mux. audiotestsrc wave=silence ! ";
-            // render_s << "mux. alsasrc device=hw:2 ! ";
+            render_s << "mux. audiotestsrc is-live=true wave=silence ! ";
+            render_s << "audio/x-raw,channels=2,rate=44100 ! ";
+            render_s << "audioconvert ! audioresample ! ";
             render_s << "voaacenc bitrate=128000 ! ";
             render_s << "aacparse ! ";
         }
         render_s << "mux. flvmux streamable=true name=mux ! ";
-        render_s << "queue ! ";
+        render_s << "queue max-size-buffers=0 max-size-bytes=0 max-size-time=2000000000 ! ";
         render_s << "rtmpsink name=rtmpsink location='" << url << " live=1' ";
 
         break;
@@ -282,6 +300,7 @@ void GstStreamOutput::handleStart()
     if (!m_pipeline) {
         return;
     }
+    Q_EMIT keyframeRequested();
     gst_element_set_state(m_pipeline, GST_STATE_PLAYING);
 }
 
