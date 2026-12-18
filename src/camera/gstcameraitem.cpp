@@ -1,5 +1,6 @@
 #include "gstcameraitem.hpp"
 
+#include <chrono>
 #include <thread>
 
 #include <QMetaObject>
@@ -11,6 +12,14 @@ Q_DECLARE_LOGGING_CATEGORY(gstcameraitem)
 Q_LOGGING_CATEGORY(gstcameraitem, "gstcameraitem")
 
 namespace {
+
+qint64 steadyNowMs() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+               std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
+
+static constexpr qint64 kFrameStallTimeoutMs = 12000;
 
 class StartPipelineJob : public QRunnable {
 public:
@@ -55,6 +64,10 @@ private:
 GSTCameraItem::GSTCameraItem(QQuickItem *parent)
     : QQuickItem{parent}
 {
+    m_frameWatchdog = new QTimer(this);
+    m_frameWatchdog->setInterval(2000);
+    m_frameWatchdog->setSingleShot(false);
+    connect(m_frameWatchdog, &QTimer::timeout, this, &GSTCameraItem::checkFrameStall);
 }
 
 GSTCameraItem::~GSTCameraItem() {
@@ -177,6 +190,32 @@ void GSTCameraItem::onSinkPadCapsChanged(GObject *padObj, GParamSpec *pspec, gpo
             }
             player->setVideoSize(w, h);
         }, Qt::QueuedConnection);
+    }
+}
+
+GstPadProbeReturn GSTCameraItem::onSinkBufferProbe(GstPad *pad, GstPadProbeInfo *info, gpointer data) {
+    Q_UNUSED(pad);
+    Q_UNUSED(info);
+    auto *ctx = static_cast<FrameProbeContext *>(data);
+    if (ctx && ctx->alive && ctx->alive->load(std::memory_order_relaxed) && ctx->lastFrameMs) {
+        ctx->lastFrameMs->store(steadyNowMs(), std::memory_order_relaxed);
+    }
+    return GST_PAD_PROBE_OK;
+}
+
+void GSTCameraItem::checkFrameStall() {
+    if (!m_active || !m_pipeline || m_startMs <= 0) {
+        return;
+    }
+    const qint64 now = steadyNowMs();
+    const qint64 lastFrame = m_lastFrameMs ? m_lastFrameMs->load(std::memory_order_relaxed) : 0;
+    const qint64 refMs = (lastFrame > 0) ? lastFrame : m_startMs;
+    const qint64 elapsed = now - refMs;
+    if (elapsed >= kFrameStallTimeoutMs) {
+        qWarning(gstcameraitem) << "Video stream stalled (no decoded frames for" << elapsed
+                                << "ms; hadFrame=" << (lastFrame > 0) << "); restarting pipeline";
+        stopInternal();
+        Q_EMIT streamError(QStringLiteral("Video stream stalled (no frames for %1 ms)").arg(elapsed));
     }
 }
 
@@ -312,6 +351,8 @@ void GSTCameraItem::startInternal() {
     m_pipeline = pipeline;
     m_qmlglsink = sink;
     m_alive = std::make_shared<std::atomic<bool>>(true);
+    m_lastFrameMs = std::make_shared<std::atomic<qint64>>(0);
+    m_startMs = steadyNowMs();
     m_busCtx = new BusContext{QPointer<GSTCameraItem>(this), m_alive};
     m_capsCtx = new BusContext{QPointer<GSTCameraItem>(this), m_alive};
 
@@ -323,9 +364,19 @@ void GSTCameraItem::startInternal() {
             m_capsCtx,
             [](gpointer p, GClosure *) { delete static_cast<BusContext *>(p); },
             static_cast<GConnectFlags>(0));
+        auto *probeCtx = new FrameProbeContext{m_alive, m_lastFrameMs};
+        m_bufferProbeId = gst_pad_add_probe(
+            m_sinkPad, GST_PAD_PROBE_TYPE_BUFFER,
+            &GSTCameraItem::onSinkBufferProbe,
+            probeCtx,
+            [](gpointer p) { delete static_cast<FrameProbeContext *>(p); });
     } else {
         delete m_capsCtx;
         m_capsCtx = nullptr;
+    }
+
+    if (m_frameWatchdog) {
+        m_frameWatchdog->start();
     }
 
     GstBus *bus = gst_pipeline_get_bus(GST_PIPELINE(m_pipeline));
@@ -364,6 +415,10 @@ void GSTCameraItem::schedulePipelineStart(GstElement *pipeRef, std::shared_ptr<s
 }
 
 void GSTCameraItem::stopInternal() {
+    if (m_frameWatchdog) {
+        m_frameWatchdog->stop();
+    }
+    m_startMs = 0;
     setPlaying(false);
     setVideoSize(0, 0);
 
@@ -371,11 +426,16 @@ void GSTCameraItem::stopInternal() {
         m_alive->store(false);
         m_alive.reset();
     }
+    m_lastFrameMs.reset();
 
     m_busCtx = nullptr;
     m_capsCtx = nullptr;
 
     if (m_sinkPad) {
+        if (m_bufferProbeId != 0) {
+            gst_pad_remove_probe(m_sinkPad, m_bufferProbeId);
+            m_bufferProbeId = 0;
+        }
         if (m_capsSignalId != 0) {
             g_signal_handler_disconnect(m_sinkPad, m_capsSignalId);
             m_capsSignalId = 0;

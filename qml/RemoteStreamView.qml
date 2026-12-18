@@ -85,7 +85,7 @@ Item {
 
     Timer {
         id: restartTimer
-        interval: 5000
+        interval: 2500
         repeat: false
         onTriggered: {
             if (_root.isActive) {

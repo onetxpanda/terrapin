@@ -8,6 +8,7 @@
 #include <QQmlEngine>
 #include <QQuickItem>
 #include <QString>
+#include <QTimer>
 
 #include <gst/gst.h>
 
@@ -65,15 +66,22 @@ private:
     void setVideoSize(int width, int height);
     void updateVideoSizeFromSink();
     void schedulePipelineStart(GstElement *pipeRef, std::shared_ptr<std::atomic<bool>> alive, int attempt);
+    void checkFrameStall();
     void startInternal();
     void stopInternal();
 
     static GstBusSyncReply busSyncHandler(GstBus *bus, GstMessage *msg, gpointer data);
     static void onSinkPadCapsChanged(GObject *padObj, GParamSpec *pspec, gpointer data);
+    static GstPadProbeReturn onSinkBufferProbe(GstPad *pad, GstPadProbeInfo *info, gpointer data);
 
     struct BusContext {
         QPointer<GSTCameraItem> player;
         std::shared_ptr<std::atomic<bool>> alive;
+    };
+
+    struct FrameProbeContext {
+        std::shared_ptr<std::atomic<bool>> alive;
+        std::shared_ptr<std::atomic<qint64>> lastFrameMs;
     };
 
     QPointer<QQuickItem> m_videoItem;
@@ -87,7 +95,11 @@ private:
     GstElement *m_qmlglsink = nullptr;
     GstPad *m_sinkPad = nullptr;
     gulong m_capsSignalId = 0;
+    gulong m_bufferProbeId = 0;
     std::shared_ptr<std::atomic<bool>> m_alive;
+    std::shared_ptr<std::atomic<qint64>> m_lastFrameMs;
+    qint64 m_startMs = 0;
+    QTimer *m_frameWatchdog = nullptr;
     BusContext *m_busCtx = nullptr;
     BusContext *m_capsCtx = nullptr;
 };
