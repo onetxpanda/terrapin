@@ -64,7 +64,7 @@ Item {
 
         readonly property int arm: Math.max(14, Math.min(28, Math.round(Math.min(width, height) * 0.16)))
         readonly property int thick: 3
-        readonly property color col: "#CCFDE68A"
+        readonly property color col: "#88FFFFFF"
 
         // Top-left
         Rectangle { x: 0; y: 0; width: bboxItem.arm; height: bboxItem.thick; radius: 1.5; color: bboxItem.col }
@@ -100,7 +100,7 @@ Item {
     Rectangle {
         width: 2
         radius: 1
-        color: "#99FDE68A"
+        color: "#55FFFFFF"
         x: Math.round(overlayRoot.anchorX - 1)
         y: Math.round(overlayRoot.placeBelow ? overlayRoot.anchorY : (overlayRoot.pillY + pillCard.height))
         height: Math.max(0, Math.round(overlayRoot.placeBelow
@@ -114,7 +114,7 @@ Item {
         width: 14
         height: 14
         radius: 7
-        color: "#55F59E0B"
+        color: "#38FFFFFF"
         x: Math.round(overlayRoot.anchorX - 7)
         y: Math.round(overlayRoot.anchorY - 7)
     }
@@ -122,21 +122,21 @@ Item {
         width: 8
         height: 8
         radius: 4
-        color: "#FDE68A"
+        color: "#FFFFFF"
         border.color: "#0B0F17"
         border.width: 1.5
         x: Math.round(overlayRoot.anchorX - 4)
         y: Math.round(overlayRoot.anchorY - 4)
     }
 
-    // Soft drop shadow behind pill
+    // Soft drop shadow behind pill (matching PlcCornerHud / PipOverlay)
     Rectangle {
         x: pillCard.x
-        y: pillCard.y + 6
+        y: pillCard.y + 8
         width: pillCard.width
         height: pillCard.height
         radius: pillCard.radius + 2
-        color: "#55000000"
+        color: "#48000000"
     }
 
     // Variant-A frosted-glass shell temperature callout pill
@@ -145,8 +145,8 @@ Item {
         x: overlayRoot.pillX
         y: overlayRoot.pillY
         radius: 16
-        color: "#D10B0F17"
-        border.color: "#8CFDE68A"
+        color: "#C20B0F17"
+        border.color: "#22FFFFFF"
         border.width: 2
         implicitWidth: pillRow.implicitWidth + 28
         implicitHeight: pillRow.implicitHeight + 14
