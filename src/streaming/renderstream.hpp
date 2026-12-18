@@ -20,6 +20,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstdint>
 #include <deque>
 #include <mutex>
 #include <thread>
@@ -115,6 +116,10 @@ public:
     QString encoderBackend() const { return m_encoderBackend; }
     bool rtmpSendingActive() const;
     double rtmpStableSec() const;
+    double measuredRenderFps() const { return m_measured_render_fps.load(); }
+    double measuredEncodeFps() const { return m_measured_encode_fps.load(); }
+    uint64_t droppedBusyFrames() const { return m_dropped_busy_total.load(); }
+    bool nativeFenceActive() const { return !m_native_fence_disabled.load(); }
 
 Q_SIGNALS:
     void forceKeyframe();
@@ -164,8 +169,17 @@ private:
     QString m_encoderBackend;
 
     std::atomic<int64_t> m_last_render_ms{0};
+    std::atomic<int64_t> m_last_submit_steady_ms{0};
     std::atomic<int64_t> m_last_h264_ms{0};
     std::atomic<int64_t> m_rtmp_live_since_ms{0};
+    std::atomic<uint64_t> m_render_frame_count{0};
+    std::atomic<uint64_t> m_encode_frame_count{0};
+    std::atomic<uint64_t> m_dropped_busy_total{0};
+    std::atomic<double> m_measured_render_fps{0.0};
+    std::atomic<double> m_measured_encode_fps{0.0};
+    uint64_t m_prev_render_count = 0;
+    uint64_t m_prev_encode_count = 0;
+    int64_t m_prev_stats_ms = 0;
     int64_t m_last_submit_ms = 0;
     int m_target_fps = 30;
     QTimer m_watchdog;

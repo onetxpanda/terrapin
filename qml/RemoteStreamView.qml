@@ -97,11 +97,11 @@ Item {
 
     Timer {
         id: startupWatchdog
-        interval: 8000
+        interval: 15000
         repeat: false
         onTriggered: {
             if (_root.isActive && !_player.playing) {
-                console.log(`RemoteStreamView(${_root.streamName}) did not reach PLAYING in 8s; retrying`)
+                console.log(`RemoteStreamView(${_root.streamName}) did not reach PLAYING in 15s; retrying`)
                 _root.startStream(true)
             }
         }

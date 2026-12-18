@@ -2665,6 +2665,10 @@
             <span class="diag-val">${esc(outFmt)}</span>
           </div>
           <div class="diag-row">
+            <span class="diag-label">Live FPS (Render / Encode)</span>
+            <span class="diag-val ${(Number(live.encodeFps || 0) >= Math.max(15, (outFps || 30) * 0.75)) ? 'ok' : 'warn'}">${Number(live.renderFps || 0).toFixed(1)} / ${Number(live.encodeFps || 0).toFixed(1)} fps · Dropped: ${Number(live.droppedBusyFrames || 0)} · ${live.nativeFenceActive === false ? 'glFinish fallback' : 'Native fence'}</span>
+          </div>
+          <div class="diag-row">
             <span class="diag-label">RTMP Output</span>
             <span class="diag-val ${rtmp.status === 'Live' ? 'ok' : (rtmp.enabled ? 'warn' : '')}">${esc(rtmp.status || (live.rtmpStatus || 'Off'))}${(rtmp.audio_mode ?? 0) === 0 ? ' · Silent AAC' : ' · Video only'}</span>
           </div>
@@ -2897,7 +2901,7 @@
 
   setInterval(() => { if (!state.hidden) loadState(); }, 2500);
   setInterval(() => { if (!state.hidden) loadYouTubeStatus(); }, 3000);
-  setInterval(() => { if (!state.hidden) fetchScreenFrame(); }, 350);
+  setInterval(() => { if (!state.hidden) fetchScreenFrame(); }, 900);
   setInterval(() => {
     if (!state.hidden) {
       renderYtStrip();

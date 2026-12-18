@@ -197,8 +197,13 @@ GstPadProbeReturn GSTCameraItem::onSinkBufferProbe(GstPad *pad, GstPadProbeInfo 
     Q_UNUSED(pad);
     Q_UNUSED(info);
     auto *ctx = static_cast<FrameProbeContext *>(data);
-    if (ctx && ctx->alive && ctx->alive->load(std::memory_order_relaxed) && ctx->lastFrameMs) {
-        ctx->lastFrameMs->store(steadyNowMs(), std::memory_order_relaxed);
+    if (ctx && ctx->alive && ctx->alive->load(std::memory_order_relaxed)) {
+        if (ctx->lastFrameMs) {
+            ctx->lastFrameMs->store(steadyNowMs(), std::memory_order_relaxed);
+        }
+        if (ctx->frameCount) {
+            ctx->frameCount->fetch_add(1, std::memory_order_relaxed);
+        }
     }
     return GST_PAD_PROBE_OK;
 }
@@ -209,11 +214,13 @@ void GSTCameraItem::checkFrameStall() {
     }
     const qint64 now = steadyNowMs();
     const qint64 lastFrame = m_lastFrameMs ? m_lastFrameMs->load(std::memory_order_relaxed) : 0;
+    const uint64_t totalFrames = m_frameCount ? m_frameCount->load(std::memory_order_relaxed) : 0;
     const qint64 refMs = (lastFrame > 0) ? lastFrame : m_startMs;
     const qint64 elapsed = now - refMs;
     if (elapsed >= kFrameStallTimeoutMs) {
         qWarning(gstcameraitem) << "Video stream stalled (no decoded frames for" << elapsed
-                                << "ms; hadFrame=" << (lastFrame > 0) << "); restarting pipeline";
+                                << "ms; hadFrame=" << (lastFrame > 0)
+                                << "totalFrames=" << totalFrames << "); restarting pipeline";
         stopInternal();
         Q_EMIT streamError(QStringLiteral("Video stream stalled (no frames for %1 ms)").arg(elapsed));
     }
@@ -352,6 +359,7 @@ void GSTCameraItem::startInternal() {
     m_qmlglsink = sink;
     m_alive = std::make_shared<std::atomic<bool>>(true);
     m_lastFrameMs = std::make_shared<std::atomic<qint64>>(0);
+    m_frameCount = std::make_shared<std::atomic<uint64_t>>(0);
     m_startMs = steadyNowMs();
     m_busCtx = new BusContext{QPointer<GSTCameraItem>(this), m_alive};
     m_capsCtx = new BusContext{QPointer<GSTCameraItem>(this), m_alive};
@@ -364,7 +372,7 @@ void GSTCameraItem::startInternal() {
             m_capsCtx,
             [](gpointer p, GClosure *) { delete static_cast<BusContext *>(p); },
             static_cast<GConnectFlags>(0));
-        auto *probeCtx = new FrameProbeContext{m_alive, m_lastFrameMs};
+        auto *probeCtx = new FrameProbeContext{m_alive, m_lastFrameMs, m_frameCount};
         m_bufferProbeId = gst_pad_add_probe(
             m_sinkPad, GST_PAD_PROBE_TYPE_BUFFER,
             &GSTCameraItem::onSinkBufferProbe,
@@ -427,6 +435,7 @@ void GSTCameraItem::stopInternal() {
         m_alive.reset();
     }
     m_lastFrameMs.reset();
+    m_frameCount.reset();
 
     m_busCtx = nullptr;
     m_capsCtx = nullptr;

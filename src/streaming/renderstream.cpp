@@ -488,6 +488,22 @@ void RenderStream::watchdog()
     }
     int64_t now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now().time_since_epoch()).count();
+    if (m_prev_stats_ms > 0) {
+        const double dtSec = static_cast<double>(now_ms - m_prev_stats_ms) / 1000.0;
+        if (dtSec >= 0.5) {
+            const uint64_t rCur = m_render_frame_count.load();
+            const uint64_t eCur = m_encode_frame_count.load();
+            m_measured_render_fps.store(static_cast<double>(rCur - m_prev_render_count) / dtSec);
+            m_measured_encode_fps.store(static_cast<double>(eCur - m_prev_encode_count) / dtSec);
+            m_prev_render_count = rCur;
+            m_prev_encode_count = eCur;
+            m_prev_stats_ms = now_ms;
+        }
+    } else {
+        m_prev_stats_ms = now_ms;
+        m_prev_render_count = m_render_frame_count.load();
+        m_prev_encode_count = m_encode_frame_count.load();
+    }
     if (now_ms - m_last_render_ms.load() >= RENDERSTREAM_WATCHDOG_TIMEOUT_SEC * 1000) {
         qCritical(renderstream) << "no frame to render within watchdog timeout";
     }
@@ -557,13 +573,14 @@ void RenderStream::run()
         if (!m_encoding.load() || !window() || !window()->isExposed()) {
             return;
         }
-        if (m_inflight_fences.load() > 0) {
+        if (m_inflight_fences.load() >= 2) {
             return;
         }
         int64_t now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now().time_since_epoch()).count();
-        int64_t staleThreshold = std::max<int64_t>(20, (1000 / std::max(10, m_target_fps)) + 5);
-        if (now_ms - m_last_render_ms.load() >= staleThreshold) {
+        int64_t lastSubmit = m_last_submit_steady_ms.load();
+        int64_t staleThreshold = std::max<int64_t>(20, (1000 / std::max(10, m_target_fps)) + 4);
+        if (lastSubmit == 0 || (now_ms - lastSubmit) >= staleThreshold) {
             window()->update();
         }
     });
@@ -620,6 +637,7 @@ void RenderStream::init_encoder()
     QObject::connect(m_encoder, &VideoEncoder::h264DataReady, this, [this](QByteArray, struct timeval) {
         m_last_h264_ms.store(std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now().time_since_epoch()).count());
+        m_encode_frame_count.fetch_add(1, std::memory_order_relaxed);
     }, Qt::DirectConnection);
 
     if (!m_submit_running.exchange(true)) {
@@ -1033,14 +1051,17 @@ void RenderStream::render()
         std::chrono::steady_clock::now().time_since_epoch()).count();
     m_last_render_ms.store(now_ms);
 
-    int64_t minIntervalMs = std::max<int64_t>(14, (1000 / std::max(10, m_target_fps)) - 3);
+    // Allow jittered camera frames (down to ~65% of nominal frame period) without dropping,
+    // while still rate-limiting rapid QML animation repaints.
+    int64_t minIntervalMs = std::max<int64_t>(12, (1000 / std::max(10, m_target_fps)) * 65 / 100);
     if (m_last_submit_ms > 0 && (now_ms - m_last_submit_ms) < minIntervalMs) {
         return;
     }
 
-    // Backpressure: never pile more than 1 in-flight GPU NV12 render pass into the command ring.
-    // Prevents iGPU queue saturation & fence timeout spirals during external GPU load.
-    if (!m_native_fence_disabled.load() && m_inflight_fences.load() >= 1) {
+    // Backpressure: allow up to 2 in-flight GPU NV12 render passes (double-buffered pipelining
+    // across our 5 GBM slots) while preventing command-ring saturation & fence timeout spirals.
+    if (!m_native_fence_disabled.load() && m_inflight_fences.load() >= 2) {
+        m_dropped_busy_total.fetch_add(1, std::memory_order_relaxed);
         return;
     }
 
@@ -1060,6 +1081,7 @@ void RenderStream::render()
 
     DMABufBuffer dmabuf_buffer;
     if (!m_encoder->try_get_render_buffer(dmabuf_buffer)) {
+        m_dropped_busy_total.fetch_add(1, std::memory_order_relaxed);
         return;
     }
 
@@ -1128,6 +1150,8 @@ void RenderStream::render()
 
     const bool logFirst = (m_last_submit_ms == 0);
     m_last_submit_ms = now_ms;
+    m_last_submit_steady_ms.store(now_ms, std::memory_order_relaxed);
+    m_render_frame_count.fetch_add(1, std::memory_order_relaxed);
 
     if (!m_native_fence_disabled.load() &&
         m_eglCreateSyncKHR && m_eglDupNativeFenceFDANDROID && m_eglDestroySyncKHR &&

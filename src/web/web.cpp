@@ -82,7 +82,7 @@ void Web::startCaptureLoop() {
         QTimer *timer = new QTimer(m_window);
         m_captureTimer = timer;
         timer->setSingleShot(false);
-        timer->setInterval(330);
+        timer->setInterval(900);
         QObject::connect(timer, &QTimer::timeout, m_window, [this]() {
             if (!m_running.load()) {
                 return;
@@ -386,6 +386,10 @@ void Web::refreshStateCache() {
         root.insert("outputHeight", m_renderStream->outputHeight());
         root.insert("outputFramerate", m_renderStream->outputFramerate());
         root.insert("bitrateKbps", m_renderStream->rtmpBitrateKbps());
+        root.insert("renderFps", m_renderStream->measuredRenderFps());
+        root.insert("encodeFps", m_renderStream->measuredEncodeFps());
+        root.insert("droppedBusyFrames", static_cast<qint64>(m_renderStream->droppedBusyFrames()));
+        root.insert("nativeFenceActive", m_renderStream->nativeFenceActive());
     }
     root.insert("breakingNews", buildBreakingNewsJson());
 
@@ -400,7 +404,7 @@ void Web::requestGrab() {
     }
 
     int64_t now = nowMs();
-    if (now - m_lastGrabMs.load() < 180) {
+    if (now - m_lastGrabMs.load() < 750) {
         return;
     }
 
@@ -410,7 +414,7 @@ void Web::requestGrab() {
 
     m_lastGrabMs.store(now);
 
-    QSharedPointer<QQuickItemGrabResult> result = m_rootItem->grabToImage(QSize(960, 540));
+    QSharedPointer<QQuickItemGrabResult> result = m_rootItem->grabToImage(QSize(640, 360));
     if (!result) {
         m_grabInFlight.store(false);
         return;

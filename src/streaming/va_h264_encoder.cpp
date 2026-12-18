@@ -34,9 +34,15 @@ bool hasGstElement(const char *name) {
 QString VaH264Encoder::pickBackend(const QString &preferredBackend) {
     const QString pref = preferredBackend.trimmed().toLower();
     if (pref == QStringLiteral("va") || pref == QStringLiteral("vaapi")) {
-        if (hasGstElement("vah264enc")) return QStringLiteral("vah264enc");
         if (hasGstElement("vah264lpenc")) return QStringLiteral("vah264lpenc");
+        if (hasGstElement("vah264enc")) return QStringLiteral("vah264enc");
         return QString();
+    }
+    if (pref == QStringLiteral("vah264enc")) {
+        return hasGstElement("vah264enc") ? QStringLiteral("vah264enc") : QString();
+    }
+    if (pref == QStringLiteral("vah264lpenc")) {
+        return hasGstElement("vah264lpenc") ? QStringLiteral("vah264lpenc") : QString();
     }
     if (pref == QStringLiteral("nvenc")) {
         return hasGstElement("nvh264enc") ? QStringLiteral("nvh264enc") : QString();
@@ -44,11 +50,11 @@ QString VaH264Encoder::pickBackend(const QString &preferredBackend) {
     if (pref == QStringLiteral("software") || pref == QStringLiteral("x264")) {
         return hasGstElement("x264enc") ? QStringLiteral("x264enc") : QString();
     }
-    if (hasGstElement("vah264enc")) {
-        return QStringLiteral("vah264enc");
-    }
     if (hasGstElement("vah264lpenc")) {
         return QStringLiteral("vah264lpenc");
+    }
+    if (hasGstElement("vah264enc")) {
+        return QStringLiteral("vah264enc");
     }
     if (hasGstElement("nvh264enc")) {
         return QStringLiteral("nvh264enc");
@@ -197,50 +203,78 @@ void VaH264Encoder::initPipeline() {
     }
 
     const int kbps = std::max(500, m_bitrate / 1000);
-    QString encChain;
-    if (m_backendName == QStringLiteral("vah264enc") || m_backendName == QStringLiteral("vah264lpenc")) {
-        QString postproc = hasGstElement("vapostproc") ? QStringLiteral("vapostproc ! ") : QString();
-        encChain = QStringLiteral("%1%2 name=enc bitrate=%3 key-int-max=%4 rate-control=cbr")
-            .arg(postproc, m_backendName).arg(kbps).arg(m_framerate);
-    } else if (m_backendName == QStringLiteral("nvh264enc")) {
-        encChain = QStringLiteral("nvh264enc name=enc bitrate=%1 gop-size=%2 preset=p5 repeat-sequence-header=true")
-            .arg(kbps).arg(m_framerate);
-    } else {
-        encChain = QStringLiteral("x264enc name=enc tune=zerolatency speed-preset=veryfast bitrate=%1 key-int-max=%2")
-            .arg(kbps).arg(m_framerate);
-    }
-
-    const QString desc = QStringLiteral(
-        "appsrc name=src is-live=true format=time do-timestamp=false block=false max-buffers=4 ! "
-        "video/x-raw,format=NV12,width=%1,height=%2,framerate=%3/1,colorimetry=bt709 ! "
-        "%4 ! "
-        "video/x-h264,profile=high ! "
-        "h264parse config-interval=1 ! "
-        "video/x-h264,stream-format=byte-stream,alignment=au ! "
-        "appsink name=sink sync=false emit-signals=false max-buffers=4 drop=true"
-    ).arg(m_width).arg(m_height).arg(m_framerate).arg(encChain);
-
-    GError *err = nullptr;
-    m_pipeline = gst_parse_launch(desc.toUtf8().constData(), &err);
-    if (err || !m_pipeline) {
-        QString msg = err ? QString::fromUtf8(err->message) : QStringLiteral("unknown parse error");
-        if (err) g_error_free(err);
-        if (m_pipeline) {
-            gst_object_unref(m_pipeline);
-            m_pipeline = nullptr;
+    auto buildPipelineFor = [&](const QString &backend) -> bool {
+        QString encChain;
+        if (backend == QStringLiteral("vah264enc") || backend == QStringLiteral("vah264lpenc")) {
+            QString postproc = hasGstElement("vapostproc") ? QStringLiteral("vapostproc ! ") : QString();
+            encChain = QStringLiteral("%1%2 name=enc bitrate=%3 key-int-max=%4 rate-control=cbr b-frames=0 target-usage=6")
+                .arg(postproc, backend).arg(kbps).arg(m_framerate);
+        } else if (backend == QStringLiteral("nvh264enc")) {
+            encChain = QStringLiteral("nvh264enc name=enc bitrate=%1 gop-size=%2 preset=p5 repeat-sequence-header=true")
+                .arg(kbps).arg(m_framerate);
+        } else {
+            encChain = QStringLiteral("x264enc name=enc tune=zerolatency speed-preset=veryfast bitrate=%1 key-int-max=%2 bframes=0")
+                .arg(kbps).arg(m_framerate);
         }
-        throw std::runtime_error(("VaH264Encoder pipeline error: " + msg).toStdString());
-    }
 
-    m_appsrc = gst_bin_get_by_name(GST_BIN(m_pipeline), "src");
-    m_enc = gst_bin_get_by_name(GST_BIN(m_pipeline), "enc");
-    m_appsink = gst_bin_get_by_name(GST_BIN(m_pipeline), "sink");
-    if (!m_appsrc || !m_enc || !m_appsink) {
-        throw std::runtime_error("VaH264Encoder missing required pipeline elements");
-    }
+        const QString desc = QStringLiteral(
+            "appsrc name=src is-live=true format=time do-timestamp=false block=false max-buffers=4 ! "
+            "video/x-raw,format=NV12,width=%1,height=%2,framerate=%3/1,colorimetry=bt709 ! "
+            "%4 ! "
+            "video/x-h264,profile=high ! "
+            "h264parse config-interval=1 ! "
+            "video/x-h264,stream-format=byte-stream,alignment=au ! "
+            "appsink name=sink sync=false emit-signals=false max-buffers=4 drop=true"
+        ).arg(m_width).arg(m_height).arg(m_framerate).arg(encChain);
 
-    if (gst_element_set_state(m_pipeline, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE) {
-        throw std::runtime_error("VaH264Encoder failed to start pipeline");
+        GError *err = nullptr;
+        GstElement *pipe = gst_parse_launch(desc.toUtf8().constData(), &err);
+        if (err || !pipe) {
+            QString msg = err ? QString::fromUtf8(err->message) : QStringLiteral("unknown parse error");
+            qWarning(vah264enc) << "Failed to parse encoder pipeline for" << backend << ":" << msg;
+            if (err) g_error_free(err);
+            if (pipe) gst_object_unref(pipe);
+            return false;
+        }
+
+        GstElement *src = gst_bin_get_by_name(GST_BIN(pipe), "src");
+        GstElement *enc = gst_bin_get_by_name(GST_BIN(pipe), "enc");
+        GstElement *sink = gst_bin_get_by_name(GST_BIN(pipe), "sink");
+        if (!src || !enc || !sink) {
+            if (src) gst_object_unref(src);
+            if (enc) gst_object_unref(enc);
+            if (sink) gst_object_unref(sink);
+            gst_object_unref(pipe);
+            return false;
+        }
+
+        if (gst_element_set_state(pipe, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE) {
+            qWarning(vah264enc) << "Failed to start encoder pipeline for" << backend;
+            gst_element_set_state(pipe, GST_STATE_NULL);
+            gst_object_unref(src);
+            gst_object_unref(enc);
+            gst_object_unref(sink);
+            gst_object_unref(pipe);
+            return false;
+        }
+
+        m_backendName = backend;
+        m_pipeline = pipe;
+        m_appsrc = src;
+        m_enc = enc;
+        m_appsink = sink;
+        return true;
+    };
+
+    if (!buildPipelineFor(m_backendName)) {
+        bool recovered = false;
+        if (m_backendName == QStringLiteral("vah264lpenc") && hasGstElement("vah264enc")) {
+            qWarning(vah264enc) << "Falling back from vah264lpenc to vah264enc";
+            recovered = buildPipelineFor(QStringLiteral("vah264enc"));
+        }
+        if (!recovered) {
+            throw std::runtime_error("VaH264Encoder failed to start pipeline");
+        }
     }
 
     m_running.store(true);

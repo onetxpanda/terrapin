@@ -2,6 +2,7 @@
 #define _GST_CAMERA_ITEM_H_
 
 #include <atomic>
+#include <cstdint>
 #include <memory>
 
 #include <QPointer>
@@ -82,6 +83,7 @@ private:
     struct FrameProbeContext {
         std::shared_ptr<std::atomic<bool>> alive;
         std::shared_ptr<std::atomic<qint64>> lastFrameMs;
+        std::shared_ptr<std::atomic<uint64_t>> frameCount;
     };
 
     QPointer<QQuickItem> m_videoItem;
@@ -98,6 +100,7 @@ private:
     gulong m_bufferProbeId = 0;
     std::shared_ptr<std::atomic<bool>> m_alive;
     std::shared_ptr<std::atomic<qint64>> m_lastFrameMs;
+    std::shared_ptr<std::atomic<uint64_t>> m_frameCount;
     qint64 m_startMs = 0;
     QTimer *m_frameWatchdog = nullptr;
     BusContext *m_busCtx = nullptr;
