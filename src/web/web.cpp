@@ -423,7 +423,11 @@ void Web::refreshStateCache() {
         root.insert("droppedBusyFrames", static_cast<qint64>(m_renderStream->droppedBusyFrames()));
         root.insert("nativeFenceActive", m_renderStream->nativeFenceActive());
     }
-    root.insert("cameraFps", m_window->property("activeCameraFps").toDouble());
+    QVariant camFpsVar;
+    if (m_window) {
+        QMetaObject::invokeMethod(m_window, "getActiveCameraFps", Qt::DirectConnection, Q_RETURN_ARG(QVariant, camFpsVar));
+    }
+    root.insert("cameraFps", camFpsVar.toDouble());
     root.insert("breakingNews", buildBreakingNewsJson());
 
     QByteArray json = QJsonDocument(root).toJson(QJsonDocument::Compact);
@@ -689,7 +693,11 @@ QJsonObject Web::buildDiagnosticsJson(int maxLogLines) const {
     out.insert("activeIndex", activeIdx);
     out.insert("activeCameraKey", activeKey);
     out.insert("activeCamera", activeTitle);
-    out.insert("cameraFps", std::round((m_window ? m_window->property("activeCameraFps").toDouble() : 0.0) * 10.0) / 10.0);
+    QVariant diagCamFps;
+    if (m_window) {
+        QMetaObject::invokeMethod(m_window, "getActiveCameraFps", Qt::DirectConnection, Q_RETURN_ARG(QVariant, diagCamFps));
+    }
+    out.insert("cameraFps", std::round(diagCamFps.toDouble() * 10.0) / 10.0);
     out.insert("cameras", camArr);
 
     int64_t updatedMs = m_screenUpdatedMs.load();

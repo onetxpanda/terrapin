@@ -74,6 +74,8 @@ private:
     QTimer *m_restartTimer = nullptr;
     QString m_configKey;
     AudioType m_audioType;
+    int m_framerate = 30;
+    GstClockTime m_nextPts = GST_CLOCK_TIME_NONE;
 
     void createPipeline();
     void cleanupPipeline();

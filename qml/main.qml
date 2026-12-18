@@ -368,7 +368,7 @@ ApplicationWindow {
         }
         return list[idx].name || ""
     }
-    readonly property double activeCameraFps: {
+    function getActiveCameraFps() {
         var idx = cameraSwitcher.currentIndex
         var localCount = localCameraRepeater.count
         if (idx < 0) return 0.0

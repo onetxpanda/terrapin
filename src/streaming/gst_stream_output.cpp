@@ -171,11 +171,16 @@ void GstStreamOutput::createPipeline() {
 
     GstElement *sink;
 
+    int cfgFps = m_settings->value(QStringLiteral("rtmp/outputFramerate"), 30).toInt();
+    m_framerate = (cfgFps >= 10 && cfgFps <= 60) ? cfgFps : 30;
+    m_nextPts = GST_CLOCK_TIME_NONE;
+
     QString render_pipeline;
     QTextStream render_s(&render_pipeline);
 
     render_s << "appsrc name=appsource ! ";
-    render_s << "video/x-h264,stream-format=(string)byte-stream,alignment=(string)au ! ";
+    render_s << "video/x-h264,stream-format=(string)byte-stream,alignment=(string)au,framerate=(fraction)"
+             << m_framerate << "/1 ! ";
     render_s << "h264parse config-interval=-1 ! ";
 
     QString urlKey = QString("%1/%2").arg(m_configKey, "url");
@@ -281,7 +286,7 @@ void GstStreamOutput::createPipeline() {
                  "format", GST_FORMAT_TIME,
                  "is-live", true,
                  "block", false,
-                 "do-timestamp", true,
+                 "do-timestamp", false,
                  NULL);
 }
 
@@ -300,6 +305,7 @@ void GstStreamOutput::handleStart()
     if (!m_pipeline) {
         return;
     }
+    m_nextPts = GST_CLOCK_TIME_NONE;
     Q_EMIT keyframeRequested();
     gst_element_set_state(m_pipeline, GST_STATE_PLAYING);
 }
@@ -364,6 +370,7 @@ void GstStreamOutput::handleRestart()
 void GstStreamOutput::cleanupPipeline()
 {
     qDebug(gststreamoutput) << "cleaning up gstreamer pipeline resources";
+    m_nextPts = GST_CLOCK_TIME_NONE;
 
     // Unref elements obtained from gst_bin_get_by_name()
     if (m_appsrc) {
@@ -432,23 +439,38 @@ void GstStreamOutput::h264DataReceived(QByteArray data, struct timeval timestamp
 
     gst_buffer_unmap(buf, &map);
 
-    /*
-     * Todo:
-     *
-     * Youtube Live RTMP endpoint fails to process the stream when these timestamps
-     * are added to the buffer.
-     *
-     * GstBuffer says: "The timestamps and duration are measured in nanoseconds
-     *                  (they are GstClockTime values)."
-     *
-     * Perhaps audio and video timestamps must match, but GStreamer would need to
-     * do that by reordering buffers.
-     */
-    #if defined(_USE_RTMP_TIMESTAMPS)
-    auto now = (uint64_t)(timestamp.tv_usec * 1000) + (uint64_t)timestamp.tv_sec * 1000000000;
-    buf->dts = GST_CLOCK_TIME_NONE;
-    buf->pts = now;
-    #endif // _USE_RTMP_TIMESTAMPS
+    // Stamp smooth, strictly-monotonic PTS locked to the pipeline clock (matching audiotestsrc)
+    // so wall-clock thread wake jitter is not baked into FLV timestamps sent to YouTube.
+    const GstClockTime frameDur = GST_SECOND / static_cast<GstClockTime>(m_framerate > 0 ? m_framerate : 30);
+    GstClock *clock = gst_element_get_clock(m_pipeline);
+    GstClockTime baseTime = gst_element_get_base_time(m_pipeline);
+    if (clock && GST_CLOCK_TIME_IS_VALID(baseTime)) {
+        GstClockTime nowTime = gst_clock_get_time(clock);
+        GstClockTime runningTime = (nowTime > baseTime) ? (nowTime - baseTime) : 0;
+        if (!GST_CLOCK_TIME_IS_VALID(m_nextPts)) {
+            m_nextPts = runningTime;
+        } else {
+            GstClockTime step = frameDur;
+            if (m_nextPts > runningTime + 150 * GST_MSECOND) {
+                step = (frameDur * 9) / 10;
+            }
+            m_nextPts += step;
+            if (runningTime > m_nextPts + 150 * GST_MSECOND) {
+                m_nextPts = runningTime;
+            }
+        }
+        GST_BUFFER_PTS(buf) = m_nextPts;
+        GST_BUFFER_DTS(buf) = m_nextPts;
+        GST_BUFFER_DURATION(buf) = frameDur;
+    } else {
+        m_nextPts = GST_CLOCK_TIME_IS_VALID(m_nextPts) ? (m_nextPts + frameDur) : 0;
+        GST_BUFFER_PTS(buf) = m_nextPts;
+        GST_BUFFER_DTS(buf) = m_nextPts;
+        GST_BUFFER_DURATION(buf) = frameDur;
+    }
+    if (clock) {
+        gst_object_unref(clock);
+    }
 
     int ret;
 

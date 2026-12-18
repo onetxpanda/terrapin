@@ -579,11 +579,11 @@ void RenderStream::run()
         const int64_t now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
             std::chrono::steady_clock::now().time_since_epoch()).count();
         const int64_t next_ns = m_next_frame_ns.load(std::memory_order_relaxed);
-        if (next_ns == 0 || (now_ns + 2000000LL) >= next_ns) {
+        if (next_ns == 0 || (now_ns + 4000000LL) >= next_ns) {
             window()->update();
         }
     });
-    m_frame_pacer.start(8);
+    m_frame_pacer.start(4);
 
     if (rtmpEnabled()) {
         startRtmpOutput();
@@ -1052,10 +1052,11 @@ void RenderStream::render()
     m_last_render_ms.store(now_ms);
 
     // Fixed-cadence output clock: ignore intermediate QML/PiP repaints until the next
-    // frame deadline (with 3ms early snap window so timely camera frames hit cleanly).
+    // frame deadline (with 7ms early snap window so Qt's 16.67ms repaint tick never
+    // misses a 33.33ms deadline and jumps to 50ms).
     const int64_t period_ns = 1000000000LL / std::max(10, m_target_fps);
     const int64_t next_ns = m_next_frame_ns.load(std::memory_order_relaxed);
-    if (next_ns > 0 && (now_ns + 3000000LL) < next_ns) {
+    if (next_ns > 0 && (now_ns + 7000000LL) < next_ns) {
         return;
     }
 
