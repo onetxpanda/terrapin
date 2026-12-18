@@ -64,6 +64,7 @@ private:
     void setPlaying(bool playing);
     void setVideoSize(int width, int height);
     void updateVideoSizeFromSink();
+    void schedulePipelineStart(GstElement *pipeRef, std::shared_ptr<std::atomic<bool>> alive, int attempt);
     void startInternal();
     void stopInternal();
 

@@ -14,8 +14,8 @@ namespace {
 
 class StartPipelineJob : public QRunnable {
 public:
-    StartPipelineJob(GstElement *pipeline, std::shared_ptr<std::atomic<bool>> alive)
-        : m_alive(std::move(alive))
+    StartPipelineJob(GstElement *pipeline, std::shared_ptr<std::atomic<bool>> alive, QPointer<GSTCameraItem> player)
+        : m_alive(std::move(alive)), m_player(std::move(player))
     {
         m_pipeline = pipeline ? static_cast<GstElement *>(gst_object_ref(pipeline)) : nullptr;
     }
@@ -31,12 +31,23 @@ public:
             qInfo(gstcameraitem) << "StartPipelineJob setting GST_STATE_PLAYING";
             GstStateChangeReturn ret = gst_element_set_state(m_pipeline, GST_STATE_PLAYING);
             qInfo(gstcameraitem) << "StartPipelineJob set_state returned" << ret;
+            if (ret == GST_STATE_CHANGE_FAILURE && m_player) {
+                QPointer<GSTCameraItem> player = m_player;
+                auto alive = m_alive;
+                QMetaObject::invokeMethod(player, [player, alive]() {
+                    if (!player || !alive || !alive->load()) {
+                        return;
+                    }
+                    Q_EMIT player->streamError(QStringLiteral("gst_element_set_state(PLAYING) failed"));
+                }, Qt::QueuedConnection);
+            }
         }
     }
 
 private:
     GstElement *m_pipeline = nullptr;
     std::shared_ptr<std::atomic<bool>> m_alive;
+    QPointer<GSTCameraItem> m_player;
 };
 
 }
@@ -326,14 +337,28 @@ void GSTCameraItem::startInternal() {
     }
 
     qInfo(gstcameraitem) << "Scheduling pipeline start:" << m_pipelineDescription;
-    QPointer<GSTCameraItem> self(this);
-    auto alive = m_alive;
     GstElement *pipeRef = static_cast<GstElement *>(gst_object_ref(m_pipeline));
-    QTimer::singleShot(250, this, [self, alive, pipeRef]() {
-        if (self && alive && alive->load() && self->window()) {
-            self->window()->scheduleRenderJob(new StartPipelineJob(pipeRef, alive), QQuickWindow::BeforeRenderingStage);
-            self->window()->update();
+    schedulePipelineStart(pipeRef, m_alive, 0);
+}
+
+void GSTCameraItem::schedulePipelineStart(GstElement *pipeRef, std::shared_ptr<std::atomic<bool>> alive, int attempt) {
+    QPointer<GSTCameraItem> self(this);
+    QTimer::singleShot(250, this, [self, alive, pipeRef, attempt]() {
+        if (!self || !alive || !alive->load()) {
+            gst_object_unref(pipeRef);
+            return;
         }
+        QQuickWindow *win = self->window();
+        if (!win) {
+            gst_object_unref(pipeRef);
+            return;
+        }
+        if (!win->isExposed() && attempt < 20) {
+            self->schedulePipelineStart(pipeRef, alive, attempt + 1);
+            return;
+        }
+        win->scheduleRenderJob(new StartPipelineJob(pipeRef, alive, self), QQuickWindow::BeforeRenderingStage);
+        win->update();
         gst_object_unref(pipeRef);
     });
 }

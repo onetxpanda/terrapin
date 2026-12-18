@@ -26,6 +26,7 @@ Item {
         }
         restarting = true
         restartTimer.stop()
+        startupWatchdog.restart()
         currentPipeline = desired
         if (_player.active && _player.pipelineDescription !== currentPipeline) {
             _player.pipelineDescription = currentPipeline
@@ -39,6 +40,7 @@ Item {
     function stopStream() {
         restarting = true
         restartTimer.stop()
+        startupWatchdog.stop()
         _player.stop()
         currentPipeline = ""
         restarting = false
@@ -92,6 +94,18 @@ Item {
         }
     }
 
+    Timer {
+        id: startupWatchdog
+        interval: 8000
+        repeat: false
+        onTriggered: {
+            if (_root.isActive && !_player.playing) {
+                console.log(`RemoteStreamView(${_root.streamName}) did not reach PLAYING in 8s; retrying`)
+                _root.startStream(true)
+            }
+        }
+    }
+
     Rectangle {
         anchors.fill: parent
         color: "black"
@@ -122,6 +136,7 @@ Item {
         onPlayingChanged: {
             if (playing) {
                 restartTimer.stop()
+                startupWatchdog.stop()
             }
         }
     }
