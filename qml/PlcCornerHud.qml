@@ -439,30 +439,18 @@ Item {
                 color: "#1AFFFFFF"
             }
 
-            // House footer: Shell (when strictly valid) + Floor + Yard
+            // House footer: Shell (always shown when strictly valid) + Floor + Yard
             RowLayout {
                 visible: !hud.isYard
                 Layout.fillWidth: true
-                spacing: 10
+                spacing: 12
 
-                RowLayout {
+                Text {
                     visible: hud.hasShellTemp
-                    spacing: 7
-
-                    Rectangle {
-                        width: 10
-                        height: 10
-                        radius: 5
-                        color: "#F59E0B"
-                        Layout.alignment: Qt.AlignVCenter
-                    }
-
-                    Text {
-                        textFormat: Text.RichText
-                        text: "Shell: <b style='color:#FDE68A;'>" + hud.fmtTemp(hud.shellTemp, hud.hasShellTemp, "°F") + "</b>"
-                        color: "#CBD5E1"
-                        font.pixelSize: 21
-                    }
+                    textFormat: Text.RichText
+                    text: "Shell: <b style='color:#FFFFFF;'>" + hud.fmtTemp(hud.shellTemp, hud.hasShellTemp, "°F") + "</b>"
+                    color: "#CBD5E1"
+                    font.pixelSize: 22
                 }
 
                 Item {
@@ -474,7 +462,7 @@ Item {
                     textFormat: Text.RichText
                     text: "Floor: <b style='color:#FFFFFF;'>" + hud.fmtTemp(hud.floorTemp, hud.hasFloorTemp, "°F") + "</b>"
                     color: "#CBD5E1"
-                    font.pixelSize: hud.hasShellTemp ? 21 : 24
+                    font.pixelSize: hud.hasShellTemp ? 22 : 24
                 }
 
                 Item { Layout.fillWidth: true }
@@ -483,7 +471,7 @@ Item {
                     textFormat: Text.RichText
                     text: "Yard: <b style='color:#FFFFFF;'>" + hud.fmtTemp(hud.yardTemp, hud.hasYardTemp, "°F") + "</b>"
                     color: "#CBD5E1"
-                    font.pixelSize: hud.hasShellTemp ? 21 : 24
+                    font.pixelSize: hud.hasShellTemp ? 22 : 24
                 }
             }
 

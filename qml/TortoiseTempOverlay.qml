@@ -5,6 +5,7 @@ Item {
     id: overlayRoot
 
     property bool active: false
+    property bool showTag: true
     property bool showBox: false
     property real x1Pct: 0.0
     property real y1Pct: 0.0
@@ -106,11 +107,12 @@ Item {
         height: Math.max(0, Math.round(overlayRoot.placeBelow
             ? (overlayRoot.pillY - overlayRoot.anchorY)
             : (overlayRoot.anchorY - (overlayRoot.pillY + pillCard.height))))
-        visible: height >= 4 && overlayRoot.anchorX >= overlayRoot.pillX + 10 && overlayRoot.anchorX <= overlayRoot.pillX + pillCard.width - 10
+        visible: overlayRoot.showTag && height >= 4 && overlayRoot.anchorX >= overlayRoot.pillX + 10 && overlayRoot.anchorX <= overlayRoot.pillX + pillCard.width - 10
     }
 
     // Anchor target dot at (cx, y1) or (cx, y2)
     Rectangle {
+        visible: overlayRoot.showTag
         width: 14
         height: 14
         radius: 7
@@ -119,6 +121,7 @@ Item {
         y: Math.round(overlayRoot.anchorY - 7)
     }
     Rectangle {
+        visible: overlayRoot.showTag
         width: 8
         height: 8
         radius: 4
@@ -131,6 +134,7 @@ Item {
 
     // Soft drop shadow behind pill (matching PlcCornerHud / PipOverlay)
     Rectangle {
+        visible: overlayRoot.showTag
         x: pillCard.x
         y: pillCard.y + 8
         width: pillCard.width
@@ -142,37 +146,25 @@ Item {
     // Variant-A frosted-glass shell temperature callout pill
     Rectangle {
         id: pillCard
+        visible: overlayRoot.showTag
         x: overlayRoot.pillX
         y: overlayRoot.pillY
         radius: 16
         color: "#C20B0F17"
         border.color: "#22FFFFFF"
         border.width: 2
-        implicitWidth: pillRow.implicitWidth + 28
-        implicitHeight: pillRow.implicitHeight + 14
+        implicitWidth: pillText.implicitWidth + 32
+        implicitHeight: pillText.implicitHeight + 16
         width: implicitWidth
         height: implicitHeight
 
-        RowLayout {
-            id: pillRow
+        Text {
+            id: pillText
             anchors.centerIn: parent
-            spacing: 9
-
-            Rectangle {
-                width: 10
-                height: 10
-                radius: 5
-                color: "#F59E0B"
-                Layout.alignment: Qt.AlignVCenter
-            }
-
-            Text {
-                text: Number(overlayRoot.shellTemp).toFixed(1) + "°F"
-                color: "#FFFFFF"
-                font.pixelSize: 28
-                font.weight: Font.ExtraBold
-                font.letterSpacing: -0.3
-            }
+            textFormat: Text.RichText
+            text: "Shell: <b style='color:#FFFFFF;'>" + Number(overlayRoot.shellTemp).toFixed(1) + "°F</b>"
+            color: "#CBD5E1"
+            font.pixelSize: 24
         }
     }
 }

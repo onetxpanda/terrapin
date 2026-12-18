@@ -154,13 +154,15 @@ Item {
     TortoiseTempOverlay {
         anchors.fill: parent
         z: 3
+        readonly property bool tagWanted: settings.showTortoiseTag && sensors.hasShellTemp
+        readonly property bool boxWanted: settings.showTortoiseBox
         active: _root.enableTortoiseTag &&
                 _root.isActive &&
                 _root.matchesHouseBoxCamera &&
-                settings.showTortoiseTag &&
                 sensors.hasHouseBox &&
-                sensors.hasShellTemp
-        showBox: settings.showTortoiseBox
+                (tagWanted || boxWanted)
+        showTag: tagWanted
+        showBox: boxWanted
         x1Pct: sensors.houseBoxX1
         y1Pct: sensors.houseBoxY1
         x2Pct: sensors.houseBoxX2
