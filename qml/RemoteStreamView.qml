@@ -11,7 +11,7 @@ Item {
 
     property string streamName: ""
     property bool isActive: false
-    property bool enableReticle: true
+    property bool enableTortoiseTag: true
     property bool restarting: false
     property string currentPipeline: ""
     readonly property int videoWidth: _player.videoWidth
@@ -142,19 +142,32 @@ Item {
         }
     }
 
-    ThermalReticleOverlay {
+    readonly property bool matchesHouseBoxCamera: {
+        if (!streamName || streamName.length === 0) return false
+        var target = (sensors.houseBoxCamera || "tortoise_camera").toLowerCase()
+        if (target.length === 0) return false
+        var sn = streamName.toLowerCase()
+        var gk = (go2rtc.groupKeyFor(streamName) || "").toLowerCase()
+        return sn === target || gk === target || sn.indexOf(target) >= 0
+    }
+
+    TortoiseTempOverlay {
         anchors.fill: parent
         z: 3
-        compact: false
-        active: _root.enableReticle &&
+        active: _root.enableTortoiseTag &&
                 _root.isActive &&
-                _root.streamName.toLowerCase().indexOf("thermal") >= 0 &&
-                settings.showThermalReticle &&
-                sensors.hasThermalPosition
-        xPct: sensors.thermalPosX
-        yPct: sensors.thermalPosY
+                _root.matchesHouseBoxCamera &&
+                settings.showTortoiseTag &&
+                sensors.hasHouseBox &&
+                sensors.hasShellTemp
+        showBox: settings.showTortoiseBox
+        x1Pct: sensors.houseBoxX1
+        y1Pct: sensors.houseBoxY1
+        x2Pct: sensors.houseBoxX2
+        y2Pct: sensors.houseBoxY2
+        cxPct: sensors.houseBoxCx
+        cyPct: sensors.houseBoxCy
         shellTemp: sensors.shellTemp
-        hasShellTemp: sensors.hasShellTemp
         videoWidth: _root.videoWidth
         videoHeight: _root.videoHeight
     }

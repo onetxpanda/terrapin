@@ -468,7 +468,8 @@ QJsonObject Web::buildSettingsJson() const {
     if (m_appSettings) {
         overlays.insert("showTimeOverlay", m_appSettings->property("showTimeOverlay").toBool());
         overlays.insert("showEnvironmentalOverlay", m_appSettings->property("showEnvironmentalOverlay").toBool());
-        overlays.insert("showThermalReticle", m_appSettings->property("showThermalReticle").toBool());
+        overlays.insert("showTortoiseTag", m_appSettings->property("showTortoiseTag").toBool());
+        overlays.insert("showTortoiseBox", m_appSettings->property("showTortoiseBox").toBool());
         overlays.insert("showStatsOverlay", m_appSettings->property("showStatsOverlay").toBool());
 
         alerts.insert("notificationsEnabled", m_appSettings->property("notificationsEnabled").toBool());
@@ -508,7 +509,7 @@ QJsonObject Web::buildSettingsJson() const {
         static const char *kMapKeys[] = {
             "houseTempEntity", "houseHumidityEntity", "thermostatEntity", "uvSwitchEntity",
             "fanEntity", "floorTempEntity", "shellTempEntity", "shellValidEntity",
-            "thermalPositionEntity", "thermalCameraInUseEntity",
+            "houseBoxEntity", "thermalPositionEntity", "thermalCameraInUseEntity",
             "yardTempEntity", "yardHumidityEntity",
             "weatherEntity", "messageEntity",
             "heaterPowerEntity", "heaterSwitchEntity", "lightPowerEntity", "lightSwitchEntity",
@@ -538,6 +539,13 @@ QJsonObject Web::buildSettingsJson() const {
         tel.insert("shellTemp", m_sensors->property("shellTemp").toDouble());
         tel.insert("hasShellTemp", m_sensors->property("hasShellTemp").toBool());
         tel.insert("shellValid", m_sensors->property("shellValid").toBool());
+        tel.insert("hasHouseBox", m_sensors->property("hasHouseBox").toBool());
+        tel.insert("houseBoxCx", m_sensors->property("houseBoxCx").toDouble());
+        tel.insert("houseBoxCy", m_sensors->property("houseBoxCy").toDouble());
+        tel.insert("houseBoxW", m_sensors->property("houseBoxW").toDouble());
+        tel.insert("houseBoxH", m_sensors->property("houseBoxH").toDouble());
+        tel.insert("houseBoxScore", m_sensors->property("houseBoxScore").toDouble());
+        tel.insert("houseBoxCamera", m_sensors->property("houseBoxCamera").toString());
         tel.insert("hasThermalPosition", m_sensors->property("hasThermalPosition").toBool());
         tel.insert("thermalPosX", m_sensors->property("thermalPosX").toDouble());
         tel.insert("thermalPosY", m_sensors->property("thermalPosY").toDouble());
@@ -833,7 +841,8 @@ void Web::serve() {
                 QJsonObject ov = obj.value("overlays").toObject();
                 if (ov.contains("showTimeOverlay")) m_appSettings->setProperty("showTimeOverlay", ov.value("showTimeOverlay").toBool());
                 if (ov.contains("showEnvironmentalOverlay")) m_appSettings->setProperty("showEnvironmentalOverlay", ov.value("showEnvironmentalOverlay").toBool());
-                if (ov.contains("showThermalReticle")) m_appSettings->setProperty("showThermalReticle", ov.value("showThermalReticle").toBool());
+                if (ov.contains("showTortoiseTag")) m_appSettings->setProperty("showTortoiseTag", ov.value("showTortoiseTag").toBool());
+                if (ov.contains("showTortoiseBox")) m_appSettings->setProperty("showTortoiseBox", ov.value("showTortoiseBox").toBool());
                 if (ov.contains("showStatsOverlay")) m_appSettings->setProperty("showStatsOverlay", ov.value("showStatsOverlay").toBool());
             }
             if (m_appSettings && obj.contains("alerts") && obj.value("alerts").isObject()) {
@@ -879,7 +888,7 @@ void Web::serve() {
                         static const char *kMapKeys[] = {
                             "houseTempEntity", "houseHumidityEntity", "thermostatEntity", "uvSwitchEntity",
                             "fanEntity", "floorTempEntity", "shellTempEntity", "shellValidEntity",
-                            "thermalPositionEntity", "thermalCameraInUseEntity",
+                            "houseBoxEntity", "thermalPositionEntity", "thermalCameraInUseEntity",
                             "yardTempEntity", "yardHumidityEntity",
                             "weatherEntity", "messageEntity",
                             "heaterPowerEntity", "heaterSwitchEntity", "lightPowerEntity", "lightSwitchEntity",

@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cmath>
 #include <iostream>
 
@@ -340,6 +341,73 @@ void HomeAssistant::handleNewStateData(QString entity_id, QVariantMap state, boo
                    stateStr.isEmpty()) {
             sensorValue.state = false;
         }
+    } else if (entity_id.compare(haEntityOrDefault(m_settings, HAHouseBoxEntityKey,
+                                     "sensor.tortoise_house_box"),
+                                 Qt::CaseInsensitive) == 0) {
+        sensorValue.sensor_type = SensorTypes::SensorType::HouseBox;
+        const QString lowered = stateStr.trimmed().toLower();
+        const bool attrValid = attributes.contains(QStringLiteral("valid"))
+            ? attributes.value(QStringLiteral("valid")).toBool()
+            : (!lowered.isEmpty() && lowered != QStringLiteral("none") &&
+               lowered != QStringLiteral("unknown") && lowered != QStringLiteral("unavailable"));
+        bool okCx = false, okCy = false;
+        double cx = attributes.value(QStringLiteral("cx_pct")).toDouble(&okCx);
+        double cy = attributes.value(QStringLiteral("cy_pct")).toDouble(&okCy);
+        if (!okCx || !okCy) {
+            const QStringList parts = stateStr.split(',');
+            if (parts.size() >= 2) {
+                cx = parts[0].trimmed().toDouble(&okCx);
+                cy = parts[1].trimmed().toDouble(&okCy);
+            }
+        }
+        bool okX1 = false, okY1 = false, okX2 = false, okY2 = false;
+        double x1 = attributes.value(QStringLiteral("x1_pct")).toDouble(&okX1);
+        double y1 = attributes.value(QStringLiteral("y1_pct")).toDouble(&okY1);
+        double x2 = attributes.value(QStringLiteral("x2_pct")).toDouble(&okX2);
+        double y2 = attributes.value(QStringLiteral("y2_pct")).toDouble(&okY2);
+        bool okW = false, okH = false;
+        double w = attributes.value(QStringLiteral("w_pct")).toDouble(&okW);
+        double h = attributes.value(QStringLiteral("h_pct")).toDouble(&okH);
+
+        const bool validBox = attrValid && okCx && okCy && std::isfinite(cx) && std::isfinite(cy) &&
+                              cx >= 0.0 && cx <= 100.0 && cy >= 0.0 && cy <= 100.0;
+        sensorValue.box_valid = validBox;
+        if (validBox) {
+            sensorValue.box_cx_pct = cx;
+            sensorValue.box_cy_pct = cy;
+            if (okX1 && okY1 && okX2 && okY2 &&
+                std::isfinite(x1) && std::isfinite(y1) && std::isfinite(x2) && std::isfinite(y2)) {
+                sensorValue.box_x1_pct = x1;
+                sensorValue.box_y1_pct = y1;
+                sensorValue.box_x2_pct = x2;
+                sensorValue.box_y2_pct = y2;
+                sensorValue.box_w_pct = okW && std::isfinite(w) ? w : std::max(0.0, x2 - x1);
+                sensorValue.box_h_pct = okH && std::isfinite(h) ? h : std::max(0.0, y2 - y1);
+            } else {
+                sensorValue.box_x1_pct = cx;
+                sensorValue.box_y1_pct = cy;
+                sensorValue.box_x2_pct = cx;
+                sensorValue.box_y2_pct = cy;
+                sensorValue.box_w_pct = 0.0;
+                sensorValue.box_h_pct = 0.0;
+            }
+            bool okS = false;
+            double sc = attributes.value(QStringLiteral("score")).toDouble(&okS);
+            if (okS && std::isfinite(sc)) {
+                sensorValue.box_score = sc;
+            }
+            QString cam = attributes.value(QStringLiteral("camera")).toString().trimmed();
+            if (!cam.isEmpty()) {
+                sensorValue.box_camera = cam;
+            }
+            bool okTs = false;
+            double ts = attributes.value(QStringLiteral("ts")).toDouble(&okTs);
+            if (okTs && std::isfinite(ts) && ts > 0.0) {
+                sensorValue.box_ts = ts;
+            } else if (sensorValue.last_update.isValid()) {
+                sensorValue.box_ts = sensorValue.last_update.toMSecsSinceEpoch() / 1000.0;
+            }
+        }
     } else if (entity_id.compare(haEntityOrDefault(m_settings, HAThermalPositionEntityKey,
                                      "sensor.tortoise_thermal_position"),
                                  Qt::CaseInsensitive) == 0 ||
@@ -350,10 +418,14 @@ void HomeAssistant::handleNewStateData(QString entity_id, QVariantMap state, boo
         double xPct = 0.0;
         double yPct = 0.0;
         if (!lowered.isEmpty() && lowered != QStringLiteral("none") &&
-            lowered != QStringLiteral("unknown") && lowered != QStringLiteral("unavailable")) {
+            lowered != QStringLiteral("unknown") && lowered != QStringLiteral("unavailable") &&
+            (!attributes.contains(QStringLiteral("valid")) || attributes.value(QStringLiteral("valid")).toBool())) {
             bool okX = false;
             bool okY = false;
-            if (attributes.contains(QStringLiteral("x_pct")) && attributes.contains(QStringLiteral("y_pct"))) {
+            if (attributes.contains(QStringLiteral("cx_pct")) && attributes.contains(QStringLiteral("cy_pct"))) {
+                xPct = attributes.value(QStringLiteral("cx_pct")).toDouble(&okX);
+                yPct = attributes.value(QStringLiteral("cy_pct")).toDouble(&okY);
+            } else if (attributes.contains(QStringLiteral("x_pct")) && attributes.contains(QStringLiteral("y_pct"))) {
                 xPct = attributes.value(QStringLiteral("x_pct")).toDouble(&okX);
                 yPct = attributes.value(QStringLiteral("y_pct")).toDouble(&okY);
             }

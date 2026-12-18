@@ -9,16 +9,7 @@ Item {
     property string corner: "top-right"
     property int sizePercent: 24
     property string label: ""
-    property bool showThermalReticle: true
-    property bool hasThermalPosition: false
-    property real thermalPosX: 0.0
-    property real thermalPosY: 0.0
-    property real shellTemp: 0.0
-    property bool hasShellTemp: false
 
-    readonly property bool isThermalStream:
-        (streamName && streamName.toLowerCase().indexOf("thermal") >= 0) ||
-        (label && label.toLowerCase().indexOf("thermal") >= 0)
     readonly property bool shouldShow: active && streamName.length > 0
     visible: shouldShow
 
@@ -139,20 +130,7 @@ Item {
                     anchors.fill: parent
                     streamName: pipRoot.shouldShow ? pipRoot.streamName : ""
                     isActive: pipRoot.shouldShow
-                    enableReticle: false
-                }
-
-                ThermalReticleOverlay {
-                    anchors.fill: parent
-                    z: 3
-                    compact: true
-                    active: pipRoot.isThermalStream && pipRoot.showThermalReticle && pipRoot.hasThermalPosition
-                    xPct: pipRoot.thermalPosX
-                    yPct: pipRoot.thermalPosY
-                    shellTemp: pipRoot.shellTemp
-                    hasShellTemp: pipRoot.hasShellTemp
-                    videoWidth: pipStream.videoWidth
-                    videoHeight: pipStream.videoHeight
+                    enableTortoiseTag: false
                 }
 
                 // Smooth rounded-corner bezel cutout + subtle inner hairline

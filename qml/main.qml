@@ -224,6 +224,7 @@ ApplicationWindow {
         property string floorTempEntity: "sensor.p1_center_temperature"
         property string shellTempEntity: "sensor.tortoise_shell_temperature"
         property string shellValidEntity: "binary_sensor.tortoise_shell_valid"
+        property string houseBoxEntity: "sensor.tortoise_house_box"
         property string thermalPositionEntity: "sensor.tortoise_thermal_position"
         property string thermalCameraInUseEntity: "sensor.esp32_p4_dev_kit_thermal_camera_in_use"
         property string yardTempEntity: "sensor.back_porch_sensor_temperature"
@@ -254,7 +255,8 @@ ApplicationWindow {
         property bool buzzerEnabled: false
         property bool showTimeOverlay: true
         property bool showEnvironmentalOverlay: true
-        property bool showThermalReticle: true
+        property bool showTortoiseTag: true
+        property bool showTortoiseBox: false
         property bool showStatsOverlay: false
         property bool localCamera0Enabled: true
         property bool localCamera1Enabled: true
@@ -759,12 +761,6 @@ ApplicationWindow {
                 corner: (window.activePipConfig && window.activePipConfig.corner) ? window.activePipConfig.corner : "top-right"
                 sizePercent: (window.activePipConfig && window.activePipConfig.sizePercent) ? window.activePipConfig.sizePercent : 24
                 label: (window.activePipConfig && window.activePipConfig.label) ? window.activePipConfig.label : ""
-                showThermalReticle: settings.showThermalReticle
-                hasThermalPosition: sensors.hasThermalPosition
-                thermalPosX: sensors.thermalPosX
-                thermalPosY: sensors.thermalPosY
-                shellTemp: sensors.shellTemp
-                hasShellTemp: sensors.hasShellTemp
             }
 
             PlcCornerHud {

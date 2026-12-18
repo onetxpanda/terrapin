@@ -32,6 +32,7 @@ public:
         CameraSwitcher,
         Climate,
         Weather,
+        HouseBox,
         ThermalPosition,
         TextValue
     };
@@ -88,6 +89,18 @@ public:
     std::optional<double> thermal_x_pct;
     std::optional<double> thermal_y_pct;
     std::optional<double> thermal_score;
+    std::optional<bool> box_valid;
+    std::optional<double> box_x1_pct;
+    std::optional<double> box_y1_pct;
+    std::optional<double> box_x2_pct;
+    std::optional<double> box_y2_pct;
+    std::optional<double> box_cx_pct;
+    std::optional<double> box_cy_pct;
+    std::optional<double> box_w_pct;
+    std::optional<double> box_h_pct;
+    std::optional<double> box_score;
+    std::optional<QString> box_camera;
+    std::optional<double> box_ts;
     std::optional<QString> text_value;
 };
 

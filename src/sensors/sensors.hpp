@@ -97,6 +97,17 @@ public:
     Q_PROPERTY(double shellTemp MEMBER m_shell_temp NOTIFY hudTelemetryChanged)
     Q_PROPERTY(bool hasShellTemp MEMBER m_has_shell_temp NOTIFY hudTelemetryChanged)
     Q_PROPERTY(bool shellValid MEMBER m_shell_valid NOTIFY hudTelemetryChanged)
+    Q_PROPERTY(bool hasHouseBox MEMBER m_has_house_box NOTIFY hudTelemetryChanged)
+    Q_PROPERTY(double houseBoxX1 MEMBER m_house_box_x1 NOTIFY hudTelemetryChanged)
+    Q_PROPERTY(double houseBoxY1 MEMBER m_house_box_y1 NOTIFY hudTelemetryChanged)
+    Q_PROPERTY(double houseBoxX2 MEMBER m_house_box_x2 NOTIFY hudTelemetryChanged)
+    Q_PROPERTY(double houseBoxY2 MEMBER m_house_box_y2 NOTIFY hudTelemetryChanged)
+    Q_PROPERTY(double houseBoxCx MEMBER m_house_box_cx NOTIFY hudTelemetryChanged)
+    Q_PROPERTY(double houseBoxCy MEMBER m_house_box_cy NOTIFY hudTelemetryChanged)
+    Q_PROPERTY(double houseBoxW MEMBER m_house_box_w NOTIFY hudTelemetryChanged)
+    Q_PROPERTY(double houseBoxH MEMBER m_house_box_h NOTIFY hudTelemetryChanged)
+    Q_PROPERTY(double houseBoxScore MEMBER m_house_box_score NOTIFY hudTelemetryChanged)
+    Q_PROPERTY(QString houseBoxCamera MEMBER m_house_box_camera NOTIFY hudTelemetryChanged)
     Q_PROPERTY(bool hasThermalPosition MEMBER m_has_thermal_pos NOTIFY hudTelemetryChanged)
     Q_PROPERTY(double thermalPosX MEMBER m_thermal_pos_x NOTIFY hudTelemetryChanged)
     Q_PROPERTY(double thermalPosY MEMBER m_thermal_pos_y NOTIFY hudTelemetryChanged)
@@ -268,6 +279,19 @@ private:
     bool m_has_shell_temp_value = false;
     bool m_shell_valid = false;
     bool m_has_shell_temp = false;
+    bool m_house_box_raw_valid = false;
+    bool m_has_house_box = false;
+    double m_house_box_x1 = 0.0;
+    double m_house_box_y1 = 0.0;
+    double m_house_box_x2 = 0.0;
+    double m_house_box_y2 = 0.0;
+    double m_house_box_cx = 0.0;
+    double m_house_box_cy = 0.0;
+    double m_house_box_w = 0.0;
+    double m_house_box_h = 0.0;
+    double m_house_box_score = 0.0;
+    QString m_house_box_camera = QStringLiteral("tortoise_camera");
+    double m_house_box_ts = 0.0;
     bool m_has_thermal_pos = false;
     double m_thermal_pos_x = 0.0;
     double m_thermal_pos_y = 0.0;

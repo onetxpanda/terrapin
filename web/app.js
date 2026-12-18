@@ -1504,13 +1504,22 @@
           <span class="pill-badge${ov.showEnvironmentalOverlay ? ' on' : ''}">${ov.showEnvironmentalOverlay ? 'ON' : 'OFF'}</span>
         </button>
 
-        <button type="button" class="toggle-tile${ov.showThermalReticle ? ' on' : ''}" data-ov="showThermalReticle">
+        <button type="button" class="toggle-tile${ov.showTortoiseTag ? ' on' : ''}" data-ov="showTortoiseTag">
           <div class="tile-icon">${ICONS.crosshair}</div>
           <div class="tile-body">
-            <div class="tile-title">Thermal Reticle</div>
-            <div class="tile-sub">Tracked shell marker on thermal view</div>
+            <div class="tile-title">Tortoise Temp Tag</div>
+            <div class="tile-sub">Shell temp callout on house camera</div>
           </div>
-          <span class="pill-badge${ov.showThermalReticle ? ' on' : ''}">${ov.showThermalReticle ? 'ON' : 'OFF'}</span>
+          <span class="pill-badge${ov.showTortoiseTag ? ' on' : ''}">${ov.showTortoiseTag ? 'ON' : 'OFF'}</span>
+        </button>
+
+        <button type="button" class="toggle-tile${ov.showTortoiseBox ? ' on' : ''}" data-ov="showTortoiseBox">
+          <div class="tile-icon">${ICONS.mask}</div>
+          <div class="tile-body">
+            <div class="tile-title">Tortoise Bounding Box</div>
+            <div class="tile-sub">Corner brackets around house bbox</div>
+          </div>
+          <span class="pill-badge${ov.showTortoiseBox ? ' on' : ''}">${ov.showTortoiseBox ? 'ON' : 'OFF'}</span>
         </button>
 
         <button type="button" class="toggle-tile${ov.showStatsOverlay ? ' on' : ''}" data-ov="showStatsOverlay">
@@ -1673,6 +1682,7 @@
       { key: 'thermostatEntity', label: 'PLC Thermostat (climate)', ph: 'climate.tortoise_plc_tortoise_thermostat' },
       { key: 'uvSwitchEntity', label: 'UV Light Switch', ph: 'switch.tortoise_plc_uv_light' },
       { key: 'floorTempEntity', label: 'Floor Temp (Thermal)', ph: 'sensor.p1_center_temperature' },
+      { key: 'houseBoxEntity', label: 'Tortoise House BBox', ph: 'sensor.tortoise_house_box' },
       { key: 'shellTempEntity', label: 'Tortoise Shell Temp', ph: 'sensor.tortoise_shell_temperature' },
       { key: 'shellValidEntity', label: 'Tortoise Shell Valid', ph: 'binary_sensor.tortoise_shell_valid' },
       { key: 'thermalPositionEntity', label: 'Thermal Position', ph: 'sensor.tortoise_thermal_position' },
@@ -1869,6 +1879,10 @@
           <div class="diag-row">
             <span class="diag-label">Floor Temp</span>
             <span class="diag-val ${tel.hasFloorTemp ? 'ok' : ''}">${tel.hasFloorTemp ? `${Number(tel.floorTemp).toFixed(1)}°F` : '--'}</span>
+          </div>
+          <div class="diag-row">
+            <span class="diag-label">House Detection (BBox)</span>
+            <span class="diag-val ${tel.hasHouseBox ? 'ok' : ''}">${tel.hasHouseBox ? `${Number(tel.houseBoxCx).toFixed(1)}%, ${Number(tel.houseBoxCy).toFixed(1)}% · ${Number(tel.houseBoxW).toFixed(0)}×${Number(tel.houseBoxH).toFixed(0)}%${tel.houseBoxScore > 0 ? ` (${Math.round(tel.houseBoxScore * 100)}%)` : ''}` : 'Not detected / stale'}</span>
           </div>
           <div class="diag-row">
             <span class="diag-label">Tortoise Shell</span>

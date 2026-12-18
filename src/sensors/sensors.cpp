@@ -12,6 +12,7 @@
  *
  *
  */
+#include <algorithm>
 #include <cmath>
 #include <iostream>
 
@@ -109,6 +110,18 @@ void Sensors::stateCheck() {
     int oneMinute = 60000;
     int fiveMinutes = 300000;
 
+    if (m_house_box_raw_valid) {
+        const double nowSec = QDateTime::currentMSecsSinceEpoch() / 1000.0;
+        const bool fresh = (m_house_box_ts > 0.0) && ((nowSec - m_house_box_ts) <= 30.0);
+        if (fresh != m_has_house_box) {
+            m_has_house_box = fresh;
+            Q_EMIT hudTelemetryChanged();
+        }
+    } else if (m_has_house_box) {
+        m_has_house_box = false;
+        Q_EMIT hudTelemetryChanged();
+    }
+
     if (m_boot_time.isValid() && m_boot_time.msecsTo(_date) >= oneMinute) {        
         if (!m_lastLightPowerUpdate.isValid() || m_lastLightPowerUpdate.msecsTo(_date) >= twentySeconds) {
             m_lightPowerState = SensorTypes::State::Missing;
@@ -175,6 +188,9 @@ void Sensors::reloadEntityMappings() {
     m_has_shell_temp_value = false;
     m_shell_valid = false;
     m_has_shell_temp = false;
+    m_house_box_raw_valid = false;
+    m_has_house_box = false;
+    m_house_box_ts = 0.0;
     m_has_thermal_pos = false;
     Q_EMIT hudTelemetryChanged();
     if (m_home_assistant) {
@@ -257,6 +273,7 @@ void Sensors::process(SensorValue sensorValue) {
         const QString floorTempEnt = configuredEntity(HAFloorTempEntityKey, "sensor.p1_center_temperature");
         const QString shellTempEnt = configuredEntity(HAShellTempEntityKey, "sensor.tortoise_shell_temperature");
         const QString shellValidEnt = configuredEntity(HAShellValidEntityKey, "binary_sensor.tortoise_shell_valid");
+        const QString houseBoxEnt = configuredEntity(HAHouseBoxEntityKey, "sensor.tortoise_house_box");
         const QString thermalPosEnt = configuredEntity(HAThermalPositionEntityKey, "sensor.tortoise_thermal_position");
         const QString thermalCamEnt = configuredEntity(HAThermalCameraInUseEntityKey, "sensor.esp32_p4_dev_kit_thermal_camera_in_use");
         const QString yardTempEnt = configuredEntity(HAYardTempEntityKey, "sensor.back_porch_sensor_temperature");
@@ -348,6 +365,30 @@ void Sensors::process(SensorValue sensorValue) {
                 m_fan_on = sensorValue.state.value();
                 hudChanged = true;
             }
+        }
+        if (sensorValue.sensor_type == SensorTypes::SensorType::HouseBox && idLower == houseBoxEnt) {
+            const bool valid = sensorValue.box_valid.value_or(false) &&
+                               sensorValue.box_cx_pct.has_value() &&
+                               sensorValue.box_cy_pct.has_value();
+            m_house_box_raw_valid = valid;
+            if (valid) {
+                m_house_box_cx = sensorValue.box_cx_pct.value();
+                m_house_box_cy = sensorValue.box_cy_pct.value();
+                m_house_box_x1 = sensorValue.box_x1_pct.value_or(m_house_box_cx);
+                m_house_box_y1 = sensorValue.box_y1_pct.value_or(m_house_box_cy);
+                m_house_box_x2 = sensorValue.box_x2_pct.value_or(m_house_box_cx);
+                m_house_box_y2 = sensorValue.box_y2_pct.value_or(m_house_box_cy);
+                m_house_box_w = sensorValue.box_w_pct.value_or(std::max(0.0, m_house_box_x2 - m_house_box_x1));
+                m_house_box_h = sensorValue.box_h_pct.value_or(std::max(0.0, m_house_box_y2 - m_house_box_y1));
+                m_house_box_score = sensorValue.box_score.value_or(0.0);
+                m_house_box_camera = sensorValue.box_camera.value_or(QStringLiteral("tortoise_camera"));
+                const double nowSec = QDateTime::currentMSecsSinceEpoch() / 1000.0;
+                m_house_box_ts = sensorValue.box_ts.value_or(nowSec);
+                m_has_house_box = (nowSec - m_house_box_ts) <= 30.0;
+            } else {
+                m_has_house_box = false;
+            }
+            hudChanged = true;
         }
         if (sensorValue.sensor_type == SensorTypes::SensorType::ThermalPosition && idLower == thermalPosEnt) {
             const bool valid = sensorValue.thermal_position_valid.value_or(false) &&
