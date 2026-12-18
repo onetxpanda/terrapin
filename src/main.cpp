@@ -30,6 +30,7 @@
 #include <gst/gst.h>
 
 int main(int argc, char *argv[]) {
+    installDiagnosticLogHandler();
     bool headless = qEnvironmentVariableIntValue("TERRAPIN_HEADLESS") != 0 ||
                     !qEnvironmentVariable("SUPERVISOR_TOKEN").trimmed().isEmpty();
     for (int i = 1; i < argc; ++i) {

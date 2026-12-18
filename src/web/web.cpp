@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
+#include <cstdlib>
 
 #include <QBuffer>
 #include <QCoreApplication>
@@ -12,6 +14,9 @@
 #include <QJsonObject>
 #include <QKeyEvent>
 #include <QMouseEvent>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QNetworkRequest>
 #include <QQuickItemGrabResult>
 #include <QSettings>
 #include <QUrl>
@@ -20,6 +25,7 @@
 #include <QVariantMap>
 
 #include "../httplib.h"
+#include "../util.hpp"
 #include "../sensors/sensors.hpp"
 #include "../streaming/go2rtc_client.hpp"
 #include "../streaming/maskmanager.hpp"
@@ -40,12 +46,18 @@ Web::Web(QQuickWindow *window,
       m_renderStream(renderStream),
       m_youtubeManager(youtubeManager)
 {
+    m_startedMs = nowMs();
     m_enforceIngress = !qEnvironmentVariable("SUPERVISOR_TOKEN").trimmed().isEmpty();
     m_headless = m_enforceIngress || qEnvironmentVariableIntValue("TERRAPIN_HEADLESS") != 0;
     int envPort = qEnvironmentVariableIntValue("TERRAPIN_WEB_PORT");
     m_port = (envPort > 0) ? envPort : (m_enforceIngress ? 8099 : 8080);
     int envWsPort = qEnvironmentVariableIntValue("TERRAPIN_WS_PORT");
     m_wsPort = (envWsPort > 0) ? envWsPort : 8081;
+    if (qEnvironmentVariableIsSet("TERRAPIN_DIAG_PORT")) {
+        m_diagPort = std::max(0, qEnvironmentVariableIntValue("TERRAPIN_DIAG_PORT"));
+    } else {
+        m_diagPort = m_headless ? 8098 : 0;
+    }
 
     if (m_window) {
         m_go2rtc = m_window->findChild<Go2RtcClient *>("go2rtc");
@@ -96,6 +108,25 @@ void Web::startCaptureLoop() {
         timer->start();
         loadBreakingNews();
         refreshStateCache();
+
+        if (!qEnvironmentVariable("SUPERVISOR_TOKEN").trimmed().isEmpty()) {
+            m_diagNam = new QNetworkAccessManager(m_window);
+            QTimer *diagTimer = new QTimer(m_window);
+            m_diagPubTimer = diagTimer;
+            diagTimer->setSingleShot(false);
+            diagTimer->setInterval(10000);
+            QObject::connect(diagTimer, &QTimer::timeout, m_window, [this]() {
+                if (m_running.load()) {
+                    publishDiagnosticsToHa();
+                }
+            });
+            diagTimer->start();
+            QTimer::singleShot(3000, m_window, [this]() {
+                if (m_running.load()) {
+                    publishDiagnosticsToHa();
+                }
+            });
+        }
     }, Qt::QueuedConnection);
 }
 
@@ -572,13 +603,24 @@ void Web::stop() {
     if (m_server) {
         m_server->stop();
     }
+    if (m_diagServer) {
+        m_diagServer->stop();
+    }
+    if (m_diagThread.joinable()) {
+        m_diagThread.join();
+    }
 
-    if (m_window && m_captureTimer) {
+    if (m_window && (m_captureTimer || m_diagPubTimer)) {
         QPointer<QTimer> t = m_captureTimer;
-        QMetaObject::invokeMethod(m_window, [t]() {
+        QPointer<QTimer> dt = m_diagPubTimer;
+        QMetaObject::invokeMethod(m_window, [t, dt]() {
             if (t) {
                 t->stop();
                 t->deleteLater();
+            }
+            if (dt) {
+                dt->stop();
+                dt->deleteLater();
             }
         }, Qt::QueuedConnection);
     }
@@ -606,6 +648,184 @@ bool Web::runOnUiThread(std::function<void()> fn) const {
         return false;
     }
     return fut.wait_for(std::chrono::seconds(2)) == std::future_status::ready;
+}
+
+QJsonObject Web::buildDiagnosticsJson(int maxLogLines) const {
+    QJsonObject out;
+    const int64_t now = nowMs();
+    out.insert("uptimeSec", static_cast<qint64>(std::max<int64_t>(0, (now - m_startedMs) / 1000)));
+    out.insert("headless", m_headless);
+
+    int activeIdx = m_window ? m_window->property("activeCameraIndex").toInt() : -1;
+    QString activeKey = m_window ? m_window->property("activeCameraKey").toString() : QString();
+    QString activeTitle = activeKey;
+    QVariantList cams = m_window ? m_window->property("activeCameras").toList() : QVariantList();
+    QJsonArray camArr;
+    for (const QVariant &v : cams) {
+        QVariantMap m = v.toMap();
+        const QString name = m.value("name").toString();
+        const QString title = m.value("title").toString();
+        if (m.value("index").toInt() == activeIdx && !title.isEmpty()) {
+            activeTitle = title;
+        }
+        QJsonObject c;
+        c.insert("index", m.value("index").toInt());
+        c.insert("name", name);
+        c.insert("title", title);
+        c.insert("detail", m.value("detail").toString());
+        if (m_go2rtc && !name.isEmpty()) {
+            QVariantMap pip = m_go2rtc->pipConfigFor(name);
+            bool pipOn = pip.value("enabled").toBool() && !pip.value("sourceStream").toString().isEmpty();
+            c.insert("pipEnabled", pipOn);
+            c.insert("pipSummary", pip.value("summary").toString());
+        }
+        if (m_maskManager && !name.isEmpty()) {
+            c.insert("maskEnabled", m_maskManager->isEnabled(name));
+        }
+        camArr.append(c);
+    }
+    out.insert("activeIndex", activeIdx);
+    out.insert("activeCameraKey", activeKey);
+    out.insert("activeCamera", activeTitle);
+    out.insert("cameras", camArr);
+
+    int64_t updatedMs = m_screenUpdatedMs.load();
+    out.insert("screenSeq", static_cast<qint64>(m_screenSeq.load()));
+    out.insert("screenAgeMs", updatedMs > 0 ? static_cast<qint64>(std::max<int64_t>(0, now - updatedMs)) : -1);
+
+    if (m_renderStream) {
+        const int w = m_renderStream->outputWidth();
+        const int h = m_renderStream->outputHeight();
+        const int fps = m_renderStream->outputFramerate();
+        out.insert("encoderBackend", m_renderStream->encoderBackend());
+        out.insert("outputWidth", w);
+        out.insert("outputHeight", h);
+        out.insert("outputFramerate", fps);
+        out.insert("outputResolution", (w > 0 && h > 0) ? QStringLiteral("%1x%2@%3").arg(w).arg(h).arg(fps) : QString());
+        out.insert("bitrateKbps", m_renderStream->rtmpBitrateKbps());
+        out.insert("renderFps", std::round(m_renderStream->measuredRenderFps() * 10.0) / 10.0);
+        out.insert("encodeFps", std::round(m_renderStream->measuredEncodeFps() * 10.0) / 10.0);
+        out.insert("droppedBusyFrames", static_cast<qint64>(m_renderStream->droppedBusyFrames()));
+        out.insert("nativeFenceActive", m_renderStream->nativeFenceActive());
+        out.insert("rtmpEnabled", m_renderStream->rtmpEnabled());
+        out.insert("rtmpStatus", m_renderStream->rtmpStatus());
+        out.insert("rtmpSending", m_renderStream->rtmpSendingActive());
+        out.insert("rtmpStableSec", std::round(m_renderStream->rtmpStableSec() * 10.0) / 10.0);
+    }
+    if (m_go2rtc) {
+        out.insert("go2rtcOnline", m_go2rtc->online());
+        out.insert("hwDecodeSummary", m_go2rtc->hwDecodeSummary());
+    }
+    if (m_sensors) {
+        int connState = m_sensors->property("connectionState").toInt();
+        out.insert("haConnected", connState == static_cast<int>(SensorTypes::Connection::Connected));
+    }
+
+    QJsonArray logs;
+    const QStringList lines = getRecentLogLines(std::max(0, std::min(120, maxLogLines)));
+    for (const QString &l : lines) {
+        logs.append(l);
+    }
+    out.insert("recentLogs", logs);
+    return out;
+}
+
+void Web::publishDiagnosticsToHa() {
+    if (!m_diagNam || !m_running.load()) {
+        return;
+    }
+    const QString token = qEnvironmentVariable("SUPERVISOR_TOKEN").trimmed();
+    if (token.isEmpty()) {
+        return;
+    }
+
+    QJsonObject d = buildDiagnosticsJson(25);
+    const double encodeFps = d.value("encodeFps").toDouble(0.0);
+
+    QJsonObject attrs;
+    attrs.insert("friendly_name", QStringLiteral("Terrapin Diagnostics"));
+    attrs.insert("unit_of_measurement", QStringLiteral("fps"));
+    attrs.insert("state_class", QStringLiteral("measurement"));
+    attrs.insert("icon", QStringLiteral("mdi:video-check"));
+    attrs.insert("render_fps", d.value("renderFps"));
+    attrs.insert("encode_fps", d.value("encodeFps"));
+    attrs.insert("target_fps", d.value("outputFramerate"));
+    attrs.insert("dropped_frames", d.value("droppedBusyFrames"));
+    attrs.insert("native_fence", d.value("nativeFenceActive"));
+    attrs.insert("encoder_backend", d.value("encoderBackend"));
+    attrs.insert("output_resolution", d.value("outputResolution"));
+    attrs.insert("bitrate_kbps", d.value("bitrateKbps"));
+    attrs.insert("rtmp_enabled", d.value("rtmpEnabled"));
+    attrs.insert("rtmp_status", d.value("rtmpStatus"));
+    attrs.insert("rtmp_sending", d.value("rtmpSending"));
+    attrs.insert("rtmp_stable_sec", d.value("rtmpStableSec"));
+    attrs.insert("active_camera", d.value("activeCamera"));
+    attrs.insert("active_camera_key", d.value("activeCameraKey"));
+    attrs.insert("screen_age_ms", d.value("screenAgeMs"));
+    attrs.insert("uptime_sec", d.value("uptimeSec"));
+    attrs.insert("go2rtc_online", d.value("go2rtcOnline"));
+    attrs.insert("hw_decode_summary", d.value("hwDecodeSummary"));
+
+    QJsonArray compactLogs;
+    for (const QJsonValue &v : d.value("recentLogs").toArray()) {
+        QString s = v.toString();
+        if (s.size() > 200) s = s.left(197) + QStringLiteral("...");
+        compactLogs.append(s);
+    }
+    attrs.insert("recent_logs", compactLogs);
+
+    QJsonObject payload;
+    payload.insert("state", QString::number(encodeFps, 'f', 1));
+    payload.insert("attributes", attrs);
+
+    QNetworkRequest req(QUrl(QStringLiteral("http://supervisor/core/api/states/sensor.terrapin_diagnostics")));
+    req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+    req.setRawHeader("Authorization", QByteArray("Bearer ") + token.toUtf8());
+    req.setTransferTimeout(5000);
+
+    QNetworkReply *reply = m_diagNam->post(req, QJsonDocument(payload).toJson(QJsonDocument::Compact));
+    QObject::connect(reply, &QNetworkReply::finished, reply, [this, reply]() {
+        if (reply->error() != QNetworkReply::NoError) {
+            if (!m_diagPubErrLogged) {
+                m_diagPubErrLogged = true;
+                qWarning(web) << "Failed to publish sensor.terrapin_diagnostics:" << reply->errorString();
+            }
+        } else {
+            m_diagPubErrLogged = false;
+        }
+        reply->deleteLater();
+    });
+}
+
+void Web::startDiagServer() {
+    if (m_diagPort <= 0 || m_diagServer) {
+        return;
+    }
+    m_diagServer = std::make_unique<httplib::Server>();
+    auto sendDiagJson = [](httplib::Response &res, const QJsonObject &obj, int status = 200) {
+        res.status = status;
+        res.set_header("Cache-Control", "no-store");
+        res.set_content(QJsonDocument(obj).toJson(QJsonDocument::Compact).toStdString(), "application/json");
+    };
+    m_diagServer->Get("/api/health", [sendDiagJson](const httplib::Request &, httplib::Response &res) {
+        sendDiagJson(res, QJsonObject{{"ok", true}});
+    });
+    m_diagServer->Get("/api/diagnostics", [this, sendDiagJson](const httplib::Request &req, httplib::Response &res) {
+        int lines = 80;
+        if (req.has_param("lines")) {
+            lines = std::max(0, std::min(120, std::atoi(req.get_param_value("lines").c_str())));
+        }
+        QJsonObject out;
+        if (!runOnUiThread([&]() { out = buildDiagnosticsJson(lines); })) {
+            sendDiagJson(res, QJsonObject{{"error", "UI thread timeout"}}, 503);
+            return;
+        }
+        sendDiagJson(res, out);
+    });
+    m_diagThread = std::thread([this]() {
+        qInfo(web) << "Read-only diagnostics server listening on 0.0.0.0:" << m_diagPort;
+        m_diagServer->listen("0.0.0.0", m_diagPort);
+    });
 }
 
 QByteArray Web::loadResourceBytes(const QString &qrcPath) const {
@@ -1658,6 +1878,21 @@ void Web::serve() {
         m_youtubeManager->setAutoRestart(enabled);
         sendJson(res, QJsonObject{{"ok", true}});
     });
+
+    m_server->Get("/api/diagnostics", [this, sendJson](const httplib::Request &req, httplib::Response &res) {
+        int lines = 80;
+        if (req.has_param("lines")) {
+            lines = std::max(0, std::min(120, std::atoi(req.get_param_value("lines").c_str())));
+        }
+        QJsonObject out;
+        if (!runOnUiThread([&]() { out = buildDiagnosticsJson(lines); })) {
+            sendJson(res, QJsonObject{{"error", "UI thread timeout"}}, 503);
+            return;
+        }
+        sendJson(res, out);
+    });
+
+    startDiagServer();
 
     qInfo(web) << "Web server listening on 0.0.0.0:" << m_port << "(ingressOnly=" << m_enforceIngress << ")";
     m_server->listen("0.0.0.0", m_port);

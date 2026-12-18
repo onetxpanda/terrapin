@@ -22,6 +22,7 @@
 
 class Go2RtcClient;
 class MaskManager;
+class QNetworkAccessManager;
 class RenderStream;
 class Sensors;
 class YouTubeManager;
@@ -65,6 +66,9 @@ private:
     QJsonObject buildSettingsJson() const;
     QJsonObject buildMaskJson(const QString &cameraKey) const;
     QJsonObject buildBreakingNewsJson() const;
+    QJsonObject buildDiagnosticsJson(int maxLogLines = 80) const;
+    void publishDiagnosticsToHa();
+    void startDiagServer();
     void loadBreakingNews();
     void saveBreakingNews() const;
     void applyBreakingNewsToQml();
@@ -85,12 +89,19 @@ private:
     QPointer<QObject> m_cameraManager;
     QPointer<QObject> m_reTerminal;
     QPointer<QTimer> m_captureTimer;
+    QPointer<QTimer> m_diagPubTimer;
+    QPointer<QNetworkAccessManager> m_diagNam;
     bool m_enforceIngress = false;
     bool m_headless = false;
+    bool m_diagPubErrLogged = false;
     int m_port = 8080;
     int m_wsPort = 8081;
+    int m_diagPort = 0;
+    int64_t m_startedMs = 0;
 
     std::unique_ptr<httplib::Server> m_server;
+    std::unique_ptr<httplib::Server> m_diagServer;
+    std::thread m_diagThread;
 
     std::atomic<bool> m_running{true};
     std::atomic<bool> m_grabInFlight{false};

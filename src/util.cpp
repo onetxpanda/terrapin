@@ -1,8 +1,16 @@
+#include <algorithm>
+#include <cstdio>
+#include <cstring>
+#include <deque>
 #include <iostream>
 #include <map>
+#include <mutex>
 #include <string>
 
 #include <linux/videodev2.h>
+
+#include <QDateTime>
+#include <QRegularExpression>
 
 #include "util.hpp"
 
@@ -242,4 +250,68 @@ void print_v4l2_capabilities(struct v4l2_capability cap) {
 
 QDir getRuntimeDir() {
     return QDir("/var/lib/terrapin");
+}
+
+namespace {
+
+std::mutex g_logMutex;
+std::deque<QString> g_logRing;
+constexpr size_t kMaxLogRingLines = 120;
+QtMessageHandler g_prevLogHandler = nullptr;
+
+QString sanitizeLogLine(QString msg) {
+    static const QRegularExpression rtmpKeyRe(QStringLiteral("(rtmps?://[^\\s'\"]+/live2/)[^\\s'\"]+"),
+                                              QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression bearerRe(QStringLiteral("(Bearer\\s+)[A-Za-z0-9._\\-]+"),
+                                             QRegularExpression::CaseInsensitiveOption);
+    msg.replace(rtmpKeyRe, QStringLiteral("\\1[REDACTED]"));
+    msg.replace(bearerRe, QStringLiteral("\\1[REDACTED]"));
+    msg.replace('\n', ' ');
+    msg.replace('\r', ' ');
+    if (msg.size() > 260) {
+        msg = msg.left(257) + QStringLiteral("...");
+    }
+    return msg;
+}
+
+void diagnosticLogHandler(QtMsgType type, const QMessageLogContext &ctx, const QString &msg) {
+    const QString ts = QDateTime::currentDateTime().toString(QStringLiteral("HH:mm:ss.zzz"));
+    const QString cat = (ctx.category && *ctx.category && strcmp(ctx.category, "default") != 0)
+        ? QString::fromLatin1(ctx.category)
+        : QStringLiteral("app");
+    const QString line = QStringLiteral("%1 [%2] %3").arg(ts, cat, sanitizeLogLine(msg));
+    {
+        std::lock_guard<std::mutex> lock(g_logMutex);
+        g_logRing.push_back(line);
+        while (g_logRing.size() > kMaxLogRingLines) {
+            g_logRing.pop_front();
+        }
+    }
+    if (g_prevLogHandler) {
+        g_prevLogHandler(type, ctx, msg);
+    } else {
+        fprintf(stderr, "%s\n", line.toLocal8Bit().constData());
+        fflush(stderr);
+    }
+}
+
+} // namespace
+
+void installDiagnosticLogHandler() {
+    g_prevLogHandler = qInstallMessageHandler(&diagnosticLogHandler);
+}
+
+QStringList getRecentLogLines(int maxLines) {
+    QStringList out;
+    if (maxLines <= 0) {
+        return out;
+    }
+    std::lock_guard<std::mutex> lock(g_logMutex);
+    const size_t n = g_logRing.size();
+    const size_t take = std::min<size_t>(static_cast<size_t>(maxLines), n);
+    out.reserve(static_cast<int>(take));
+    for (size_t i = n - take; i < n; ++i) {
+        out.append(g_logRing[i]);
+    }
+    return out;
 }
