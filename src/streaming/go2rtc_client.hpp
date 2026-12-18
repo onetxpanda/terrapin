@@ -62,6 +62,7 @@ public:
     Q_INVOKABLE void setStreamEnabled(const QString &name, bool enabled);
     Q_INVOKABLE void setCameraEnabled(const QString &groupKey, bool enabled);
     Q_INVOKABLE void selectCameraVariant(const QString &groupKey, const QString &streamName);
+    Q_INVOKABLE void setCameraTitle(const QString &groupKey, const QString &title);
     Q_INVOKABLE QString groupKeyFor(const QString &streamName) const;
     Q_INVOKABLE QString rtspPipelineFor(const QString &name) const;
     Q_INVOKABLE QString displayNameFor(const QString &name) const;
@@ -131,6 +132,8 @@ private:
     void savePreferredVariants();
     void loadPipConfigs();
     void savePipConfigs();
+    void loadCustomTitles();
+    void saveCustomTitles();
     void probeDirectUrlAsync(const QString &url);
     static QString extractGroupKey(const QString &streamName);
     static QString formatTitle(const QString &name);
@@ -155,6 +158,7 @@ private:
     QStringList m_activeStreams;
     QMap<QString, Go2RtcStreamMeta> m_meta;
     QMap<QString, QString> m_preferredVariants;
+    QMap<QString, QString> m_customTitles;
     QMap<QString, QVariantMap> m_pipConfigs;
     int m_pipRevision = 0;
 

@@ -12,6 +12,7 @@
 #include <QMouseEvent>
 #include <QQuickItemGrabResult>
 #include <QSettings>
+#include <QUrl>
 #include <QString>
 #include <QVariantList>
 #include <QVariantMap>
@@ -674,6 +675,10 @@ void Web::serve() {
                     QJsonObject s = obj.value("selectVariant").toObject();
                     m_go2rtc->selectCameraVariant(s.value("groupKey").toString(), s.value("streamName").toString());
                 }
+                if (obj.contains("setCameraTitle") && obj.value("setCameraTitle").isObject()) {
+                    QJsonObject s = obj.value("setCameraTitle").toObject();
+                    m_go2rtc->setCameraTitle(s.value("groupKey").toString(), s.value("title").toString());
+                }
                 if (obj.value("refresh").toBool(false)) {
                     m_go2rtc->forceRefresh();
                 }
@@ -1043,6 +1048,120 @@ void Web::serve() {
             refreshStateCache();
         }, Qt::QueuedConnection);
         sendJson(res, QJsonObject{{"ok", true}});
+    });
+
+    m_server->Post("/api/import", [this](const httplib::Request &req, httplib::Response &res) {
+        m_lastViewerMs.store(nowMs());
+        QJsonDocument doc = QJsonDocument::fromJson(QByteArray::fromStdString(req.body));
+        if (!doc.isObject()) {
+            sendJson(res, QJsonObject{{"error", "Invalid JSON object"}}, 400);
+            return;
+        }
+        const QJsonObject obj = doc.object();
+        QStringList imported;
+
+        if (m_youtubeManager && obj.contains("youtube") && obj.value("youtube").isObject()) {
+            QString ytErr;
+            if (m_youtubeManager->updateConfig(obj.value("youtube").toObject(), ytErr)) {
+                imported.append(QStringLiteral("YouTube OAuth & auto-restart"));
+            }
+        }
+
+        if (!runOnUiThread([&]() {
+            if (m_renderStream) {
+                if (obj.contains("rtmp") && obj.value("rtmp").isObject()) {
+                    QJsonObject r = obj.value("rtmp").toObject();
+                    QString url = r.value("url").toString().trimmed();
+                    QString key = r.value("streamKey").toString().trimmed();
+                    if (key.isEmpty()) key = r.value("stream_key").toString().trimmed();
+                    if (url.isEmpty() && r.contains("rtmp_url")) {
+                        QString full = r.value("rtmp_url").toString().trimmed();
+                        int slash = full.lastIndexOf('/');
+                        if (slash > 7 && slash < full.length() - 1) {
+                            url = full.left(slash);
+                            if (key.isEmpty()) key = full.mid(slash + 1);
+                        } else {
+                            url = full;
+                        }
+                    }
+                    if (!url.isEmpty()) m_renderStream->setRtmpUrl(url);
+                    if (!key.isEmpty()) m_renderStream->setRtmpStreamKey(key);
+                    if (!url.isEmpty() || !key.isEmpty()) {
+                        imported.append(QStringLiteral("RTMP URL & stream key"));
+                    }
+                }
+                if (obj.contains("output") && obj.value("output").isObject()) {
+                    QJsonObject o = obj.value("output").toObject();
+                    if (o.contains("output_width")) m_renderStream->setOutputWidth(o.value("output_width").toInt());
+                    if (o.contains("output_height")) m_renderStream->setOutputHeight(o.value("output_height").toInt());
+                    if (o.contains("output_framerate")) m_renderStream->setOutputFramerate(o.value("output_framerate").toInt());
+                    if (o.contains("video_bitrate_kbps")) m_renderStream->setRtmpBitrateKbps(o.value("video_bitrate_kbps").toInt());
+                    imported.append(QStringLiteral("output resolution & bitrate"));
+                }
+            }
+
+            if (obj.contains("homeassistant") && obj.value("homeassistant").isObject()) {
+                QJsonObject ha = obj.value("homeassistant").toObject();
+                QString camEnt = ha.value("cameraSelectEntity").toString().trimmed();
+                if (camEnt.isEmpty()) camEnt = ha.value("ha_entity_id").toString().trimmed();
+                if (!camEnt.isEmpty()) {
+                    QSettings qs;
+                    qs.setValue(QStringLiteral("homeassistant/cameraSelectEntity"), camEnt);
+                    qs.sync();
+                    imported.append(QStringLiteral("HA entity (%1)").arg(camEnt));
+                }
+            }
+
+            if (m_go2rtc && obj.value("importStreams").toBool(false) && obj.contains("streams") && obj.value("streams").isArray()) {
+                QStringList enabledList;
+                const QJsonArray arr = obj.value("streams").toArray();
+                for (const QJsonValue &sv : arr) {
+                    if (!sv.isObject()) continue;
+                    QJsonObject so = sv.toObject();
+                    QString title = so.value("stream_name").toString().trimmed();
+                    if (title.isEmpty()) title = so.value("name").toString().trimmed();
+                    QString urlStr = so.value("stream_url").toString().trimmed();
+                    if (urlStr.isEmpty()) urlStr = so.value("url").toString().trimmed();
+                    if (urlStr.isEmpty()) continue;
+
+                    QUrl u(urlStr);
+                    QString streamName = u.path();
+                    while (streamName.startsWith('/')) streamName.remove(0, 1);
+                    if (streamName.isEmpty()) continue;
+
+                    if (!u.host().isEmpty() && u.port(0) > 0 && enabledList.isEmpty()) {
+                        m_go2rtc->setHost(u.host());
+                        m_go2rtc->setRtspPort(u.port());
+                    }
+                    const QString gKey = m_go2rtc->groupKeyFor(streamName);
+                    if (!title.isEmpty()) {
+                        m_go2rtc->setCameraTitle(gKey, title);
+                    }
+                    if (!enabledList.contains(streamName)) {
+                        enabledList.append(streamName);
+                    }
+                }
+                if (!enabledList.isEmpty()) {
+                    m_go2rtc->setEnabledStreams(enabledList);
+                    m_go2rtc->forceRefresh();
+                    imported.append(QStringLiteral("%1 cameras & names").arg(enabledList.size()));
+                }
+            }
+
+            if (m_window) {
+                QMetaObject::invokeMethod(m_window, "syncHaCameraOptions", Qt::DirectConnection);
+            }
+            refreshStateCache();
+            requestGrab();
+        })) {
+            sendJson(res, QJsonObject{{"error", "UI thread timeout"}}, 503);
+            return;
+        }
+
+        sendJson(res, QJsonObject{
+            {"ok", true},
+            {"imported", imported.join(QStringLiteral(", "))}
+        });
     });
 
     m_server->Get("/api/youtube/status", [this](const httplib::Request &, httplib::Response &res) {

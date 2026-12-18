@@ -33,6 +33,7 @@ static const char *Go2RtcMinResKey = "go2rtc/minResolutionHeight";
 static const char *Go2RtcDecodePolicyKey = "go2rtc/decodePolicy";
 static const char *Go2RtcEnabledStreamsKey = "go2rtc/enabledStreams";
 static const char *Go2RtcPreferredVariantsKey = "go2rtc/preferredVariants";
+static const char *Go2RtcCustomTitlesKey = "go2rtc/customTitles";
 static const char *Go2RtcPipConfigsKey = "go2rtc/pipConfigs";
 
 namespace {
@@ -400,6 +401,7 @@ Go2RtcClient::Go2RtcClient(QQuickItem *parent)
 {
     detectHwDecoders();
     loadPreferredVariants();
+    loadCustomTitles();
     loadPipConfigs();
 
     if (m_settings.contains(Go2RtcEnabledStreamsKey)) {
@@ -541,6 +543,48 @@ void Go2RtcClient::savePreferredVariants() {
         obj.insert(it.key(), it.value());
     }
     m_settings.setValue(Go2RtcPreferredVariantsKey, QJsonDocument(obj).toJson(QJsonDocument::Compact));
+}
+
+void Go2RtcClient::loadCustomTitles() {
+    m_customTitles.clear();
+    QByteArray raw = m_settings.value(Go2RtcCustomTitlesKey).toByteArray();
+    if (raw.isEmpty()) {
+        return;
+    }
+    QJsonDocument doc = QJsonDocument::fromJson(raw);
+    if (!doc.isObject()) {
+        return;
+    }
+    const QJsonObject obj = doc.object();
+    for (auto it = obj.constBegin(); it != obj.constEnd(); ++it) {
+        QString val = it.value().toString().trimmed();
+        if (!val.isEmpty()) {
+            m_customTitles.insert(it.key(), val);
+        }
+    }
+}
+
+void Go2RtcClient::saveCustomTitles() {
+    QJsonObject obj;
+    for (auto it = m_customTitles.constBegin(); it != m_customTitles.constEnd(); ++it) {
+        obj.insert(it.key(), it.value());
+    }
+    m_settings.setValue(Go2RtcCustomTitlesKey, QJsonDocument(obj).toJson(QJsonDocument::Compact));
+    m_settings.sync();
+}
+
+void Go2RtcClient::setCameraTitle(const QString &groupKey, const QString &title) {
+    if (groupKey.isEmpty()) {
+        return;
+    }
+    QString trimmed = title.trimmed();
+    if (trimmed.isEmpty()) {
+        m_customTitles.remove(groupKey);
+    } else {
+        m_customTitles.insert(groupKey, trimmed);
+    }
+    saveCustomTitles();
+    recomputeFilteredAndActive();
 }
 
 void Go2RtcClient::loadPipConfigs() {
@@ -949,7 +993,12 @@ QString Go2RtcClient::formatTitle(const QString &name) {
 }
 
 QString Go2RtcClient::displayNameFor(const QString &name) const {
-    return formatTitle(groupKeyFor(name));
+    const QString gKey = groupKeyFor(name);
+    auto it = m_customTitles.constFind(gKey);
+    if (it != m_customTitles.constEnd() && !it.value().isEmpty()) {
+        return it.value();
+    }
+    return formatTitle(gKey);
 }
 
 QString Go2RtcClient::detailFor(const QString &name) const {
@@ -993,7 +1042,8 @@ QVariantMap Go2RtcClient::metaToVariant(const Go2RtcStreamMeta &meta) const {
     QVariantMap map;
     map.insert(QStringLiteral("name"), meta.name);
     map.insert(QStringLiteral("groupKey"), meta.groupKey);
-    map.insert(QStringLiteral("title"), meta.title);
+    const QString customTitle = m_customTitles.value(meta.groupKey);
+    map.insert(QStringLiteral("title"), customTitle.isEmpty() ? meta.title : customTitle);
     map.insert(QStringLiteral("codec"), meta.codec);
     map.insert(QStringLiteral("width"), meta.width);
     map.insert(QStringLiteral("height"), meta.height);
@@ -1344,7 +1394,8 @@ void Go2RtcClient::recomputeFilteredAndActive() {
 
         QVariantMap gm;
         gm.insert(QStringLiteral("groupKey"), gKey);
-        gm.insert(QStringLiteral("title"), formatTitle(gKey));
+        const QString customTitle = m_customTitles.value(gKey);
+        gm.insert(QStringLiteral("title"), customTitle.isEmpty() ? formatTitle(gKey) : customTitle);
         gm.insert(QStringLiteral("enabled"), !enabledStream.isEmpty());
         gm.insert(QStringLiteral("selectedStream"), selectedStream);
         gm.insert(QStringLiteral("selectedDetail"), selectedDetail);

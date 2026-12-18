@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <optional>
 
 #include <QDateTime>
 #include <QEventLoop>
@@ -254,23 +255,46 @@ QJsonObject YouTubeManager::configJson() const {
 bool YouTubeManager::updateConfig(const QJsonObject &obj, QString &errorOut) {
     Q_UNUSED(errorOut);
     QSettings s;
-    if (obj.contains("client_id")) {
-        s.setValue(kClientIdKey, obj.value("client_id").toString().trimmed());
+    auto pickStr = [&](const char *k1, const char *k2) -> std::optional<QString> {
+        if (obj.contains(QLatin1String(k1))) return obj.value(QLatin1String(k1)).toString().trimmed();
+        if (obj.contains(QLatin1String(k2))) return obj.value(QLatin1String(k2)).toString().trimmed();
+        return std::nullopt;
+    };
+    bool credsChanged = false;
+    if (auto v = pickStr("client_id", "clientId")) {
+        s.setValue(kClientIdKey, *v);
+        credsChanged = true;
     }
-    if (obj.contains("client_secret")) {
-        QString sec = obj.value("client_secret").toString().trimmed();
-        if (!sec.isEmpty()) {
-            s.setValue(kClientSecretKey, sec);
+    if (auto v = pickStr("client_secret", "clientSecret")) {
+        if (!v->isEmpty()) {
+            s.setValue(kClientSecretKey, *v);
+            credsChanged = true;
         }
     }
-    if (obj.contains("daily_quota")) {
-        int q = obj.value("daily_quota").toInt(kDefaultDailyQuota);
+    if (auto v = pickStr("refresh_token", "refreshToken")) {
+        if (!v->isEmpty()) {
+            s.setValue(kRefreshTokenKey, *v);
+            credsChanged = true;
+        }
+    }
+    if (obj.contains("daily_quota") || obj.contains("dailyQuota")) {
+        int q = obj.contains("daily_quota")
+            ? obj.value("daily_quota").toInt(kDefaultDailyQuota)
+            : obj.value("dailyQuota").toInt(kDefaultDailyQuota);
         if (q >= 100 && q <= 1000000) {
             s.setValue(kDailyQuotaKey, q);
         }
     }
     if (obj.contains("auto_restart")) {
         setAutoRestart(obj.value("auto_restart").toBool());
+    } else if (obj.contains("autoRestart")) {
+        setAutoRestart(obj.value("autoRestart").toBool());
+    }
+    if (credsChanged) {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_accessToken.clear();
+        m_tokenExpiresAtMs = 0;
+        m_status.lastError.clear();
     }
     s.sync();
     forcePoll();

@@ -1313,6 +1313,7 @@
                 <div class="tile-title">${esc(g.title)}</div>
                 <div class="tile-sub">${esc(g.selectedDetail || '')}${g.maskEnabled ? ` · ${esc(g.maskSummary || 'Mask On')}` : ''}</div>
               </div>
+              <button type="button" class="btn btn-ghost btn-small" data-rename-group="${esc(g.groupKey)}" data-rename-cur="${esc(g.title)}" title="Rename camera">Rename</button>
               <button type="button" class="btn ${g.enabled ? 'btn-primary' : 'btn-ghost'} btn-small" data-toggle-group="${esc(g.groupKey)}" data-en="${g.enabled ? '1' : '0'}">${g.enabled ? 'ON' : 'OFF'}</button>
             </div>
             ${(g.variants || []).length > 1 ? `
@@ -1384,6 +1385,25 @@
           body: JSON.stringify({ setLocalCameraEnabled: { index: idx, enabled: en } }),
         });
         renderSettingsCameras(container);
+      };
+    });
+
+    container.querySelectorAll('[data-rename-group]').forEach(btn => {
+      btn.onclick = async () => {
+        const groupKey = btn.dataset.renameGroup;
+        const cur = btn.dataset.renameCur || '';
+        const next = prompt(`HA switching name for ${groupKey} (used in input_select & UI switcher; leave blank to reset; does not change HUD header):`, cur);
+        if (next === null) return;
+        try {
+          state.camsCfg = await apiJson('/api/cameras/config', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ setCameraTitle: { groupKey, title: next.trim() } }),
+          });
+          await loadState();
+          renderSettingsCameras(container);
+          showToast('Camera name updated', true);
+        } catch (e) { showToast(e.message || 'Rename failed', false); }
       };
     });
 
@@ -1841,7 +1861,55 @@
           </div>
         </div>
       </div>
+
+      <div class="card">
+        <h2>Import from RTSP Switcher</h2>
+        <div style="font-size:13px;color:var(--muted);margin-bottom:10px;">
+          Paste the JSON export from <code>ha-rtsp-switcher</code> to import your YouTube OAuth credentials + refresh token, RTMP key, output settings, and HA camera entity (leaves RTMP streaming off until you enable it on the YouTube tab).
+        </div>
+        <textarea id="inImportJson" rows="6" placeholder='{ "rtmp": { ... }, "youtube": { ... } }' style="width:100%;background:var(--surface2);color:var(--text);border:1px solid var(--border);border-radius:10px;padding:10px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;resize:vertical;margin-bottom:10px;"></textarea>
+        <label class="toggle-row" style="margin:0 0 12px;">
+          <span style="font-size:13px;color:var(--muted);">Also import enabled camera list &amp; HA switching names from <code>streams[]</code></span>
+          <span class="toggle"><input type="checkbox" id="chkImportStreams"><span class="toggle-slider"></span></span>
+        </label>
+        <div style="display:flex;align-items:center;gap:10px;">
+          <button type="button" class="btn btn-primary" id="btnRunImport">Import Configuration</button>
+          <span id="importResult" style="font-size:12px;color:var(--muted);"></span>
+        </div>
+      </div>
     `;
+
+    const btnImport = document.getElementById('btnRunImport');
+    if (btnImport) btnImport.onclick = async () => {
+      const ta = document.getElementById('inImportJson');
+      const resEl = document.getElementById('importResult');
+      const raw = (ta?.value || '').trim();
+      if (!raw) { showToast('Paste the JSON export first', false); return; }
+      let parsed;
+      try {
+        parsed = JSON.parse(raw);
+      } catch (e) {
+        showToast('Invalid JSON: ' + e.message, false);
+        return;
+      }
+      parsed.importStreams = !!document.getElementById('chkImportStreams')?.checked;
+      btnImport.disabled = true;
+      try {
+        const d = await apiJson('/api/import', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(parsed),
+        });
+        ta.value = '';
+        if (resEl) resEl.textContent = d.imported ? `Imported: ${d.imported}` : 'Imported successfully';
+        showToast('Configuration imported!', true);
+        await Promise.all([loadState(), loadYouTubeStatus(), loadYouTubeConfig(), loadRtmpConfig(), loadCamerasConfig(), loadSettings()]);
+      } catch (e) {
+        showToast(e.message || 'Import failed', false);
+      } finally {
+        btnImport.disabled = false;
+      }
+    };
 
     const btn = document.getElementById('btnDiagRefresh');
     if (btn) btn.onclick = async () => {
@@ -1866,8 +1934,10 @@
         updateCameraListDom();
         updatePreviewOverlayDom();
       } else if (state.tab === 'settings' && state.settingsSub === 'diagnostics') {
+        const ta = document.getElementById('inImportJson');
+        const editingImport = ta && (document.activeElement === ta || ta.value.trim().length > 0);
         const b = document.getElementById('settingsBody');
-        if (b) renderSettingsDiagnostics(b);
+        if (b && !editingImport) renderSettingsDiagnostics(b);
       }
     } catch (_) {}
   }

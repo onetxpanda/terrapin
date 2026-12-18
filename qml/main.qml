@@ -68,7 +68,7 @@ ApplicationWindow {
             return false
         }
         var hay = ((list[idx].title || "") + " " + (list[idx].name || "") + " " + (list[idx].streamName || "")).toLowerCase()
-        return hay.indexOf("yard") >= 0 || hay.indexOf("outdoor") >= 0 || hay.indexOf("porch") >= 0
+        return hay.indexOf("yard") >= 0 || hay.indexOf("outdoor") >= 0 || hay.indexOf("porch") >= 0 || hay.indexOf("pen") >= 0
     }
     property string activeCameraKey: {
         var list = window.activeCameras
