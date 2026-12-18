@@ -352,9 +352,9 @@ Item {
                             radius: parent.radius
                             gradient: Gradient {
                                 orientation: Gradient.Horizontal
-                                GradientStop { position: 0.0; color: "#8CF59E0B" }
+                                GradientStop { position: 0.0; color: "#8C38BDF8" }
                                 GradientStop { position: 0.5; color: "#9922C55E" }
-                                GradientStop { position: 1.0; color: "#8C38BDF8" }
+                                GradientStop { position: 1.0; color: "#8CF59E0B" }
                             }
                         }
                     }
