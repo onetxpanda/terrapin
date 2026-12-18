@@ -99,23 +99,74 @@ void Web::startCaptureLoop() {
     }, Qt::QueuedConnection);
 }
 
+static QString sanitizeBnStyle(const QString &s) {
+    const QString v = s.trimmed().toLower();
+    if (v == QStringLiteral("glass") || v == QStringLiteral("alert") || v == QStringLiteral("classic")) {
+        return v;
+    }
+    return QStringLiteral("breaking");
+}
+
+static QString sanitizeBnPosition(const QString &p) {
+    const QString v = p.trimmed().toLower();
+    if (v == QStringLiteral("bottom-left") || v == QStringLiteral("bottom-center") ||
+        v == QStringLiteral("bottom-right") || v == QStringLiteral("top-center")) {
+        return v;
+    }
+    return QStringLiteral("bottom-full");
+}
+
 void Web::loadBreakingNews() {
     QSettings qs;
     m_bnEnabled = qs.value(QStringLiteral("breakingNews/enabled"), false).toBool();
+    m_bnStyle = sanitizeBnStyle(qs.value(QStringLiteral("breakingNews/style"), QStringLiteral("breaking")).toString());
+    m_bnKicker = qs.value(QStringLiteral("breakingNews/kicker"), QStringLiteral("BREAKING NEWS")).toString().trimmed();
     m_bnHeadline = qs.value(QStringLiteral("breakingNews/headline"), QString()).toString().trimmed();
+    m_bnSubline = qs.value(QStringLiteral("breakingNews/subline"), QString()).toString().trimmed();
+    m_bnDefaultPosition = sanitizeBnPosition(qs.value(QStringLiteral("breakingNews/defaultPosition"), QStringLiteral("bottom-full")).toString());
     m_bnDurationMinutes = qs.value(QStringLiteral("breakingNews/durationMinutes"), 0).toInt();
     m_bnExpiresAtEpochMs = qs.value(QStringLiteral("breakingNews/expiresAtMs"), 0).toLongLong();
+
+    m_bnCameraPositions.clear();
+    const QByteArray rawPos = qs.value(QStringLiteral("breakingNews/cameraPositions")).toByteArray();
+    if (!rawPos.isEmpty()) {
+        QJsonDocument doc = QJsonDocument::fromJson(rawPos);
+        if (doc.isObject()) {
+            const QJsonObject obj = doc.object();
+            for (auto it = obj.constBegin(); it != obj.constEnd(); ++it) {
+                if (!it.key().isEmpty() && it.value().isString()) {
+                    m_bnCameraPositions.insert(it.key(), sanitizeBnPosition(it.value().toString()));
+                }
+            }
+        }
+    }
 
     m_bnHistory.clear();
     const bool initialized = qs.value(QStringLiteral("breakingNews/historyInitialized"), false).toBool();
     const QByteArray rawHist = qs.value(QStringLiteral("breakingNews/history")).toByteArray();
+    auto hasHeadline = [this](const QString &h) {
+        for (const auto &it : m_bnHistory) {
+            if (it.headline.compare(h, Qt::CaseInsensitive) == 0) return true;
+        }
+        return false;
+    };
     if (!rawHist.isEmpty()) {
         QJsonDocument doc = QJsonDocument::fromJson(rawHist);
         if (doc.isArray()) {
             for (const QJsonValue &v : doc.array()) {
-                QString s = v.toString().trimmed();
-                if (!s.isEmpty() && !m_bnHistory.contains(s, Qt::CaseInsensitive)) {
-                    m_bnHistory.append(s);
+                BreakingNewsItem item;
+                if (v.isObject()) {
+                    QJsonObject o = v.toObject();
+                    item.headline = o.value("headline").toString().trimmed();
+                    item.kicker = o.value("kicker").toString().trimmed();
+                    item.subline = o.value("subline").toString().trimmed();
+                    item.style = sanitizeBnStyle(o.value("style").toString(QStringLiteral("breaking")));
+                } else if (v.isString()) {
+                    item.headline = v.toString().trimmed();
+                    item.style = QStringLiteral("breaking");
+                }
+                if (!item.headline.isEmpty() && !hasHeadline(item.headline)) {
+                    m_bnHistory.append(item);
                 }
             }
         }
@@ -131,8 +182,8 @@ void Web::loadBreakingNews() {
         };
         for (const char *h : kDefaultHeadlines) {
             QString s = QString::fromLatin1(h);
-            if (!m_bnHistory.contains(s, Qt::CaseInsensitive)) {
-                m_bnHistory.append(s);
+            if (!hasHeadline(s)) {
+                m_bnHistory.append(BreakingNewsItem{s, QStringLiteral("BREAKING NEWS"), QString(), QStringLiteral("breaking")});
             }
         }
         qs.setValue(QStringLiteral("breakingNews/historyInitialized"), true);
@@ -151,12 +202,23 @@ void Web::loadBreakingNews() {
 void Web::saveBreakingNews() const {
     QSettings qs;
     qs.setValue(QStringLiteral("breakingNews/enabled"), m_bnEnabled);
+    qs.setValue(QStringLiteral("breakingNews/style"), m_bnStyle);
+    qs.setValue(QStringLiteral("breakingNews/kicker"), m_bnKicker);
     qs.setValue(QStringLiteral("breakingNews/headline"), m_bnHeadline);
+    qs.setValue(QStringLiteral("breakingNews/subline"), m_bnSubline);
+    qs.setValue(QStringLiteral("breakingNews/defaultPosition"), m_bnDefaultPosition);
+    qs.setValue(QStringLiteral("breakingNews/cameraPositions"),
+                QJsonDocument(QJsonObject::fromVariantMap(m_bnCameraPositions)).toJson(QJsonDocument::Compact));
     qs.setValue(QStringLiteral("breakingNews/durationMinutes"), m_bnDurationMinutes);
     qs.setValue(QStringLiteral("breakingNews/expiresAtMs"), static_cast<qint64>(m_bnExpiresAtEpochMs));
     QJsonArray arr;
-    for (const QString &s : m_bnHistory) {
-        arr.append(s);
+    for (const auto &it : m_bnHistory) {
+        QJsonObject o;
+        o.insert("headline", it.headline);
+        o.insert("kicker", it.kicker);
+        o.insert("subline", it.subline);
+        o.insert("style", it.style);
+        arr.append(o);
     }
     qs.setValue(QStringLiteral("breakingNews/history"), QJsonDocument(arr).toJson(QJsonDocument::Compact));
     qs.setValue(QStringLiteral("breakingNews/historyInitialized"), true);
@@ -169,7 +231,12 @@ void Web::applyBreakingNewsToQml() {
     }
     QMetaObject::invokeMethod(m_window, "applyBreakingNews", Qt::DirectConnection,
                               Q_ARG(QVariant, m_bnEnabled),
+                              Q_ARG(QVariant, m_bnStyle),
+                              Q_ARG(QVariant, m_bnKicker),
                               Q_ARG(QVariant, m_bnHeadline),
+                              Q_ARG(QVariant, m_bnSubline),
+                              Q_ARG(QVariant, m_bnDefaultPosition),
+                              Q_ARG(QVariant, m_bnCameraPositions),
                               Q_ARG(QVariant, static_cast<double>(m_bnExpiresAtEpochMs)));
 }
 
@@ -190,7 +257,12 @@ void Web::checkBreakingNewsExpiry() {
 QJsonObject Web::buildBreakingNewsJson() const {
     QJsonObject bn;
     bn.insert("enabled", m_bnEnabled);
+    bn.insert("style", m_bnStyle);
+    bn.insert("kicker", m_bnKicker);
     bn.insert("headline", m_bnHeadline);
+    bn.insert("subline", m_bnSubline);
+    bn.insert("defaultPosition", m_bnDefaultPosition);
+    bn.insert("cameraPositions", QJsonObject::fromVariantMap(m_bnCameraPositions));
     bn.insert("durationMinutes", m_bnDurationMinutes);
     bn.insert("expiresAtMs", static_cast<qint64>(m_bnExpiresAtEpochMs));
     int64_t remSec = 0;
@@ -199,8 +271,13 @@ QJsonObject Web::buildBreakingNewsJson() const {
     }
     bn.insert("remainingSeconds", static_cast<qint64>(remSec));
     QJsonArray hist;
-    for (const QString &s : m_bnHistory) {
-        hist.append(s);
+    for (const auto &it : m_bnHistory) {
+        QJsonObject o;
+        o.insert("headline", it.headline);
+        o.insert("kicker", it.kicker);
+        o.insert("subline", it.subline);
+        o.insert("style", it.style);
+        hist.append(o);
     }
     bn.insert("history", hist);
     return bn;
@@ -1058,7 +1135,7 @@ void Web::serve() {
                 const QString target = obj.value("deleteHistory").toString().trimmed();
                 if (!target.isEmpty()) {
                     for (int i = m_bnHistory.size() - 1; i >= 0; --i) {
-                        if (m_bnHistory[i].compare(target, Qt::CaseInsensitive) == 0) {
+                        if (m_bnHistory[i].headline.compare(target, Qt::CaseInsensitive) == 0) {
                             m_bnHistory.removeAt(i);
                         }
                     }
@@ -1068,6 +1145,33 @@ void Web::serve() {
             if (obj.value("clearHistory").toBool(false)) {
                 m_bnHistory.clear();
                 saveBreakingNews();
+            }
+            bool dirty = false;
+            if (obj.contains("style")) {
+                m_bnStyle = sanitizeBnStyle(obj.value("style").toString());
+                dirty = true;
+            }
+            if (obj.contains("kicker")) {
+                m_bnKicker = obj.value("kicker").toString().trimmed();
+                dirty = true;
+            }
+            if (obj.contains("subline")) {
+                m_bnSubline = obj.value("subline").toString().trimmed();
+                dirty = true;
+            }
+            if (obj.contains("defaultPosition")) {
+                m_bnDefaultPosition = sanitizeBnPosition(obj.value("defaultPosition").toString());
+                dirty = true;
+            }
+            if (obj.contains("cameraKey") && obj.contains("position")) {
+                const QString camKey = obj.value("cameraKey").toString().trimmed();
+                const QString pos = sanitizeBnPosition(obj.value("position").toString());
+                if (!camKey.isEmpty()) {
+                    m_bnCameraPositions.insert(camKey, pos);
+                } else {
+                    m_bnDefaultPosition = pos;
+                }
+                dirty = true;
             }
             if (obj.contains("enabled") || obj.contains("headline") || obj.contains("durationMinutes")) {
                 if (obj.contains("headline")) {
@@ -1088,11 +1192,11 @@ void Web::serve() {
                         ? (QDateTime::currentMSecsSinceEpoch() + static_cast<int64_t>(m_bnDurationMinutes) * 60000LL)
                         : 0;
                     for (int i = m_bnHistory.size() - 1; i >= 0; --i) {
-                        if (m_bnHistory[i].compare(m_bnHeadline, Qt::CaseInsensitive) == 0) {
+                        if (m_bnHistory[i].headline.compare(m_bnHeadline, Qt::CaseInsensitive) == 0) {
                             m_bnHistory.removeAt(i);
                         }
                     }
-                    m_bnHistory.prepend(m_bnHeadline);
+                    m_bnHistory.prepend(BreakingNewsItem{m_bnHeadline, m_bnKicker, m_bnSubline, m_bnStyle});
                     while (m_bnHistory.size() > 25) {
                         m_bnHistory.removeLast();
                     }
@@ -1100,6 +1204,9 @@ void Web::serve() {
                     m_bnEnabled = false;
                     m_bnExpiresAtEpochMs = 0;
                 }
+                dirty = true;
+            }
+            if (dirty) {
                 saveBreakingNews();
                 applyBreakingNewsToQml();
             }

@@ -339,20 +339,56 @@
         <div class="card bn-card" id="bnCard">
           <div class="bn-head">
             <div class="bn-title">
-              <span>Breaking News Banner</span>
+              <span>Newscast Banner</span>
               <span class="bn-badge" id="bnBadge">OFF</span>
             </div>
             <button type="button" class="btn btn-ghost btn-small" id="btnBnQuickHide" style="display:none;">Hide</button>
           </div>
+
           <div class="bn-row">
-            <select id="selBnHistory" aria-label="Previous breaking news headlines">
+            <select id="selBnHistory" aria-label="Previous headlines">
               <option value="">— Previous headlines —</option>
             </select>
             <button type="button" class="btn btn-ghost btn-small" id="btnBnDelHist" title="Remove selected headline from history" disabled>Remove</button>
           </div>
-          <div class="bn-row">
-            <input id="inBnHeadline" type="text" placeholder="Type a custom breaking news headline…" autocomplete="off">
+
+          <div class="bn-grid-2">
+            <div class="bn-field">
+              <label for="selBnStyle">Broadcast Style</label>
+              <select id="selBnStyle">
+                <option value="breaking">Breaking News (Crimson Glass)</option>
+                <option value="glass">Live Update (Variant-A Glass)</option>
+                <option value="alert">Special Alert (Amber Glass)</option>
+                <option value="classic">Classic TV Chyron (Vector)</option>
+              </select>
+            </div>
+            <div class="bn-field">
+              <label for="selBnPosition" id="lblBnPosition">Placement (Active Camera)</label>
+              <select id="selBnPosition">
+                <option value="bottom-full">Bottom Full-Width</option>
+                <option value="bottom-left">Bottom Left</option>
+                <option value="bottom-center">Bottom Center</option>
+                <option value="bottom-right">Bottom Right</option>
+                <option value="top-center">Top Center</option>
+              </select>
+            </div>
           </div>
+
+          <div class="bn-grid-2">
+            <div class="bn-field">
+              <label for="inBnKicker">Tag / Kicker</label>
+              <input id="inBnKicker" type="text" placeholder="BREAKING NEWS" autocomplete="off">
+            </div>
+            <div class="bn-field">
+              <label for="inBnSubline">Subline (optional)</label>
+              <input id="inBnSubline" type="text" placeholder="Optional detail line…" autocomplete="off">
+            </div>
+          </div>
+
+          <div class="bn-row">
+            <input id="inBnHeadline" type="text" placeholder="Type a custom headline…" autocomplete="off">
+          </div>
+
           <div class="bn-footer">
             <div class="bn-footer-left">
               <span style="font-size:12px;color:var(--muted);">Auto-hide:</span>
@@ -380,9 +416,26 @@
     updatePreviewOverlayDom();
   }
 
+  const BN_DEFAULT_KICKERS = {
+    breaking: 'BREAKING NEWS',
+    glass: 'LIVE UPDATE',
+    alert: 'SPECIAL REPORT',
+    classic: 'BREAKING NEWS',
+  };
+
+  function activeCameraInfo() {
+    const cams = state.live?.cameras || [];
+    const idx = state.pendingCamIndex ?? state.live?.activeIndex;
+    return cams.find(c => c.index === idx) || cams[0] || null;
+  }
+
   function wireBreakingNewsHandlers() {
     const selHist = document.getElementById('selBnHistory');
     const btnDel = document.getElementById('btnBnDelHist');
+    const selStyle = document.getElementById('selBnStyle');
+    const selPos = document.getElementById('selBnPosition');
+    const inKicker = document.getElementById('inBnKicker');
+    const inSub = document.getElementById('inBnSubline');
     const inHead = document.getElementById('inBnHeadline');
     const selDur = document.getElementById('selBnDuration');
     const btnShow = document.getElementById('btnBnShow');
@@ -393,23 +446,77 @@
       selHist.onchange = () => {
         const val = selHist.value;
         if (btnDel) btnDel.disabled = !val;
-        if (val && inHead) {
+        if (!val) return;
+        const hist = state.live?.breakingNews?.history || [];
+        const match = hist.find(h => (typeof h === 'string' ? h : h.headline) === val);
+        if (inHead) {
           inHead.value = val;
           state.bnDraft = val;
-          inHead.focus();
+        }
+        if (match && typeof match === 'object') {
+          if (selStyle && match.style) {
+            selStyle.value = match.style;
+            state.bnStyleDraft = match.style;
+          }
+          if (inKicker) {
+            inKicker.value = match.kicker || BN_DEFAULT_KICKERS[match.style || 'breaking'] || 'BREAKING NEWS';
+            state.bnKickerDraft = inKicker.value;
+          }
+          if (inSub) {
+            inSub.value = match.subline || '';
+            state.bnSublineDraft = inSub.value;
+          }
+        }
+        if (inHead) inHead.focus();
+      };
+    }
+    if (selStyle) {
+      selStyle.onchange = async () => {
+        const st = selStyle.value;
+        state.bnStyleDraft = st;
+        if (inKicker) {
+          const curK = inKicker.value.trim().toUpperCase();
+          const isDefault = !curK || Object.values(BN_DEFAULT_KICKERS).includes(curK);
+          if (isDefault) {
+            inKicker.value = BN_DEFAULT_KICKERS[st] || 'BREAKING NEWS';
+            state.bnKickerDraft = inKicker.value;
+          }
+        }
+        if (state.live?.breakingNews?.enabled) {
+          await submitBreakingNews(true);
         }
       };
     }
-    if (inHead) {
-      inHead.oninput = () => {
-        state.bnDraft = inHead.value;
-      };
-      inHead.onkeydown = (e) => {
-        if (e.key === 'Enter') {
-          e.preventDefault();
-          submitBreakingNews(true);
+    if (selPos) {
+      selPos.onchange = async () => {
+        const pos = selPos.value;
+        const cam = activeCameraInfo();
+        const camKey = cam?.name || '';
+        try {
+          const bn = await apiJson('/api/breaking-news', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(camKey ? { cameraKey: camKey, position: pos } : { defaultPosition: pos }),
+          });
+          if (state.live) state.live.breakingNews = bn;
+          setTimeout(fetchScreenFrame, 250);
+          showToast(`Banner placement saved for ${cam?.title || 'camera'}`, true);
+        } catch (e) {
+          showToast(e.message || 'Failed to save placement', false);
         }
       };
+    }
+    if (inKicker) {
+      inKicker.oninput = () => { state.bnKickerDraft = inKicker.value; };
+      inKicker.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); submitBreakingNews(true); } };
+    }
+    if (inSub) {
+      inSub.oninput = () => { state.bnSublineDraft = inSub.value; };
+      inSub.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); submitBreakingNews(true); } };
+    }
+    if (inHead) {
+      inHead.oninput = () => { state.bnDraft = inHead.value; };
+      inHead.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); submitBreakingNews(true); } };
     }
     if (btnShow) btnShow.onclick = () => submitBreakingNews(true);
     if (btnHide) btnHide.onclick = () => submitBreakingNews(false);
@@ -435,33 +542,56 @@
       };
     }
     if (selDur) {
-      selDur.onchange = () => {
-        state.bnDurationDraft = parseInt(selDur.value, 10) || 0;
-      };
+      selDur.onchange = () => { state.bnDurationDraft = parseInt(selDur.value, 10) || 0; };
     }
   }
 
   async function submitBreakingNews(enable) {
+    const selStyle = document.getElementById('selBnStyle');
+    const selPos = document.getElementById('selBnPosition');
+    const inKicker = document.getElementById('inBnKicker');
+    const inSub = document.getElementById('inBnSubline');
     const inHead = document.getElementById('inBnHeadline');
     const selDur = document.getElementById('selBnDuration');
+
+    const style = selStyle ? selStyle.value : (state.bnStyleDraft || 'breaking');
+    const kicker = (inKicker ? inKicker.value : (state.bnKickerDraft ?? BN_DEFAULT_KICKERS[style])).trim();
     const headline = (inHead ? inHead.value : (state.bnDraft || '')).trim();
+    const subline = (inSub ? inSub.value : (state.bnSublineDraft || '')).trim();
     const durationMinutes = selDur ? (parseInt(selDur.value, 10) || 0) : 0;
+    const cam = activeCameraInfo();
+    const pos = selPos ? selPos.value : 'bottom-full';
+
     if (enable && !headline) {
       showToast('Enter or pick a headline first', false);
       if (inHead) inHead.focus();
       return;
     }
     try {
+      const payload = enable
+        ? {
+            enabled: true,
+            style,
+            kicker,
+            headline,
+            subline,
+            durationMinutes,
+            ...(cam?.name ? { cameraKey: cam.name, position: pos } : { defaultPosition: pos }),
+          }
+        : { enabled: false };
       const bn = await apiJson('/api/breaking-news', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(enable ? { enabled: true, headline, durationMinutes } : { enabled: false }),
+        body: JSON.stringify(payload),
       });
       if (state.live) state.live.breakingNews = bn;
       state.bnDraft = bn.headline || '';
+      state.bnKickerDraft = bn.kicker || '';
+      state.bnSublineDraft = bn.subline || '';
+      state.bnStyleDraft = bn.style || 'breaking';
       updateBreakingNewsDom(true);
       setTimeout(fetchScreenFrame, 250);
-      showToast(enable ? 'Breaking news banner live' : 'Breaking news banner hidden', true);
+      showToast(enable ? 'Banner updated on stream' : 'Banner hidden', true);
     } catch (e) {
       showToast(e.message || 'Failed to update banner', false);
     }
@@ -479,6 +609,11 @@
     const btnQuickHide = document.getElementById('btnBnQuickHide');
     const selHist = document.getElementById('selBnHistory');
     const btnDel = document.getElementById('btnBnDelHist');
+    const selStyle = document.getElementById('selBnStyle');
+    const selPos = document.getElementById('selBnPosition');
+    const lblPos = document.getElementById('lblBnPosition');
+    const inKicker = document.getElementById('inBnKicker');
+    const inSub = document.getElementById('inBnSubline');
     const inHead = document.getElementById('inBnHeadline');
     const selDur = document.getElementById('selBnDuration');
 
@@ -496,6 +631,19 @@
     if (btnHide) btnHide.style.display = onAir ? '' : 'none';
     if (btnQuickHide) btnQuickHide.style.display = onAir ? '' : 'none';
 
+    const cam = activeCameraInfo();
+    const camKey = cam?.name || '';
+    if (lblPos) {
+      lblPos.textContent = cam?.title ? `Placement (${cam.title})` : 'Placement (Active Camera)';
+    }
+    if (selPos && document.activeElement !== selPos) {
+      const camMap = bn.cameraPositions || {};
+      const desiredPos = (camKey && camMap[camKey]) ? camMap[camKey] : (bn.defaultPosition || 'bottom-full');
+      if (selPos.value !== desiredPos) {
+        selPos.value = desiredPos;
+      }
+    }
+
     if (selHist) {
       const hist = bn.history || [];
       const key = JSON.stringify(hist);
@@ -503,8 +651,13 @@
         const prevVal = selHist.value;
         selHist.dataset.histKey = key;
         selHist.innerHTML = `<option value="">— Previous headlines (${hist.length}) —</option>` +
-          hist.map(h => `<option value="${esc(h)}">${esc(h)}</option>`).join('');
-        if (prevVal && hist.includes(prevVal)) {
+          hist.map(h => {
+            const hl = typeof h === 'string' ? h : (h.headline || '');
+            const kk = (typeof h === 'object' && h.kicker) ? h.kicker : '';
+            const label = kk && kk.toUpperCase() !== 'BREAKING NEWS' ? `[${kk}] ${hl}` : hl;
+            return `<option value="${esc(hl)}">${esc(label)}</option>`;
+          }).join('');
+        if (prevVal && hist.some(h => (typeof h === 'string' ? h : h.headline) === prevVal)) {
           selHist.value = prevVal;
         }
         if (btnDel) btnDel.disabled = !selHist.value;
@@ -513,6 +666,16 @@
 
     const shouldSync = syncInput || !state.bnInitialized;
     if (shouldSync) state.bnInitialized = true;
+    if (selStyle && shouldSync && document.activeElement !== selStyle) {
+      selStyle.value = state.bnStyleDraft || bn.style || 'breaking';
+    }
+    if (inKicker && shouldSync && document.activeElement !== inKicker) {
+      const k = (state.bnKickerDraft !== undefined) ? state.bnKickerDraft : (bn.kicker || BN_DEFAULT_KICKERS[bn.style || 'breaking'] || 'BREAKING NEWS');
+      inKicker.value = k;
+    }
+    if (inSub && shouldSync && document.activeElement !== inSub) {
+      inSub.value = (state.bnSublineDraft !== undefined) ? state.bnSublineDraft : (bn.subline || '');
+    }
     if (inHead && shouldSync && document.activeElement !== inHead) {
       if (state.bnDraft !== undefined && state.bnDraft !== null && state.bnDraft !== '') {
         inHead.value = state.bnDraft;
@@ -628,6 +791,7 @@
     if (state.live && state.live.activeIndex === index && state.pendingCamIndex === null) return;
     state.pendingCamIndex = index;
     updateCameraListDom();
+    updateBreakingNewsDom(false);
     try {
       await apiJson('/api/camera', {
         method: 'POST',

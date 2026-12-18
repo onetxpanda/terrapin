@@ -43,13 +43,32 @@ ApplicationWindow {
     height: headlessMode ? 720 : Screen.height
 
     property bool breakingNewsEnabled: false
+    property string breakingNewsStyle: "breaking"
+    property string breakingNewsKicker: "BREAKING NEWS"
     property string breakingNewsHeadline: ""
+    property string breakingNewsSubline: ""
+    property string breakingNewsDefaultPosition: "bottom-full"
+    property var breakingNewsCameraPositions: ({})
     property double breakingNewsExpiresAtMs: 0
 
-    function applyBreakingNews(enabled, headline, expiresAtMs) {
-        breakingNewsEnabled = !!enabled && (headline || "").trim().length > 0
+    readonly property string activeBreakingNewsPosition: {
+        var key = window.activeCameraKey || ""
+        var map = window.breakingNewsCameraPositions
+        if (key.length > 0 && map && map[key]) {
+            return String(map[key])
+        }
+        return window.breakingNewsDefaultPosition || "bottom-full"
+    }
+
+    function applyBreakingNews(enabled, style, kicker, headline, subline, defaultPos, cameraPositions, expiresAtMs) {
+        breakingNewsStyle = (style && String(style).length > 0) ? String(style) : "breaking"
+        breakingNewsKicker = (kicker !== undefined && kicker !== null) ? String(kicker).trim() : ""
         breakingNewsHeadline = (headline || "").trim()
+        breakingNewsSubline = (subline || "").trim()
+        breakingNewsDefaultPosition = (defaultPos && String(defaultPos).length > 0) ? String(defaultPos) : "bottom-full"
+        breakingNewsCameraPositions = cameraPositions || ({})
         breakingNewsExpiresAtMs = Number(expiresAtMs || 0)
+        breakingNewsEnabled = !!enabled && breakingNewsHeadline.length > 0
     }
 
     property var enabledLocalCameraIndices: {
@@ -732,12 +751,13 @@ ApplicationWindow {
                 id: newsOverlay
                 z: 12
 
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.bottom: parent.bottom
-
                 active: window.breakingNewsEnabled && window.breakingNewsHeadline.length > 0
+                newsStyle: window.breakingNewsStyle
+                kicker: window.breakingNewsKicker
                 headline: window.breakingNewsHeadline
+                subline: window.breakingNewsSubline
+                placement: window.activeBreakingNewsPosition
+                hasTopRightPip: pipOverlay.shouldShow && pipOverlay.corner === "top-right"
             }
 
             PipOverlay {

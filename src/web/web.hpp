@@ -111,9 +111,21 @@ private:
     std::mutex m_stateMutex;
     QByteArray m_cachedStateJson;
 
+    struct BreakingNewsItem {
+        QString headline;
+        QString kicker;
+        QString subline;
+        QString style;
+    };
+
     bool m_bnEnabled = false;
+    QString m_bnStyle = QStringLiteral("breaking");
+    QString m_bnKicker = QStringLiteral("BREAKING NEWS");
     QString m_bnHeadline;
-    QStringList m_bnHistory;
+    QString m_bnSubline;
+    QString m_bnDefaultPosition = QStringLiteral("bottom-full");
+    QVariantMap m_bnCameraPositions;
+    QList<BreakingNewsItem> m_bnHistory;
     int m_bnDurationMinutes = 0;
     int64_t m_bnExpiresAtEpochMs = 0;
 };
