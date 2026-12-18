@@ -4,6 +4,7 @@
 #include <iostream>
 
 #include <QDebug>
+#include <QSettings>
 #include <QString>
 #include <QNetworkAccessManager>
 #include <QNetworkRequest>
@@ -25,6 +26,15 @@ OpenWeather::OpenWeather(QQuickItem* parent): QQuickItem{parent} {
 OpenWeather::~OpenWeather() {}
 
 void OpenWeather::run() {
+    QSettings qs;
+    QString apiKey = qEnvironmentVariable("OPENWEATHER_API_KEY").trimmed();
+    if (apiKey.isEmpty()) {
+        apiKey = qs.value(QStringLiteral("openweather/apiKey")).toString().trimmed();
+    }
+    if (apiKey.isEmpty() || apiKey.compare(QStringLiteral("REDACTED"), Qt::CaseInsensitive) == 0) {
+        return;
+    }
+
     m_updateTimer.setSingleShot(false);
     m_updateTimer.start(30000);
     QObject::connect(&m_updateTimer, &QTimer::timeout, this, &OpenWeather::update);
@@ -60,8 +70,16 @@ void OpenWeather::run() {
 }
 
 void OpenWeather::update() {
-    
-    QNetworkRequest request(QUrl("https://api.openweathermap.org/data/2.5/weather?zip=00000,us&units=imperial&appid=REDACTED"));
+    QSettings qs;
+    QString apiKey = qEnvironmentVariable("OPENWEATHER_API_KEY").trimmed();
+    if (apiKey.isEmpty()) {
+        apiKey = qs.value(QStringLiteral("openweather/apiKey")).toString().trimmed();
+    }
+    if (apiKey.isEmpty() || apiKey.compare(QStringLiteral("REDACTED"), Qt::CaseInsensitive) == 0) {
+        return;
+    }
+    QString zip = qs.value(QStringLiteral("openweather/zip"), QStringLiteral("00000,us")).toString().trimmed();
+    QNetworkRequest request(QUrl(QStringLiteral("https://api.openweathermap.org/data/2.5/weather?zip=%1&units=imperial&appid=%2").arg(zip, apiKey)));
 
     m_networkManager->get(request);
 }

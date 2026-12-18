@@ -179,6 +179,8 @@ private:
     std::condition_variable m_submit_cv;
     std::deque<PendingFrame> m_submit_queue;
     std::atomic<bool> m_submit_running{false};
+    std::atomic<int> m_inflight_fences{0};
+    std::atomic<bool> m_native_fence_disabled{false};
     std::thread m_submit_thread;
 
     std::map<std::string, std::pair<QThread *, StreamOutput*>> m_streams;

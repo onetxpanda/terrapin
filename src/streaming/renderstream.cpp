@@ -366,10 +366,12 @@ void RenderStream::stopSubmitThread() {
         if (pending.fence_fd >= 0) {
             close(pending.fence_fd);
         }
+        m_inflight_fences.fetch_sub(1);
         if (m_encoder) {
             m_encoder->return_unused_buffer(pending.buf.index);
         }
     }
+    m_inflight_fences.store(0);
 }
 
 void RenderStream::cleanup_gl() {
@@ -555,6 +557,9 @@ void RenderStream::run()
         if (!m_encoding.load() || !window() || !window()->isExposed()) {
             return;
         }
+        if (m_inflight_fences.load() > 0) {
+            return;
+        }
         int64_t now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now().time_since_epoch()).count();
         int64_t staleThreshold = std::max<int64_t>(20, (1000 / std::max(10, m_target_fps)) + 5);
@@ -640,6 +645,8 @@ void RenderStream::startWsOutput()
 
 void RenderStream::submitLoop()
 {
+    int consecutiveFenceFailures = 0;
+
     while (true) {
         PendingFrame pending;
         {
@@ -656,18 +663,46 @@ void RenderStream::submitLoop()
 
         if (pending.fence_fd >= 0) {
             struct pollfd pfd = { pending.fence_fd, POLLIN, 0 };
-            int pret;
-            do {
-                pret = poll(&pfd, 1, 200);
-            } while (pret == -1 && errno == EINTR);
+            int pret = 0;
+            const auto waitStart = std::chrono::steady_clock::now();
+            constexpr int kSliceMs = 100;
+            constexpr int kMaxWaitMs = 1000;
+            int waitedMs = 0;
+            while (m_submit_running.load() && waitedMs < kMaxWaitMs) {
+                pret = poll(&pfd, 1, kSliceMs);
+                if (pret == -1 && errno == EINTR) {
+                    continue;
+                }
+                if (pret != 0) {
+                    break;
+                }
+                waitedMs = static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - waitStart).count());
+            }
+            const int savedErrno = errno;
             close(pending.fence_fd);
-            if (pret <= 0) {
-                qWarning(renderstream) << "Native fence wait timed out or failed";
+            m_inflight_fences.fetch_sub(1);
+
+            const bool fenceOk = (pret > 0) && ((pfd.revents & (POLLERR | POLLNVAL)) == 0);
+            if (!fenceOk) {
+                ++consecutiveFenceFailures;
+                qWarning(renderstream) << "Native fence wait failed/timed out:"
+                                       << "pret=" << pret << "revents=" << pfd.revents
+                                       << "errno=" << savedErrno << "waitedMs=" << waitedMs
+                                       << "consecutive=" << consecutiveFenceFailures;
+                if (consecutiveFenceFailures >= 5 && !m_native_fence_disabled.exchange(true)) {
+                    qWarning(renderstream) << "Disabling EGL native fence sync after"
+                                           << consecutiveFenceFailures
+                                           << "consecutive failures; falling back to glFinish()";
+                }
                 if (m_encoder) {
                     m_encoder->return_unused_buffer(pending.buf.index);
                 }
                 continue;
             }
+            consecutiveFenceFailures = 0;
+        } else {
+            m_inflight_fences.fetch_sub(1);
         }
 
         if (!m_submit_running.load() || !m_encoding.load() || !m_encoder) {
@@ -1003,6 +1038,12 @@ void RenderStream::render()
         return;
     }
 
+    // Backpressure: never pile more than 1 in-flight GPU NV12 render pass into the command ring.
+    // Prevents iGPU queue saturation & fence timeout spirals during external GPU load.
+    if (!m_native_fence_disabled.load() && m_inflight_fences.load() >= 1) {
+        return;
+    }
+
     Q_ASSERT(m_frame_width != 0);
     Q_ASSERT(m_frame_height != 0);
 
@@ -1088,7 +1129,9 @@ void RenderStream::render()
     const bool logFirst = (m_last_submit_ms == 0);
     m_last_submit_ms = now_ms;
 
-    if (m_eglCreateSyncKHR && m_eglDupNativeFenceFDANDROID && m_eglDestroySyncKHR && m_submit_running.load()) {
+    if (!m_native_fence_disabled.load() &&
+        m_eglCreateSyncKHR && m_eglDupNativeFenceFDANDROID && m_eglDestroySyncKHR &&
+        m_submit_running.load()) {
         EGLSyncKHR sync = m_eglCreateSyncKHR(eglDisplay, EGL_SYNC_NATIVE_FENCE_ANDROID, nullptr);
         glFlush();
         int fence_fd = (sync != EGL_NO_SYNC_KHR) ? m_eglDupNativeFenceFDANDROID(eglDisplay, sync) : -1;
@@ -1096,6 +1139,7 @@ void RenderStream::render()
             m_eglDestroySyncKHR(eglDisplay, sync);
         }
         if (fence_fd >= 0) {
+            m_inflight_fences.fetch_add(1);
             {
                 std::lock_guard<std::mutex> lock(m_submit_mutex);
                 m_submit_queue.push_back(PendingFrame{dmabuf_buffer, fence_fd});
