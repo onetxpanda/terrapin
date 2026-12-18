@@ -17,6 +17,8 @@ Item {
     readonly property int videoWidth: _player.videoWidth
     readonly property int videoHeight: _player.videoHeight
     readonly property double measuredFps: _player.measuredFps
+    readonly property double decInFps: _player.decInFps
+    readonly property double decOutFps: _player.decOutFps
 
     function startStream(force) {
         if (!isActive || streamName.length === 0) {

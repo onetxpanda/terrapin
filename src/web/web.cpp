@@ -694,10 +694,16 @@ QJsonObject Web::buildDiagnosticsJson(int maxLogLines) const {
     out.insert("activeCameraKey", activeKey);
     out.insert("activeCamera", activeTitle);
     QVariant diagCamFps;
+    QVariant diagDecInFps;
+    QVariant diagDecOutFps;
     if (m_window) {
         QMetaObject::invokeMethod(m_window, "getActiveCameraFps", Qt::DirectConnection, Q_RETURN_ARG(QVariant, diagCamFps));
+        QMetaObject::invokeMethod(m_window, "getActiveCameraDecInFps", Qt::DirectConnection, Q_RETURN_ARG(QVariant, diagDecInFps));
+        QMetaObject::invokeMethod(m_window, "getActiveCameraDecOutFps", Qt::DirectConnection, Q_RETURN_ARG(QVariant, diagDecOutFps));
     }
     out.insert("cameraFps", std::round(diagCamFps.toDouble() * 10.0) / 10.0);
+    out.insert("cameraDecInFps", std::round(diagDecInFps.toDouble() * 10.0) / 10.0);
+    out.insert("cameraDecOutFps", std::round(diagDecOutFps.toDouble() * 10.0) / 10.0);
     out.insert("cameras", camArr);
 
     int64_t updatedMs = m_screenUpdatedMs.load();
@@ -760,6 +766,8 @@ void Web::publishDiagnosticsToHa() {
     attrs.insert("state_class", QStringLiteral("measurement"));
     attrs.insert("icon", QStringLiteral("mdi:video-check"));
     attrs.insert("camera_fps", d.value("cameraFps"));
+    attrs.insert("camera_dec_in_fps", d.value("cameraDecInFps"));
+    attrs.insert("camera_dec_out_fps", d.value("cameraDecOutFps"));
     attrs.insert("render_fps", d.value("renderFps"));
     attrs.insert("encode_fps", d.value("encodeFps"));
     attrs.insert("target_fps", d.value("outputFramerate"));

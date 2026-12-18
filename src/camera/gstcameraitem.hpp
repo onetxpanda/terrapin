@@ -24,6 +24,8 @@ class GSTCameraItem : public QQuickItem {
     Q_PROPERTY(int videoWidth READ videoWidth NOTIFY videoSizeChanged)
     Q_PROPERTY(int videoHeight READ videoHeight NOTIFY videoSizeChanged)
     Q_PROPERTY(double measuredFps READ measuredFps NOTIFY measuredFpsChanged)
+    Q_PROPERTY(double decInFps READ decInFps NOTIFY measuredFpsChanged)
+    Q_PROPERTY(double decOutFps READ decOutFps NOTIFY measuredFpsChanged)
 
 public:
     explicit GSTCameraItem(QQuickItem *parent = nullptr);
@@ -46,6 +48,8 @@ public:
     int videoWidth() const { return m_videoWidth; }
     int videoHeight() const { return m_videoHeight; }
     double measuredFps() const { return m_measuredFps; }
+    double decInFps() const { return m_decInFps; }
+    double decOutFps() const { return m_decOutFps; }
 
     Q_INVOKABLE void start();
     Q_INVOKABLE void stop();
@@ -77,6 +81,7 @@ private:
     static GstBusSyncReply busSyncHandler(GstBus *bus, GstMessage *msg, gpointer data);
     static void onSinkPadCapsChanged(GObject *padObj, GParamSpec *pspec, gpointer data);
     static GstPadProbeReturn onSinkBufferProbe(GstPad *pad, GstPadProbeInfo *info, gpointer data);
+    static GstPadProbeReturn onCountBufferProbe(GstPad *pad, GstPadProbeInfo *info, gpointer data);
 
     struct BusContext {
         QPointer<GSTCameraItem> player;
@@ -96,17 +101,27 @@ private:
     int m_videoWidth = 0;
     int m_videoHeight = 0;
     double m_measuredFps = 0.0;
+    double m_decInFps = 0.0;
+    double m_decOutFps = 0.0;
     uint64_t m_prevFrameCount = 0;
+    uint64_t m_prevDecInCount = 0;
+    uint64_t m_prevDecOutCount = 0;
     qint64 m_prevFpsMs = 0;
 
     GstElement *m_pipeline = nullptr;
     GstElement *m_qmlglsink = nullptr;
     GstPad *m_sinkPad = nullptr;
+    GstPad *m_decInPad = nullptr;
+    GstPad *m_decOutPad = nullptr;
     gulong m_capsSignalId = 0;
     gulong m_bufferProbeId = 0;
+    gulong m_decInProbeId = 0;
+    gulong m_decOutProbeId = 0;
     std::shared_ptr<std::atomic<bool>> m_alive;
     std::shared_ptr<std::atomic<qint64>> m_lastFrameMs;
     std::shared_ptr<std::atomic<uint64_t>> m_frameCount;
+    std::shared_ptr<std::atomic<uint64_t>> m_decInCount;
+    std::shared_ptr<std::atomic<uint64_t>> m_decOutCount;
     qint64 m_startMs = 0;
     QTimer *m_frameWatchdog = nullptr;
     BusContext *m_busCtx = nullptr;

@@ -161,6 +161,23 @@ void GSTCameraItem::updateVideoSizeFromSink() {
         gst_caps_unref(caps);
     }
     gst_object_unref(pad);
+    if (m_pipeline) {
+        GstElement *glup = gst_bin_get_by_name(GST_BIN(m_pipeline), "glup");
+        if (glup) {
+            GstPad *gpad = gst_element_get_static_pad(glup, "sink");
+            if (gpad) {
+                GstCaps *gcaps = gst_pad_get_current_caps(gpad);
+                if (gcaps) {
+                    gchar *gs = gst_caps_to_string(gcaps);
+                    qInfo(gstcameraitem) << "glupload sink caps:" << (gs ? gs : "");
+                    g_free(gs);
+                    gst_caps_unref(gcaps);
+                }
+                gst_object_unref(gpad);
+            }
+            gst_object_unref(glup);
+        }
+    }
 }
 
 void GSTCameraItem::onSinkPadCapsChanged(GObject *padObj, GParamSpec *pspec, gpointer data) {
@@ -209,6 +226,16 @@ GstPadProbeReturn GSTCameraItem::onSinkBufferProbe(GstPad *pad, GstPadProbeInfo 
     return GST_PAD_PROBE_OK;
 }
 
+GstPadProbeReturn GSTCameraItem::onCountBufferProbe(GstPad *pad, GstPadProbeInfo *info, gpointer data) {
+    Q_UNUSED(pad);
+    Q_UNUSED(info);
+    auto *ctx = static_cast<FrameProbeContext *>(data);
+    if (ctx && ctx->alive && ctx->alive->load(std::memory_order_relaxed) && ctx->frameCount) {
+        ctx->frameCount->fetch_add(1, std::memory_order_relaxed);
+    }
+    return GST_PAD_PROBE_OK;
+}
+
 void GSTCameraItem::checkFrameStall() {
     if (!m_active || !m_pipeline || m_startMs <= 0) {
         return;
@@ -216,20 +243,32 @@ void GSTCameraItem::checkFrameStall() {
     const qint64 now = steadyNowMs();
     const qint64 lastFrame = m_lastFrameMs ? m_lastFrameMs->load(std::memory_order_relaxed) : 0;
     const uint64_t totalFrames = m_frameCount ? m_frameCount->load(std::memory_order_relaxed) : 0;
+    const uint64_t totalDecIn = m_decInCount ? m_decInCount->load(std::memory_order_relaxed) : 0;
+    const uint64_t totalDecOut = m_decOutCount ? m_decOutCount->load(std::memory_order_relaxed) : 0;
     if (m_prevFpsMs > 0) {
         const double dtSec = static_cast<double>(now - m_prevFpsMs) / 1000.0;
         if (dtSec >= 0.5) {
             const double fps = static_cast<double>(totalFrames - m_prevFrameCount) / dtSec;
+            const double inFps = static_cast<double>(totalDecIn - m_prevDecInCount) / dtSec;
+            const double outFps = static_cast<double>(totalDecOut - m_prevDecOutCount) / dtSec;
             m_prevFrameCount = totalFrames;
+            m_prevDecInCount = totalDecIn;
+            m_prevDecOutCount = totalDecOut;
             m_prevFpsMs = now;
-            if (std::abs(fps - m_measuredFps) >= 0.05) {
+            if (std::abs(fps - m_measuredFps) >= 0.05 ||
+                std::abs(inFps - m_decInFps) >= 0.05 ||
+                std::abs(outFps - m_decOutFps) >= 0.05) {
                 m_measuredFps = fps;
+                m_decInFps = inFps;
+                m_decOutFps = outFps;
                 Q_EMIT measuredFpsChanged();
             }
         }
     } else {
         m_prevFpsMs = now;
         m_prevFrameCount = totalFrames;
+        m_prevDecInCount = totalDecIn;
+        m_prevDecOutCount = totalDecOut;
     }
     const qint64 refMs = (lastFrame > 0) ? lastFrame : m_startMs;
     const qint64 elapsed = now - refMs;
@@ -376,6 +415,8 @@ void GSTCameraItem::startInternal() {
     m_alive = std::make_shared<std::atomic<bool>>(true);
     m_lastFrameMs = std::make_shared<std::atomic<qint64>>(0);
     m_frameCount = std::make_shared<std::atomic<uint64_t>>(0);
+    m_decInCount = std::make_shared<std::atomic<uint64_t>>(0);
+    m_decOutCount = std::make_shared<std::atomic<uint64_t>>(0);
     m_startMs = steadyNowMs();
     m_busCtx = new BusContext{QPointer<GSTCameraItem>(this), m_alive};
     m_capsCtx = new BusContext{QPointer<GSTCameraItem>(this), m_alive};
@@ -397,6 +438,30 @@ void GSTCameraItem::startInternal() {
     } else {
         delete m_capsCtx;
         m_capsCtx = nullptr;
+    }
+
+    if (GstElement *vdec = gst_bin_get_by_name(GST_BIN(m_pipeline), "vdec")) {
+        m_decInPad = gst_element_get_static_pad(vdec, "sink");
+        if (m_decInPad) {
+            auto *inCtx = new FrameProbeContext{m_alive, nullptr, m_decInCount};
+            m_decInProbeId = gst_pad_add_probe(
+                m_decInPad, GST_PAD_PROBE_TYPE_BUFFER,
+                &GSTCameraItem::onCountBufferProbe,
+                inCtx,
+                [](gpointer p) { delete static_cast<FrameProbeContext *>(p); });
+        }
+        GstElement *vpost = gst_bin_get_by_name(GST_BIN(m_pipeline), "vpost");
+        m_decOutPad = gst_element_get_static_pad(vpost ? vpost : vdec, "src");
+        if (m_decOutPad) {
+            auto *outCtx = new FrameProbeContext{m_alive, nullptr, m_decOutCount};
+            m_decOutProbeId = gst_pad_add_probe(
+                m_decOutPad, GST_PAD_PROBE_TYPE_BUFFER,
+                &GSTCameraItem::onCountBufferProbe,
+                outCtx,
+                [](gpointer p) { delete static_cast<FrameProbeContext *>(p); });
+        }
+        if (vpost) gst_object_unref(vpost);
+        gst_object_unref(vdec);
     }
 
     if (m_frameWatchdog) {
@@ -445,8 +510,12 @@ void GSTCameraItem::stopInternal() {
     m_startMs = 0;
     m_prevFpsMs = 0;
     m_prevFrameCount = 0;
-    if (m_measuredFps != 0.0) {
+    m_prevDecInCount = 0;
+    m_prevDecOutCount = 0;
+    if (m_measuredFps != 0.0 || m_decInFps != 0.0 || m_decOutFps != 0.0) {
         m_measuredFps = 0.0;
+        m_decInFps = 0.0;
+        m_decOutFps = 0.0;
         Q_EMIT measuredFpsChanged();
     }
     setPlaying(false);
@@ -458,9 +527,28 @@ void GSTCameraItem::stopInternal() {
     }
     m_lastFrameMs.reset();
     m_frameCount.reset();
+    m_decInCount.reset();
+    m_decOutCount.reset();
 
     m_busCtx = nullptr;
     m_capsCtx = nullptr;
+
+    if (m_decInPad) {
+        if (m_decInProbeId != 0) {
+            gst_pad_remove_probe(m_decInPad, m_decInProbeId);
+            m_decInProbeId = 0;
+        }
+        gst_object_unref(m_decInPad);
+        m_decInPad = nullptr;
+    }
+    if (m_decOutPad) {
+        if (m_decOutProbeId != 0) {
+            gst_pad_remove_probe(m_decOutPad, m_decOutProbeId);
+            m_decOutProbeId = 0;
+        }
+        gst_object_unref(m_decOutPad);
+        m_decOutPad = nullptr;
+    }
 
     if (m_sinkPad) {
         if (m_bufferProbeId != 0) {

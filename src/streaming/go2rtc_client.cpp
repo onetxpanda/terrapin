@@ -1106,29 +1106,24 @@ QString Go2RtcClient::rtspPipelineFor(const QString &name) const {
     const bool smallStream = (meta.width > 0 && meta.width <= 800) ||
                              name.contains(QStringLiteral("thermal"), Qt::CaseInsensitive);
     const bool hw = !smallStream && (canHardwareDecode(meta) || (isDirectUrl && !meta.probed && m_hwH264Available));
-    // Smooth TCP packet bursts on IP cameras via rtspsrc's 200ms jitterbuffer + sink clock sync;
-    // keep sync=false on small/ESP32 thermal streams whose MCU RTP timestamps may be irregular.
-    const QString sinkProps = smallStream
-        ? QStringLiteral("sync=false enable-last-sample=false")
-        : QStringLiteral("sync=true qos=false max-lateness=100000000 enable-last-sample=false");
     const QString glTail = QStringLiteral(
-        " ! queue max-size-buffers=2 leaky=downstream ! glupload ! glcolorconvert ! "
+        " ! queue max-size-buffers=3 leaky=downstream ! glupload name=glup ! glcolorconvert ! "
         "video/x-raw(memory:GLMemory),format=RGBA,texture-target=2D ! "
-        "qml6glsink name=qml6glsink %1"
-    ).arg(sinkProps);
+        "qml6glsink name=qml6glsink sync=false enable-last-sample=false"
+    );
     auto decChain = [](const QString &dec) -> QString {
         if (dec.startsWith(QStringLiteral("va"))) {
-            // Decouple vah264dec/vah265dec DPB surface pool from downstream queue/glupload/qml6glsink
-            // so held display buffers cannot starve the VA-API decoder pool and stall playback.
-            return dec + QStringLiteral(" ! vapostproc ! video/x-raw,format=NV12");
+            // Decouple VA decoder DPB pool with vapostproc and let GStreamer 1.26 negotiate
+            // zero-copy memory:DMABuf directly into glupload (no GPU->CPU->GPU round-trip).
+            return dec + QStringLiteral(" name=vdec ! vapostproc name=vpost");
         }
-        return dec;
+        return dec + QStringLiteral(" name=vdec");
     };
 
     if (codec == QStringLiteral("H265") || codec == QStringLiteral("HEVC")) {
         const QString dec = (hw && !m_hwH265Element.isEmpty()) ? m_hwH265Element : QStringLiteral("avdec_h265");
         return QString(
-            "rtspsrc protocols=tcp tcp-timeout=10000000 latency=200 drop-on-latency=true location=\"%1\" ! "
+            "rtspsrc protocols=tcp tcp-timeout=10000000 latency=200 location=\"%1\" ! "
             "application/x-rtp,media=video ! queue ! "
             "rtph265depay ! h265parse config-interval=-1 ! queue ! %2%3"
         ).arg(location).arg(decChain(dec)).arg(glTail);
@@ -1136,14 +1131,14 @@ QString Go2RtcClient::rtspPipelineFor(const QString &name) const {
 
     if (!codec.isEmpty() && codec != QStringLiteral("H264")) {
         return QString(
-            "rtspsrc protocols=tcp tcp-timeout=10000000 latency=200 drop-on-latency=true location=\"%1\" ! "
-            "application/x-rtp,media=video ! queue ! decodebin%2"
+            "rtspsrc protocols=tcp tcp-timeout=10000000 latency=200 location=\"%1\" ! "
+            "application/x-rtp,media=video ! queue ! decodebin name=vdec%2"
         ).arg(location).arg(glTail);
     }
 
     const QString dec = (hw && !m_hwH264Element.isEmpty()) ? m_hwH264Element : QStringLiteral("avdec_h264");
     return QString(
-        "rtspsrc protocols=tcp tcp-timeout=10000000 latency=200 drop-on-latency=true location=\"%1\" ! "
+        "rtspsrc protocols=tcp tcp-timeout=10000000 latency=200 location=\"%1\" ! "
         "application/x-rtp,media=video ! queue ! "
         "rtph264depay ! h264parse config-interval=-1 ! queue ! %2%3"
     ).arg(location).arg(decChain(dec)).arg(glTail);
