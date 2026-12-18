@@ -103,6 +103,72 @@ void GSTCameraItem::setPlaying(bool playing) {
     Q_EMIT playingChanged();
 }
 
+void GSTCameraItem::setVideoSize(int width, int height) {
+    if (m_videoWidth == width && m_videoHeight == height) {
+        return;
+    }
+    m_videoWidth = width;
+    m_videoHeight = height;
+    Q_EMIT videoSizeChanged();
+}
+
+void GSTCameraItem::updateVideoSizeFromSink() {
+    if (!m_qmlglsink) {
+        return;
+    }
+    GstPad *pad = gst_element_get_static_pad(m_qmlglsink, "sink");
+    if (!pad) {
+        return;
+    }
+    GstCaps *caps = gst_pad_get_current_caps(pad);
+    if (caps) {
+        gchar *capsStr = gst_caps_to_string(caps);
+        qInfo(gstcameraitem) << "Pipeline PLAYING; qml6glsink caps:" << (capsStr ? capsStr : "");
+        g_free(capsStr);
+        if (gst_caps_get_size(caps) > 0) {
+            const GstStructure *st = gst_caps_get_structure(caps, 0);
+            int w = 0;
+            int h = 0;
+            if (gst_structure_get_int(st, "width", &w) && gst_structure_get_int(st, "height", &h) && w > 0 && h > 0) {
+                setVideoSize(w, h);
+            }
+        }
+        gst_caps_unref(caps);
+    }
+    gst_object_unref(pad);
+}
+
+void GSTCameraItem::onSinkPadCapsChanged(GObject *padObj, GParamSpec *pspec, gpointer data) {
+    Q_UNUSED(pspec);
+    auto *ctx = static_cast<BusContext *>(data);
+    if (!ctx || !ctx->alive || !ctx->alive->load()) {
+        return;
+    }
+    GstCaps *caps = gst_pad_get_current_caps(GST_PAD(padObj));
+    if (!caps) {
+        return;
+    }
+    int w = 0;
+    int h = 0;
+    if (gst_caps_get_size(caps) > 0) {
+        const GstStructure *st = gst_caps_get_structure(caps, 0);
+        gst_structure_get_int(st, "width", &w);
+        gst_structure_get_int(st, "height", &h);
+    }
+    gst_caps_unref(caps);
+
+    if (w > 0 && h > 0 && ctx->player) {
+        QPointer<GSTCameraItem> player = ctx->player;
+        auto alive = ctx->alive;
+        QMetaObject::invokeMethod(player, [player, alive, w, h]() {
+            if (!player || !alive->load()) {
+                return;
+            }
+            player->setVideoSize(w, h);
+        }, Qt::QueuedConnection);
+    }
+}
+
 void GSTCameraItem::start() {
     m_active = true;
     Q_EMIT activeChanged();
@@ -191,17 +257,7 @@ GstBusSyncReply GSTCameraItem::busSyncHandler(GstBus *bus, GstMessage *msg, gpoi
                     return;
                 }
                 if (enteredPlaying && player->m_qmlglsink) {
-                    GstPad *pad = gst_element_get_static_pad(player->m_qmlglsink, "sink");
-                    if (pad) {
-                        GstCaps *caps = gst_pad_get_current_caps(pad);
-                        if (caps) {
-                            gchar *capsStr = gst_caps_to_string(caps);
-                            qInfo(gstcameraitem) << "Pipeline PLAYING; qml6glsink caps:" << (capsStr ? capsStr : "");
-                            g_free(capsStr);
-                            gst_caps_unref(caps);
-                        }
-                        gst_object_unref(pad);
-                    }
+                    player->updateVideoSizeFromSink();
                 }
                 player->setPlaying(nowPlaying);
             }, Qt::QueuedConnection);
@@ -246,6 +302,20 @@ void GSTCameraItem::startInternal() {
     m_qmlglsink = sink;
     m_alive = std::make_shared<std::atomic<bool>>(true);
     m_busCtx = new BusContext{QPointer<GSTCameraItem>(this), m_alive};
+    m_capsCtx = new BusContext{QPointer<GSTCameraItem>(this), m_alive};
+
+    m_sinkPad = gst_element_get_static_pad(m_qmlglsink, "sink");
+    if (m_sinkPad) {
+        m_capsSignalId = g_signal_connect_data(
+            m_sinkPad, "notify::caps",
+            G_CALLBACK(&GSTCameraItem::onSinkPadCapsChanged),
+            m_capsCtx,
+            [](gpointer p, GClosure *) { delete static_cast<BusContext *>(p); },
+            static_cast<GConnectFlags>(0));
+    } else {
+        delete m_capsCtx;
+        m_capsCtx = nullptr;
+    }
 
     GstBus *bus = gst_pipeline_get_bus(GST_PIPELINE(m_pipeline));
     if (bus) {
@@ -270,6 +340,7 @@ void GSTCameraItem::startInternal() {
 
 void GSTCameraItem::stopInternal() {
     setPlaying(false);
+    setVideoSize(0, 0);
 
     if (m_alive) {
         m_alive->store(false);
@@ -277,6 +348,16 @@ void GSTCameraItem::stopInternal() {
     }
 
     m_busCtx = nullptr;
+    m_capsCtx = nullptr;
+
+    if (m_sinkPad) {
+        if (m_capsSignalId != 0) {
+            g_signal_handler_disconnect(m_sinkPad, m_capsSignalId);
+            m_capsSignalId = 0;
+        }
+        gst_object_unref(m_sinkPad);
+        m_sinkPad = nullptr;
+    }
 
     GstElement *sink = m_qmlglsink;
     m_qmlglsink = nullptr;

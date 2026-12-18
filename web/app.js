@@ -21,6 +21,7 @@
     { label: '8 Mbps',  kbps: 8000 },
     { label: '10 Mbps', kbps: 10000 },
     { label: '12 Mbps', kbps: 12000 },
+    { label: '13.5 Mbps', kbps: 13500 },
     { label: '15 Mbps', kbps: 15000 },
     { label: '20 Mbps', kbps: 20000 },
   ];

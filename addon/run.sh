@@ -38,13 +38,13 @@ if opts.get("go2rtc_rtsp_port"):
 if opts.get("ha_entity_id"):
     ensure("homeassistant", "cameraSelectEntity", opts["ha_entity_id"], overwrite=True)
 if opts.get("output_width"):
-    ensure("rtmp", "outputWidth", opts["output_width"], overwrite=True)
+    ensure("rtmp", "outputWidth", opts["output_width"], overwrite=False)
 if opts.get("output_height"):
-    ensure("rtmp", "outputHeight", opts["output_height"], overwrite=True)
+    ensure("rtmp", "outputHeight", opts["output_height"], overwrite=False)
 if opts.get("output_framerate"):
-    ensure("rtmp", "outputFramerate", opts["output_framerate"], overwrite=True)
+    ensure("rtmp", "outputFramerate", opts["output_framerate"], overwrite=False)
 if opts.get("video_bitrate_kbps"):
-    ensure("rtmp", "bitrateKbps", opts["video_bitrate_kbps"], overwrite=True)
+    ensure("rtmp", "bitrateKbps", opts["video_bitrate_kbps"], overwrite=False)
 if "rtmp_enabled" in opts:
     ensure("rtmp", "enabled", "true" if opts["rtmp_enabled"] else "false", overwrite=False)
 if opts.get("rtmp_url"):

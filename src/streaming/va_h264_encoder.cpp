@@ -200,7 +200,7 @@ void VaH264Encoder::initPipeline() {
     QString encChain;
     if (m_backendName == QStringLiteral("vah264enc") || m_backendName == QStringLiteral("vah264lpenc")) {
         QString postproc = hasGstElement("vapostproc") ? QStringLiteral("vapostproc ! ") : QString();
-        encChain = QStringLiteral("%1%2 name=enc bitrate=%3 key-int-max=%4 rate-control=vbr")
+        encChain = QStringLiteral("%1%2 name=enc bitrate=%3 key-int-max=%4 rate-control=cbr")
             .arg(postproc, m_backendName).arg(kbps).arg(m_framerate);
     } else if (m_backendName == QStringLiteral("nvh264enc")) {
         encChain = QStringLiteral("nvh264enc name=enc bitrate=%1 gop-size=%2 preset=p5 repeat-sequence-header=true")

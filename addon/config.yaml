@@ -1,6 +1,6 @@
 name: "Terrapin Live Compositor"
 description: "GPU-composited camera switcher with overlays, privacy masks, YouTube Live management, and RTMP streaming."
-version: "1.0.14"
+version: "1.0.15"
 slug: "terrapin"
 init: false
 arch:
@@ -28,7 +28,7 @@ options:
   output_width: 2560
   output_height: 1440
   output_framerate: 30
-  video_bitrate_kbps: 10000
+  video_bitrate_kbps: 13500
   rtmp_enabled: false
   rtmp_url: "rtmp://a.rtmp.youtube.com/live2"
   rtmp_stream_key: ""

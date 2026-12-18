@@ -13,6 +13,12 @@ Item {
     visible: shouldShow
 
     readonly property real streamAspect: {
+        if (pipStream.videoWidth > 0 && pipStream.videoHeight > 0) {
+            var liveA = pipStream.videoWidth / pipStream.videoHeight
+            if (liveA < 0.75) return 0.75
+            if (liveA > 2.4) return 2.4
+            return liveA
+        }
         var _refresh = go2rtc.availableStreams
         var _refresh2 = go2rtc.filteredStreams
         if (!streamName || streamName.length === 0) {

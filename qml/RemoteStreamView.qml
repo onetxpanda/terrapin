@@ -13,6 +13,8 @@ Item {
     property bool isActive: false
     property bool restarting: false
     property string currentPipeline: ""
+    readonly property int videoWidth: _player.videoWidth
+    readonly property int videoHeight: _player.videoHeight
 
     function startStream(force) {
         if (!isActive || streamName.length === 0) {

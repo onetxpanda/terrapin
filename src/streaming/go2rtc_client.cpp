@@ -600,13 +600,7 @@ void Go2RtcClient::loadPipConfigs() {
     const QJsonObject obj = doc.object();
     for (auto it = obj.constBegin(); it != obj.constEnd(); ++it) {
         if (it.value().isObject()) {
-            QVariantMap vm = it.value().toObject().toVariantMap();
-            m_pipConfigs.insert(it.key(), vm);
-            QString src = vm.value(QStringLiteral("sourceStream")).toString().trimmed();
-            if (src.startsWith(QStringLiteral("rtsp://"), Qt::CaseInsensitive) ||
-                src.startsWith(QStringLiteral("rtsps://"), Qt::CaseInsensitive)) {
-                probeDirectUrlAsync(src);
-            }
+            m_pipConfigs.insert(it.key(), it.value().toObject().toVariantMap());
         }
     }
 }
@@ -732,11 +726,6 @@ void Go2RtcClient::setPipConfig(const QString &cameraKey, const QVariantMap &cfg
 
     m_pipConfigs.insert(cameraKey, cur);
     savePipConfigs();
-    const QString src = cur.value(QStringLiteral("sourceStream")).toString().trimmed();
-    if (src.startsWith(QStringLiteral("rtsp://"), Qt::CaseInsensitive) ||
-        src.startsWith(QStringLiteral("rtsps://"), Qt::CaseInsensitive)) {
-        probeDirectUrlAsync(src);
-    }
     ++m_pipRevision;
     Q_EMIT pipConfigsChanged();
 }

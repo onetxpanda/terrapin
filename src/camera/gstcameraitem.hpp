@@ -19,6 +19,8 @@ class GSTCameraItem : public QQuickItem {
     Q_PROPERTY(QString pipelineDescription READ pipelineDescription WRITE setPipelineDescription NOTIFY pipelineDescriptionChanged)
     Q_PROPERTY(bool active READ active WRITE setActive NOTIFY activeChanged)
     Q_PROPERTY(bool playing READ playing NOTIFY playingChanged)
+    Q_PROPERTY(int videoWidth READ videoWidth NOTIFY videoSizeChanged)
+    Q_PROPERTY(int videoHeight READ videoHeight NOTIFY videoSizeChanged)
 
 public:
     explicit GSTCameraItem(QQuickItem *parent = nullptr);
@@ -38,6 +40,8 @@ public:
     void setActive(bool active);
 
     bool playing() const { return m_playing; }
+    int videoWidth() const { return m_videoWidth; }
+    int videoHeight() const { return m_videoHeight; }
 
     Q_INVOKABLE void start();
     Q_INVOKABLE void stop();
@@ -47,6 +51,7 @@ Q_SIGNALS:
     void pipelineDescriptionChanged();
     void activeChanged();
     void playingChanged();
+    void videoSizeChanged();
     void streamError(const QString &message);
     void streamEos();
 
@@ -57,10 +62,13 @@ private:
     Q_DISABLE_COPY(GSTCameraItem)
 
     void setPlaying(bool playing);
+    void setVideoSize(int width, int height);
+    void updateVideoSizeFromSink();
     void startInternal();
     void stopInternal();
 
     static GstBusSyncReply busSyncHandler(GstBus *bus, GstMessage *msg, gpointer data);
+    static void onSinkPadCapsChanged(GObject *padObj, GParamSpec *pspec, gpointer data);
 
     struct BusContext {
         QPointer<GSTCameraItem> player;
@@ -71,11 +79,16 @@ private:
     QString m_pipelineDescription;
     bool m_active = false;
     bool m_playing = false;
+    int m_videoWidth = 0;
+    int m_videoHeight = 0;
 
     GstElement *m_pipeline = nullptr;
     GstElement *m_qmlglsink = nullptr;
+    GstPad *m_sinkPad = nullptr;
+    gulong m_capsSignalId = 0;
     std::shared_ptr<std::atomic<bool>> m_alive;
     BusContext *m_busCtx = nullptr;
+    BusContext *m_capsCtx = nullptr;
 };
 
 #endif
