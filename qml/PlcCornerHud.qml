@@ -45,8 +45,8 @@ Item {
     }
 
     function clampRatio(val) {
-        var minScale = 65.0
-        var maxScale = 95.0
+        var minScale = 60.0
+        var maxScale = 90.0
         var r = (val - minScale) / (maxScale - minScale)
         if (r < 0.0) return 0.0
         if (r > 1.0) return 1.0
@@ -322,12 +322,12 @@ Item {
                 }
             }
 
-            // ── PLC Target-Band Range Bar (House mode only) ─────────────────
+            // ── PLC Target-Band Range Bar (House mode only, fixed 60–90°F) ──
             ColumnLayout {
                 visible: !hud.isYard
                 Layout.fillWidth: true
-                Layout.topMargin: 18
-                spacing: 8
+                Layout.topMargin: 16
+                spacing: 4
 
                 Item {
                     id: rangeTrackWrap
@@ -347,7 +347,7 @@ Item {
                             property real leftFrac: hud.clampRatio(hud.targetLow)
                             property real rightFrac: hud.clampRatio(hud.targetHigh)
                             x: rangeTrack.width * leftFrac
-                            width: Math.max(rangeTrack.width * 0.04, rangeTrack.width * (rightFrac - leftFrac))
+                            width: Math.max(rangeTrack.width * 0.03, rangeTrack.width * (rightFrac - leftFrac))
                             height: parent.height
                             radius: parent.radius
                             gradient: Gradient {
@@ -386,32 +386,43 @@ Item {
                     }
                 }
 
-                RowLayout {
+                // Ticks & labels every 5° from 60° to 90°
+                Item {
+                    id: tickScale
                     Layout.fillWidth: true
+                    height: 32
 
-                    Text {
-                        text: Math.round(hud.targetLow) + "°"
-                        color: "#94A3B8"
-                        font.pixelSize: 22
-                        font.weight: Font.Medium
-                    }
+                    Repeater {
+                        model: [60, 65, 70, 75, 80, 85, 90]
 
-                    Item { Layout.fillWidth: true }
+                        Item {
+                            readonly property real frac: (modelData - 60.0) / 30.0
+                            readonly property bool isTargetEdge: Math.abs(modelData - hud.targetLow) < 0.6 || Math.abs(modelData - hud.targetHigh) < 0.6
+                            x: 0
+                            y: 0
+                            width: tickScale.width
+                            height: tickScale.height
 
-                    Text {
-                        text: "Target Band"
-                        color: "#94A3B8"
-                        font.pixelSize: 22
-                        font.weight: Font.Medium
-                    }
+                            Rectangle {
+                                width: 2
+                                height: 8
+                                radius: 1
+                                color: isTargetEdge ? "#99FFFFFF" : "#44FFFFFF"
+                                x: Math.max(0, Math.min(tickScale.width - width, Math.round(tickScale.width * frac - width / 2)))
+                                y: 0
+                            }
 
-                    Item { Layout.fillWidth: true }
-
-                    Text {
-                        text: Math.round(hud.targetHigh) + "°"
-                        color: "#94A3B8"
-                        font.pixelSize: 22
-                        font.weight: Font.Medium
+                            Text {
+                                text: modelData + "°"
+                                color: isTargetEdge ? "#E2E8F0" : "#94A3B8"
+                                font.pixelSize: 18
+                                font.weight: isTargetEdge ? Font.DemiBold : Font.Medium
+                                y: 11
+                                x: frac <= 0.001 ? 0
+                                   : (frac >= 0.999 ? (tickScale.width - implicitWidth)
+                                                    : Math.round(tickScale.width * frac - implicitWidth / 2))
+                            }
+                        }
                     }
                 }
             }
