@@ -101,10 +101,23 @@ void Web::startCaptureLoop() {
 
 static QString sanitizeBnStyle(const QString &s) {
     const QString v = s.trimmed().toLower();
-    if (v == QStringLiteral("glass") || v == QStringLiteral("alert") || v == QStringLiteral("classic")) {
+    if (v == QStringLiteral("glass") || v == QStringLiteral("alert") ||
+        v == QStringLiteral("classic") || v == QStringLiteral("occasion")) {
         return v;
     }
     return QStringLiteral("breaking");
+}
+
+static QString sanitizeBnIcon(const QString &s) {
+    const QString v = s.trimmed().toLower();
+    if (v == QStringLiteral("clover") || v == QStringLiteral("lettuce") ||
+        v == QStringLiteral("cactus") || v == QStringLiteral("hibiscus") ||
+        v == QStringLiteral("tortoise") || v == QStringLiteral("sun") ||
+        v == QStringLiteral("bath") || v == QStringLiteral("moon") ||
+        v == QStringLiteral("strawberry")) {
+        return v;
+    }
+    return QStringLiteral("hibiscus");
 }
 
 static QString sanitizeBnPosition(const QString &p) {
@@ -120,6 +133,7 @@ void Web::loadBreakingNews() {
     QSettings qs;
     m_bnEnabled = qs.value(QStringLiteral("breakingNews/enabled"), false).toBool();
     m_bnStyle = sanitizeBnStyle(qs.value(QStringLiteral("breakingNews/style"), QStringLiteral("breaking")).toString());
+    m_bnIcon = sanitizeBnIcon(qs.value(QStringLiteral("breakingNews/icon"), QStringLiteral("hibiscus")).toString());
     m_bnKicker = qs.value(QStringLiteral("breakingNews/kicker"), QStringLiteral("BREAKING NEWS")).toString().trimmed();
     m_bnHeadline = qs.value(QStringLiteral("breakingNews/headline"), QString()).toString().trimmed();
     m_bnSubline = qs.value(QStringLiteral("breakingNews/subline"), QString()).toString().trimmed();
@@ -161,9 +175,11 @@ void Web::loadBreakingNews() {
                     item.kicker = o.value("kicker").toString().trimmed();
                     item.subline = o.value("subline").toString().trimmed();
                     item.style = sanitizeBnStyle(o.value("style").toString(QStringLiteral("breaking")));
+                    item.icon = sanitizeBnIcon(o.value("icon").toString(QStringLiteral("hibiscus")));
                 } else if (v.isString()) {
                     item.headline = v.toString().trimmed();
                     item.style = QStringLiteral("breaking");
+                    item.icon = QStringLiteral("hibiscus");
                 }
                 if (!item.headline.isEmpty() && !hasHeadline(item.headline)) {
                     m_bnHistory.append(item);
@@ -183,7 +199,7 @@ void Web::loadBreakingNews() {
         for (const char *h : kDefaultHeadlines) {
             QString s = QString::fromLatin1(h);
             if (!hasHeadline(s)) {
-                m_bnHistory.append(BreakingNewsItem{s, QStringLiteral("BREAKING NEWS"), QString(), QStringLiteral("breaking")});
+                m_bnHistory.append(BreakingNewsItem{s, QStringLiteral("BREAKING NEWS"), QString(), QStringLiteral("breaking"), QStringLiteral("tortoise")});
             }
         }
         qs.setValue(QStringLiteral("breakingNews/historyInitialized"), true);
@@ -203,6 +219,7 @@ void Web::saveBreakingNews() const {
     QSettings qs;
     qs.setValue(QStringLiteral("breakingNews/enabled"), m_bnEnabled);
     qs.setValue(QStringLiteral("breakingNews/style"), m_bnStyle);
+    qs.setValue(QStringLiteral("breakingNews/icon"), m_bnIcon);
     qs.setValue(QStringLiteral("breakingNews/kicker"), m_bnKicker);
     qs.setValue(QStringLiteral("breakingNews/headline"), m_bnHeadline);
     qs.setValue(QStringLiteral("breakingNews/subline"), m_bnSubline);
@@ -218,6 +235,7 @@ void Web::saveBreakingNews() const {
         o.insert("kicker", it.kicker);
         o.insert("subline", it.subline);
         o.insert("style", it.style);
+        o.insert("icon", it.icon);
         arr.append(o);
     }
     qs.setValue(QStringLiteral("breakingNews/history"), QJsonDocument(arr).toJson(QJsonDocument::Compact));
@@ -232,6 +250,7 @@ void Web::applyBreakingNewsToQml() {
     QMetaObject::invokeMethod(m_window, "applyBreakingNews", Qt::DirectConnection,
                               Q_ARG(QVariant, m_bnEnabled),
                               Q_ARG(QVariant, m_bnStyle),
+                              Q_ARG(QVariant, m_bnIcon),
                               Q_ARG(QVariant, m_bnKicker),
                               Q_ARG(QVariant, m_bnHeadline),
                               Q_ARG(QVariant, m_bnSubline),
@@ -258,6 +277,7 @@ QJsonObject Web::buildBreakingNewsJson() const {
     QJsonObject bn;
     bn.insert("enabled", m_bnEnabled);
     bn.insert("style", m_bnStyle);
+    bn.insert("icon", m_bnIcon);
     bn.insert("kicker", m_bnKicker);
     bn.insert("headline", m_bnHeadline);
     bn.insert("subline", m_bnSubline);
@@ -277,6 +297,7 @@ QJsonObject Web::buildBreakingNewsJson() const {
         o.insert("kicker", it.kicker);
         o.insert("subline", it.subline);
         o.insert("style", it.style);
+        o.insert("icon", it.icon);
         hist.append(o);
     }
     bn.insert("history", hist);
@@ -1151,6 +1172,10 @@ void Web::serve() {
                 m_bnStyle = sanitizeBnStyle(obj.value("style").toString());
                 dirty = true;
             }
+            if (obj.contains("icon")) {
+                m_bnIcon = sanitizeBnIcon(obj.value("icon").toString());
+                dirty = true;
+            }
             if (obj.contains("kicker")) {
                 m_bnKicker = obj.value("kicker").toString().trimmed();
                 dirty = true;
@@ -1196,7 +1221,7 @@ void Web::serve() {
                             m_bnHistory.removeAt(i);
                         }
                     }
-                    m_bnHistory.prepend(BreakingNewsItem{m_bnHeadline, m_bnKicker, m_bnSubline, m_bnStyle});
+                    m_bnHistory.prepend(BreakingNewsItem{m_bnHeadline, m_bnKicker, m_bnSubline, m_bnStyle, m_bnIcon});
                     while (m_bnHistory.size() > 25) {
                         m_bnHistory.removeLast();
                     }

@@ -5,6 +5,7 @@
         <file>qml/PipOverlay.qml</file>
         <file>qml/TortoiseTempOverlay.qml</file>
         <file>qml/NewsOverlay.qml</file>
+        <file>qml/OccasionIcon.qml</file>
         <file>qml/StatsOverlay.qml</file>
         <file>qml/TimeOverlay.qml</file>
         <file>qml/WarningOverlay.qml</file>

@@ -5,7 +5,8 @@ Item {
     id: newsRoot
 
     property bool active: false
-    property string newsStyle: "breaking" // "breaking" | "glass" | "alert" | "classic"
+    property string newsStyle: "breaking" // "breaking" | "glass" | "alert" | "classic" | "occasion"
+    property string iconName: "hibiscus" // "clover" | "lettuce" | "cactus" | "hibiscus" | "tortoise" | "sun" | "bath" | "moon" | "strawberry"
     property string kicker: "BREAKING NEWS"
     property string headline: ""
     property string subline: ""
@@ -53,6 +54,7 @@ Item {
         if (newsStyle === "glass") return glassCard.implicitWidth
         if (newsStyle === "alert") return alertCard.implicitWidth
         if (newsStyle === "classic") return classicWrap.implicitWidth
+        if (newsStyle === "occasion") return occasionCard.implicitWidth
         return breakingCard.implicitWidth
     }
 
@@ -75,6 +77,7 @@ Item {
         if (newsStyle === "glass") return glassCard.implicitHeight
         if (newsStyle === "alert") return alertCard.implicitHeight
         if (newsStyle === "classic") return classicWrap.implicitHeight
+        if (newsStyle === "occasion") return occasionCard.implicitHeight
         return breakingCard.implicitHeight
     }
 
@@ -594,6 +597,104 @@ Item {
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+
+    // ── STYLE 5: ICON + MESSAGE CARD (Nature / Tortoise Occasions) ───────────
+    Item {
+        id: occasionWrap
+        visible: newsRoot.newsStyle === "occasion"
+        anchors.fill: parent
+
+        Rectangle {
+            anchors.fill: occasionCard
+            anchors.topMargin: 10
+            anchors.bottomMargin: -10
+            radius: occasionCard.radius + 4
+            color: "#4D000000"
+        }
+
+        Rectangle {
+            id: occasionCard
+            width: parent.width
+            implicitWidth: occasionRow.implicitWidth + 52
+            implicitHeight: Math.max(occasionRow.implicitHeight + (newsRoot.isTopCompact ? 24 : 34), newsRoot.isTopCompact ? 80 : 108)
+            height: implicitHeight
+            radius: 22
+            color: "#C70B0F17"
+            border.color: "#22FFFFFF"
+            border.width: 2
+
+            RowLayout {
+                id: occasionRow
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.leftMargin: 22
+                anchors.rightMargin: 26
+                spacing: 20
+
+                Rectangle {
+                    readonly property int boxSize: newsRoot.isTopCompact ? 56 : 74
+                    implicitWidth: boxSize
+                    implicitHeight: boxSize
+                    radius: newsRoot.isTopCompact ? 14 : 18
+                    color: Qt.rgba(occIcon.accentColor.r, occIcon.accentColor.g, occIcon.accentColor.b, 0.16)
+                    border.color: Qt.rgba(occIcon.accentColor.r, occIcon.accentColor.g, occIcon.accentColor.b, 0.44)
+                    border.width: 2
+                    Layout.alignment: Qt.AlignVCenter
+
+                    OccasionIcon {
+                        id: occIcon
+                        anchors.centerIn: parent
+                        width: newsRoot.isTopCompact ? 42 : 56
+                        height: width
+                        iconName: newsRoot.iconName
+                    }
+                }
+
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 3
+
+                    Text {
+                        visible: (newsRoot.kicker || "").trim().length > 0
+                        Layout.fillWidth: true
+                        text: (newsRoot.kicker || "").trim().toUpperCase()
+                        color: occIcon.accentColor
+                        font.pixelSize: newsRoot.isTopCompact ? 14 : 17
+                        font.weight: Font.ExtraBold
+                        font.letterSpacing: 1.5
+                        elide: Text.ElideRight
+                    }
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: newsRoot.headline
+                        color: "#FFFFFF"
+                        font.pixelSize: newsRoot.isTopCompact ? 26 : 36
+                        font.weight: Font.Bold
+                        elide: Text.ElideRight
+                    }
+
+                    Text {
+                        visible: newsRoot.hasSubline
+                        Layout.fillWidth: true
+                        text: newsRoot.subline
+                        color: "#CBD5E1"
+                        font.pixelSize: newsRoot.isTopCompact ? 17 : 21
+                        elide: Text.ElideRight
+                    }
+                }
+
+                Text {
+                    text: newsRoot.clockText
+                    color: "#94A3B8"
+                    font.pixelSize: newsRoot.isTopCompact ? 17 : 21
+                    font.weight: Font.DemiBold
+                    Layout.alignment: Qt.AlignVCenter
                 }
             }
         }

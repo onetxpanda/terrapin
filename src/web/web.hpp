@@ -116,10 +116,12 @@ private:
         QString kicker;
         QString subline;
         QString style;
+        QString icon;
     };
 
     bool m_bnEnabled = false;
     QString m_bnStyle = QStringLiteral("breaking");
+    QString m_bnIcon = QStringLiteral("hibiscus");
     QString m_bnKicker = QStringLiteral("BREAKING NEWS");
     QString m_bnHeadline;
     QString m_bnSubline;

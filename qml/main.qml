@@ -44,6 +44,7 @@ ApplicationWindow {
 
     property bool breakingNewsEnabled: false
     property string breakingNewsStyle: "breaking"
+    property string breakingNewsIcon: "hibiscus"
     property string breakingNewsKicker: "BREAKING NEWS"
     property string breakingNewsHeadline: ""
     property string breakingNewsSubline: ""
@@ -60,8 +61,9 @@ ApplicationWindow {
         return window.breakingNewsDefaultPosition || "bottom-full"
     }
 
-    function applyBreakingNews(enabled, style, kicker, headline, subline, defaultPos, cameraPositions, expiresAtMs) {
+    function applyBreakingNews(enabled, style, icon, kicker, headline, subline, defaultPos, cameraPositions, expiresAtMs) {
         breakingNewsStyle = (style && String(style).length > 0) ? String(style) : "breaking"
+        breakingNewsIcon = (icon && String(icon).length > 0) ? String(icon) : "hibiscus"
         breakingNewsKicker = (kicker !== undefined && kicker !== null) ? String(kicker).trim() : ""
         breakingNewsHeadline = (headline || "").trim()
         breakingNewsSubline = (subline || "").trim()
@@ -753,6 +755,7 @@ ApplicationWindow {
 
                 active: window.breakingNewsEnabled && window.breakingNewsHeadline.length > 0
                 newsStyle: window.breakingNewsStyle
+                iconName: window.breakingNewsIcon
                 kicker: window.breakingNewsKicker
                 headline: window.breakingNewsHeadline
                 subline: window.breakingNewsSubline

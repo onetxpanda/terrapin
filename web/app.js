@@ -357,6 +357,7 @@
               <label for="selBnStyle">Broadcast Style</label>
               <select id="selBnStyle">
                 <option value="breaking">Breaking News (Crimson Glass)</option>
+                <option value="occasion">Icon Card (Nature / Tortoise)</option>
                 <option value="glass">Live Update (Variant-A Glass)</option>
                 <option value="alert">Special Alert (Amber Glass)</option>
                 <option value="classic">Classic TV Chyron (Vector)</option>
@@ -372,6 +373,21 @@
                 <option value="top-center">Top Center</option>
               </select>
             </div>
+          </div>
+
+          <div class="bn-field" id="wrapBnIcon" style="display:none;margin-bottom:10px;">
+            <label for="selBnIcon">Card Icon</label>
+            <select id="selBnIcon">
+              <option value="hibiscus">🌺 Hibiscus Flower</option>
+              <option value="clover">🍀 Clover Leaf</option>
+              <option value="lettuce">🥬 Lettuce / Greens</option>
+              <option value="cactus">🌵 Cactus</option>
+              <option value="tortoise">🐢 Tortoise</option>
+              <option value="strawberry">🍓 Strawberry Treat</option>
+              <option value="sun">☀️ Sun / Basking</option>
+              <option value="bath">💧 Bath / Soak</option>
+              <option value="moon">🌙 Moon / Nap</option>
+            </select>
           </div>
 
           <div class="bn-grid-2">
@@ -421,7 +437,26 @@
     glass: 'LIVE UPDATE',
     alert: 'SPECIAL REPORT',
     classic: 'BREAKING NEWS',
+    occasion: 'SNACK TIME',
   };
+
+  const BN_ICON_KICKERS = {
+    hibiscus: 'HIBISCUS TREAT',
+    clover: 'GRAZING TIME',
+    lettuce: 'SALAD BAR',
+    cactus: 'CACTUS TREAT',
+    tortoise: 'TORTOISE WATCH',
+    strawberry: 'SPECIAL TREAT',
+    sun: 'BASKING TIME',
+    bath: 'BATH TIME',
+    moon: 'NAP TIME',
+  };
+
+  function isDefaultKicker(val) {
+    const up = (val || '').trim().toUpperCase();
+    if (!up) return true;
+    return Object.values(BN_DEFAULT_KICKERS).includes(up) || Object.values(BN_ICON_KICKERS).includes(up);
+  }
 
   function activeCameraInfo() {
     const cams = state.live?.cameras || [];
@@ -433,6 +468,8 @@
     const selHist = document.getElementById('selBnHistory');
     const btnDel = document.getElementById('btnBnDelHist');
     const selStyle = document.getElementById('selBnStyle');
+    const selIcon = document.getElementById('selBnIcon');
+    const wrapIcon = document.getElementById('wrapBnIcon');
     const selPos = document.getElementById('selBnPosition');
     const inKicker = document.getElementById('inBnKicker');
     const inSub = document.getElementById('inBnSubline');
@@ -457,9 +494,14 @@
           if (selStyle && match.style) {
             selStyle.value = match.style;
             state.bnStyleDraft = match.style;
+            if (wrapIcon) wrapIcon.style.display = match.style === 'occasion' ? '' : 'none';
+          }
+          if (selIcon && match.icon) {
+            selIcon.value = match.icon;
+            state.bnIconDraft = match.icon;
           }
           if (inKicker) {
-            inKicker.value = match.kicker || BN_DEFAULT_KICKERS[match.style || 'breaking'] || 'BREAKING NEWS';
+            inKicker.value = match.kicker ?? (BN_DEFAULT_KICKERS[match.style || 'breaking'] || 'BREAKING NEWS');
             state.bnKickerDraft = inKicker.value;
           }
           if (inSub) {
@@ -474,13 +516,26 @@
       selStyle.onchange = async () => {
         const st = selStyle.value;
         state.bnStyleDraft = st;
-        if (inKicker) {
-          const curK = inKicker.value.trim().toUpperCase();
-          const isDefault = !curK || Object.values(BN_DEFAULT_KICKERS).includes(curK);
-          if (isDefault) {
-            inKicker.value = BN_DEFAULT_KICKERS[st] || 'BREAKING NEWS';
-            state.bnKickerDraft = inKicker.value;
-          }
+        if (wrapIcon) wrapIcon.style.display = st === 'occasion' ? '' : 'none';
+        if (inKicker && isDefaultKicker(inKicker.value)) {
+          const ic = selIcon ? selIcon.value : (state.bnIconDraft || 'hibiscus');
+          inKicker.value = (st === 'occasion')
+            ? (BN_ICON_KICKERS[ic] || 'SNACK TIME')
+            : (BN_DEFAULT_KICKERS[st] || 'BREAKING NEWS');
+          state.bnKickerDraft = inKicker.value;
+        }
+        if (state.live?.breakingNews?.enabled) {
+          await submitBreakingNews(true);
+        }
+      };
+    }
+    if (selIcon) {
+      selIcon.onchange = async () => {
+        const ic = selIcon.value;
+        state.bnIconDraft = ic;
+        if (inKicker && isDefaultKicker(inKicker.value)) {
+          inKicker.value = BN_ICON_KICKERS[ic] || 'SNACK TIME';
+          state.bnKickerDraft = inKicker.value;
         }
         if (state.live?.breakingNews?.enabled) {
           await submitBreakingNews(true);
@@ -548,6 +603,7 @@
 
   async function submitBreakingNews(enable) {
     const selStyle = document.getElementById('selBnStyle');
+    const selIcon = document.getElementById('selBnIcon');
     const selPos = document.getElementById('selBnPosition');
     const inKicker = document.getElementById('inBnKicker');
     const inSub = document.getElementById('inBnSubline');
@@ -555,6 +611,7 @@
     const selDur = document.getElementById('selBnDuration');
 
     const style = selStyle ? selStyle.value : (state.bnStyleDraft || 'breaking');
+    const icon = selIcon ? selIcon.value : (state.bnIconDraft || 'hibiscus');
     const kicker = (inKicker ? inKicker.value : (state.bnKickerDraft ?? BN_DEFAULT_KICKERS[style])).trim();
     const headline = (inHead ? inHead.value : (state.bnDraft || '')).trim();
     const subline = (inSub ? inSub.value : (state.bnSublineDraft || '')).trim();
@@ -572,6 +629,7 @@
         ? {
             enabled: true,
             style,
+            icon,
             kicker,
             headline,
             subline,
@@ -589,6 +647,7 @@
       state.bnKickerDraft = bn.kicker || '';
       state.bnSublineDraft = bn.subline || '';
       state.bnStyleDraft = bn.style || 'breaking';
+      state.bnIconDraft = bn.icon || 'hibiscus';
       updateBreakingNewsDom(true);
       setTimeout(fetchScreenFrame, 250);
       showToast(enable ? 'Banner updated on stream' : 'Banner hidden', true);
@@ -610,6 +669,8 @@
     const selHist = document.getElementById('selBnHistory');
     const btnDel = document.getElementById('btnBnDelHist');
     const selStyle = document.getElementById('selBnStyle');
+    const selIcon = document.getElementById('selBnIcon');
+    const wrapIcon = document.getElementById('wrapBnIcon');
     const selPos = document.getElementById('selBnPosition');
     const lblPos = document.getElementById('lblBnPosition');
     const inKicker = document.getElementById('inBnKicker');
@@ -668,6 +729,12 @@
     if (shouldSync) state.bnInitialized = true;
     if (selStyle && shouldSync && document.activeElement !== selStyle) {
       selStyle.value = state.bnStyleDraft || bn.style || 'breaking';
+    }
+    if (selIcon && shouldSync && document.activeElement !== selIcon) {
+      selIcon.value = state.bnIconDraft || bn.icon || 'hibiscus';
+    }
+    if (wrapIcon && selStyle) {
+      wrapIcon.style.display = selStyle.value === 'occasion' ? '' : 'none';
     }
     if (inKicker && shouldSync && document.activeElement !== inKicker) {
       const k = (state.bnKickerDraft !== undefined) ? state.bnKickerDraft : (bn.kicker || BN_DEFAULT_KICKERS[bn.style || 'breaking'] || 'BREAKING NEWS');
