@@ -430,8 +430,9 @@ Item {
                 }
             }
 
-            // ── Footer row ──────────────────────────────────────────────────
+            // ── Footer row (House mode only) ────────────────────────────────
             Rectangle {
+                visible: !hud.isYard
                 Layout.fillWidth: true
                 Layout.topMargin: 16
                 Layout.bottomMargin: 14
@@ -472,41 +473,6 @@ Item {
                     text: "Yard: <b style='color:#FFFFFF;'>" + hud.fmtTemp(hud.yardTemp, hud.hasYardTemp, "°F") + "</b>"
                     color: "#CBD5E1"
                     font.pixelSize: hud.hasShellTemp ? 22 : 24
-                }
-            }
-
-            // Yard footer: House temp + Action badge
-            RowLayout {
-                visible: hud.isYard
-                Layout.fillWidth: true
-                spacing: 12
-
-                Text {
-                    textFormat: Text.RichText
-                    text: "House: <b style='color:#FFFFFF;'>" + hud.fmtTemp(hud.houseTemp, hud.hasHouseTemp, "°F") + "</b>"
-                    color: "#CBD5E1"
-                    font.pixelSize: 24
-                }
-
-                Item { Layout.fillWidth: true }
-
-                Rectangle {
-                    radius: 10
-                    color: hud.actionBg(hud.thermostatAction)
-                    border.color: hud.actionBorder(hud.thermostatAction)
-                    border.width: 2
-                    implicitWidth: yardActTxt.implicitWidth + 24
-                    implicitHeight: yardActTxt.implicitHeight + 10
-
-                    Text {
-                        id: yardActTxt
-                        anchors.centerIn: parent
-                        text: hud.actionLabel(hud.thermostatAction)
-                        color: hud.actionFg(hud.thermostatAction)
-                        font.pixelSize: 22
-                        font.weight: Font.ExtraBold
-                        font.letterSpacing: 0.9
-                    }
                 }
             }
         }

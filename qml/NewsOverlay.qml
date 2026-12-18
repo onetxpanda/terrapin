@@ -13,8 +13,6 @@ Item {
     property string placement: "bottom-full" // "bottom-full" | "bottom-left" | "bottom-center" | "bottom-right" | "top-center"
     property bool hasTopRightPip: false
 
-    property string clockText: ""
-
     readonly property bool isTopCompact: placement === "top-center"
     readonly property string resolvedKicker: {
         var k = (kicker || "").trim()
@@ -30,20 +28,6 @@ Item {
 
     Behavior on opacity {
         NumberAnimation { duration: 240; easing.type: Easing.OutCubic }
-    }
-
-    function updateClock() {
-        clockText = Qt.formatTime(new Date(), "h:mm AP")
-    }
-
-    Component.onCompleted: updateClock()
-    onActiveChanged: if (active) updateClock()
-
-    Timer {
-        interval: 1000
-        running: newsRoot.active
-        repeat: true
-        onTriggered: newsRoot.updateClock()
     }
 
     readonly property int edgeMargin: 32
@@ -184,13 +168,6 @@ Item {
                             elide: Text.ElideRight
                             Layout.fillWidth: true
                         }
-
-                        Text {
-                            text: newsRoot.clockText
-                            color: "#DBFFFFFF"
-                            font.pixelSize: newsRoot.isTopCompact ? 16 : 20
-                            font.weight: Font.Bold
-                        }
                     }
                 }
 
@@ -330,14 +307,6 @@ Item {
                         elide: Text.ElideRight
                     }
                 }
-
-                Text {
-                    text: newsRoot.clockText
-                    color: "#94A3B8"
-                    font.pixelSize: newsRoot.isTopCompact ? 17 : 21
-                    font.weight: Font.DemiBold
-                    Layout.alignment: Qt.AlignVCenter
-                }
             }
         }
     }
@@ -415,13 +384,6 @@ Item {
                             font.letterSpacing: 1.4
                             elide: Text.ElideRight
                             Layout.fillWidth: true
-                        }
-
-                        Text {
-                            text: newsRoot.clockText
-                            color: "#CBD5E1"
-                            font.pixelSize: newsRoot.isTopCompact ? 16 : 20
-                            font.weight: Font.DemiBold
                         }
                     }
 
@@ -538,30 +500,19 @@ Item {
                 radius: 14
                 color: "#F2F1F5F9"
 
+                // Square top-left corner where kicker tab meets bar
+                Rectangle {
+                    anchors.left: parent.left
+                    anchors.top: parent.top
+                    width: 14
+                    height: 14
+                    color: "#F2F1F5F9"
+                }
+
                 RowLayout {
                     id: classicRow
                     anchors.fill: parent
                     spacing: 0
-
-                    Rectangle {
-                        Layout.fillHeight: true
-                        implicitWidth: classicClockTxt.implicitWidth + (newsRoot.isTopCompact ? 34 : 50)
-                        radius: 14
-                        color: "#0B0F17"
-
-                        // Square top-left and right corners of clock block; keep bottom-left rounded
-                        Rectangle { anchors.left: parent.left; anchors.top: parent.top; width: 14; height: 14; color: "#0B0F17" }
-                        Rectangle { anchors.right: parent.right; anchors.top: parent.top; anchors.bottom: parent.bottom; width: 14; color: "#0B0F17" }
-
-                        Text {
-                            id: classicClockTxt
-                            anchors.centerIn: parent
-                            text: newsRoot.clockText
-                            color: "#FFFFFF"
-                            font.pixelSize: newsRoot.isTopCompact ? 22 : 30
-                            font.weight: Font.ExtraBold
-                        }
-                    }
 
                     Item {
                         Layout.fillWidth: true
@@ -687,14 +638,6 @@ Item {
                         font.pixelSize: newsRoot.isTopCompact ? 17 : 21
                         elide: Text.ElideRight
                     }
-                }
-
-                Text {
-                    text: newsRoot.clockText
-                    color: "#94A3B8"
-                    font.pixelSize: newsRoot.isTopCompact ? 17 : 21
-                    font.weight: Font.DemiBold
-                    Layout.alignment: Qt.AlignVCenter
                 }
             }
         }
