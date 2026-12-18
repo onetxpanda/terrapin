@@ -11,6 +11,7 @@
 
 #include <QDateTime>
 #include <QRegularExpression>
+#include <QtLogging>
 
 #include "util.hpp"
 

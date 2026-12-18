@@ -13,6 +13,7 @@
 #include <QByteArray>
 #include <QImage>
 #include <QJsonObject>
+#include <QNetworkAccessManager>
 #include <QObject>
 #include <QPointer>
 #include <QQuickItem>
@@ -22,7 +23,6 @@
 
 class Go2RtcClient;
 class MaskManager;
-class QNetworkAccessManager;
 class RenderStream;
 class Sensors;
 class YouTubeManager;

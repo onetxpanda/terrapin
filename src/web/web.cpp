@@ -783,15 +783,16 @@ void Web::publishDiagnosticsToHa() {
     req.setRawHeader("Authorization", QByteArray("Bearer ") + token.toUtf8());
     req.setTransferTimeout(5000);
 
+    QPointer<Web> self(this);
     QNetworkReply *reply = m_diagNam->post(req, QJsonDocument(payload).toJson(QJsonDocument::Compact));
-    QObject::connect(reply, &QNetworkReply::finished, reply, [this, reply]() {
+    QObject::connect(reply, &QNetworkReply::finished, reply, [self, reply]() {
         if (reply->error() != QNetworkReply::NoError) {
-            if (!m_diagPubErrLogged) {
-                m_diagPubErrLogged = true;
+            if (self && !self->m_diagPubErrLogged) {
+                self->m_diagPubErrLogged = true;
                 qWarning(web) << "Failed to publish sensor.terrapin_diagnostics:" << reply->errorString();
             }
-        } else {
-            m_diagPubErrLogged = false;
+        } else if (self) {
+            self->m_diagPubErrLogged = false;
         }
         reply->deleteLater();
     });
@@ -1879,7 +1880,7 @@ void Web::serve() {
         sendJson(res, QJsonObject{{"ok", true}});
     });
 
-    m_server->Get("/api/diagnostics", [this, sendJson](const httplib::Request &req, httplib::Response &res) {
+    m_server->Get("/api/diagnostics", [this](const httplib::Request &req, httplib::Response &res) {
         int lines = 80;
         if (req.has_param("lines")) {
             lines = std::max(0, std::min(120, std::atoi(req.get_param_value("lines").c_str())));
