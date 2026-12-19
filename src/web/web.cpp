@@ -427,6 +427,7 @@ void Web::refreshStateCache() {
             o.insert("pipSource", pip.value("sourceStream").toString());
             o.insert("pipCorner", pip.value("corner").toString());
             o.insert("pipSizePercent", pip.value("sizePercent").toInt());
+            o.insert("pipLabel", pip.value("label").toString());
         }
         arr.append(o);
     }
@@ -466,6 +467,58 @@ void Web::refreshStateCache() {
     root.insert("showEnvironmentalOverlay", m_appSettings ? m_appSettings->property("showEnvironmentalOverlay").toBool() : true);
     root.insert("avoidTortoiseOverlays", m_appSettings ? m_appSettings->property("avoidTortoiseOverlays").toBool() : false);
     root.insert("breakingNews", buildBreakingNewsJson());
+
+    if (m_go2rtc) {
+        {
+            std::lock_guard<std::mutex> lock(m_rawFrameMutex);
+            m_cachedGo2rtcHost = m_go2rtc->host();
+            m_cachedGo2rtcApiPort = m_go2rtc->apiPort();
+        }
+        QJsonArray allArr;
+        const QVariantList allList = m_go2rtc->allStreamsInfo();
+        for (const QVariant &sv : allList) {
+            const QVariantMap sm = sv.toMap();
+            QJsonObject so;
+            so.insert("name", sm.value("name").toString());
+            so.insert("title", sm.value("title").toString());
+            so.insert("detail", sm.value("detail").toString());
+            so.insert("width", sm.value("width").toInt());
+            so.insert("height", sm.value("height").toInt());
+            allArr.append(so);
+        }
+        root.insert("allStreams", allArr);
+    }
+
+    QJsonObject hud;
+    hud.insert("isYard", m_window ? m_window->property("activeCameraIsYard").toBool() : false);
+    if (m_appSettings) {
+        hud.insert("showEnvironmentalOverlay", m_appSettings->property("showEnvironmentalOverlay").toBool());
+        hud.insert("showTimeOverlay", m_appSettings->property("showTimeOverlay").toBool());
+        hud.insert("showTortoiseTag", m_appSettings->property("showTortoiseTag").toBool());
+        hud.insert("showTortoiseBox", m_appSettings->property("showTortoiseBox").toBool());
+        hud.insert("avoidTortoiseOverlays", m_appSettings->property("avoidTortoiseOverlays").toBool());
+    }
+    if (m_sensors) {
+        hud.insert("houseTemp", m_sensors->property("houseTemp").toDouble());
+        hud.insert("hasHouseTemp", m_sensors->property("hasHouseTemp").toBool());
+        hud.insert("houseHumidity", m_sensors->property("houseHumidity").toDouble());
+        hud.insert("hasHouseHumidity", m_sensors->property("hasHouseHumidity").toBool());
+        hud.insert("floorTemp", m_sensors->property("floorTemp").toDouble());
+        hud.insert("hasFloorTemp", m_sensors->property("hasFloorTemp").toBool());
+        hud.insert("shellTemp", m_sensors->property("shellTemp").toDouble());
+        hud.insert("hasShellTemp", m_sensors->property("hasShellTemp").toBool());
+        hud.insert("yardTemp", m_sensors->property("yardTemp").toDouble());
+        hud.insert("hasYardTemp", m_sensors->property("hasYardTemp").toBool());
+        hud.insert("yardHumidity", m_sensors->property("yardHumidity").toDouble());
+        hud.insert("hasYardHumidity", m_sensors->property("hasYardHumidity").toBool());
+        hud.insert("thermostatAction", m_sensors->property("thermostatAction").toString());
+        hud.insert("preset", m_sensors->property("thermostatPreset").toString());
+        hud.insert("targetLow", m_sensors->property("targetTempLow").toDouble());
+        hud.insert("targetHigh", m_sensors->property("targetTempHigh").toDouble());
+        hud.insert("uvOn", m_sensors->property("uvOn").toBool());
+        hud.insert("fanOn", m_sensors->property("fanOn").toBool());
+    }
+    root.insert("hud", hud);
 
     QByteArray json = QJsonDocument(root).toJson(QJsonDocument::Compact);
     std::lock_guard<std::mutex> lock(m_stateMutex);
@@ -1675,6 +1728,62 @@ void Web::serve() {
             }
             res.status = 204;
             return;
+        }
+        res.set_header("Cache-Control", "no-store, no-cache, must-revalidate");
+        res.set_content(jpeg.constData(), jpeg.size(), "image/jpeg");
+    });
+
+    m_server->Get("/api/raw-frame.jpg", [this](const httplib::Request &req, httplib::Response &res) {
+        m_lastViewerMs.store(nowMs());
+        QString src = req.has_param("src") ? QString::fromStdString(req.get_param_value("src")).trimmed() : QString();
+        if (src.isEmpty()) {
+            res.status = 400;
+            return;
+        }
+        if (src.startsWith(QStringLiteral("rtsp://"), Qt::CaseInsensitive) ||
+            src.startsWith(QStringLiteral("rtsps://"), Qt::CaseInsensitive)) {
+            QUrl u(src);
+            QString p = u.path();
+            while (p.startsWith(QLatin1Char('/'))) p.remove(0, 1);
+            if (!p.isEmpty()) {
+                src = p;
+            }
+        }
+        QString gHost;
+        int gPort = 1984;
+        const int64_t now = nowMs();
+        {
+            std::lock_guard<std::mutex> lock(m_rawFrameMutex);
+            gHost = m_cachedGo2rtcHost;
+            gPort = m_cachedGo2rtcApiPort;
+            auto it = m_rawFrameCache.constFind(src);
+            if (it != m_rawFrameCache.constEnd() && !it.value().jpeg.isEmpty() && (now - it.value().tsMs) < 400) {
+                res.set_header("Cache-Control", "no-store, no-cache, must-revalidate");
+                res.set_content(it.value().jpeg.constData(), it.value().jpeg.size(), "image/jpeg");
+                return;
+            }
+        }
+        if (gHost.isEmpty() || gPort <= 0) {
+            res.status = 204;
+            return;
+        }
+        httplib::Client cli(gHost.toStdString(), gPort);
+        cli.set_connection_timeout(2, 0);
+        cli.set_read_timeout(2, 500000);
+        const QByteArray encodedSrc = QUrl::toPercentEncoding(src);
+        const std::string path = std::string("/api/frame.jpeg?src=") + encodedSrc.constData();
+        auto r = cli.Get(path.c_str());
+        if (!r || r->status != 200 || r->body.empty()) {
+            res.status = 204;
+            return;
+        }
+        QByteArray jpeg(r->body.data(), static_cast<qsizetype>(r->body.size()));
+        {
+            std::lock_guard<std::mutex> lock(m_rawFrameMutex);
+            if (m_rawFrameCache.size() > 12) {
+                m_rawFrameCache.clear();
+            }
+            m_rawFrameCache.insert(src, RawFrameCacheEntry{jpeg, nowMs()});
         }
         res.set_header("Cache-Control", "no-store, no-cache, must-revalidate");
         res.set_content(jpeg.constData(), jpeg.size(), "image/jpeg");

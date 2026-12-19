@@ -11,6 +11,7 @@
 #include <thread>
 
 #include <QByteArray>
+#include <QHash>
 #include <QImage>
 #include <QJsonObject>
 #include <QNetworkAccessManager>
@@ -121,6 +122,15 @@ private:
 
     std::mutex m_stateMutex;
     QByteArray m_cachedStateJson;
+
+    struct RawFrameCacheEntry {
+        QByteArray jpeg;
+        int64_t tsMs = 0;
+    };
+    std::mutex m_rawFrameMutex;
+    QString m_cachedGo2rtcHost = QStringLiteral("127.0.0.1");
+    int m_cachedGo2rtcApiPort = 1984;
+    QHash<QString, RawFrameCacheEntry> m_rawFrameCache;
 
     struct BreakingNewsItem {
         QString headline;

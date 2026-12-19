@@ -114,6 +114,12 @@
     lastScreenAt: 0,
     lastScreenUrl: null,
     screenFetching: false,
+    rawFrameUrl: null,
+    rawFrameSrc: '',
+    rawFrameFetching: false,
+    rawPipUrl: null,
+    rawPipSrc: '',
+    rawPipFetching: false,
 
     authFlow: null,
     authPollTimer: null,
@@ -121,9 +127,12 @@
     showStreamKey: false,
 
     maskModal: null,         // { cameraKey, title, enabled, inverted, zones: [], selectedIdx: -1 }
-    pipModal: null,          // { cameraKey, title, enabled, sourceStream, corner, sizePercent, label, allStreams: [] }
-    bnPreview: false,
-    bnPosDraftByCam: {},
+    sceneMode: 'live',       // 'live' | 'edit'
+    sceneTool: 'banner',     // 'banner' | 'pip' | 'hud'
+    sceneDraftCam: '',
+    sceneDraft: null,        // { pip, banner, hud }
+    sceneDirty: false,
+    sceneApplying: false,
     toast: null,
     toastTimer: null,
   };
@@ -320,153 +329,122 @@
     else renderSettingsTab();
   }
 
-  // ── Cameras Tab (ha-rtsp-switcher layout + Terrapin mask access) ───────────
+  // ── Cameras Tab: Unified Camera Scene Composer ────────────────────────────
   function renderCamerasTab() {
-    const bnGridCells = [
-      { id: 'top-left', label: 'TL', title: 'Top Left' },
-      { id: 'top-center', label: 'TC', title: 'Top Center' },
-      { id: 'top-right', label: 'TR', title: 'Top Right' },
-      { id: 'mid-left', label: 'ML', title: 'Middle Left' },
-      null,
-      { id: 'mid-right', label: 'MR', title: 'Middle Right' },
-      { id: 'bottom-left', label: 'BL', title: 'Bottom Left' },
-      { id: 'bottom-center', label: 'BC', title: 'Bottom Center' },
-      { id: 'bottom-right', label: 'BR', title: 'Bottom Right' },
-    ];
+    if (EMBED) {
+      elContent.innerHTML = `
+        <div class="page-wrap">
+          <div class="snapshot-outer" id="previewStage">
+            <img id="previewImg" alt="" style="display:${state.screenLoaded ? 'block' : 'none'};" ${state.lastScreenUrl ? `src="${state.lastScreenUrl}"` : ''}>
+            <div id="previewWaiting" class="snapshot-loading waiting" style="display:${state.screenLoaded ? 'none' : 'flex'};">
+              <div class="snapshot-spinner"></div>
+              <span id="previewWaitingText">Waiting for video…</span>
+            </div>
+            <div id="previewNoSignal" class="snap-overlay" style="display:none;"></div>
+            <div id="previewAge" class="snap-age" style="display:none;"></div>
+          </div>
+          <div class="camera-section">
+            <div id="cameraList" class="camera-list"></div>
+          </div>
+        </div>
+      `;
+      updateCameraListDom();
+      updatePreviewOverlayDom();
+      return;
+    }
+
+    ensureSceneDraft(false);
 
     elContent.innerHTML = `
-      <div class="page-wrap">
-        <div class="snapshot-outer" id="previewStage">
-          <img id="previewImg" alt="" style="display:${state.screenLoaded ? 'block' : 'none'};" ${state.lastScreenUrl ? `src="${state.lastScreenUrl}"` : ''}>
-          <div class="draft-stage-layer" id="bnDraftLayer" style="${EMBED ? 'display:none;' : ''}">
-            <div class="draft-pill-badge" id="bnDraftBadge" style="display:none;">Draft Preview · Not Live</div>
-            <div class="draft-canvas-1080" id="bnDraftCanvas"></div>
+      <div class="studio-wrap">
+        <div class="studio-topbar">
+          <div id="cameraList" class="cam-pill-strip"></div>
+          <div class="studio-topbar-right">
+            <button type="button" class="btn btn-ghost btn-small" id="btnActiveMask" title="Edit privacy mask for active camera">${ICONS.mask} Mask</button>
+            <button type="button" class="btn btn-ghost btn-small" id="btnManageCameras" title="Manage go2rtc camera sources">+ Sources</button>
+            <div class="mode-seg" role="tablist" aria-label="Stage view mode">
+              <button type="button" class="mode-seg-btn${state.sceneMode === 'live' ? ' active' : ''}" id="btnModeLive">
+                <span class="mode-dot live"></span>Live
+              </button>
+              <button type="button" class="mode-seg-btn${state.sceneMode === 'edit' ? ' active' : ''}" id="btnModeEdit">
+                Edit Scene
+              </button>
+            </div>
           </div>
-          <div id="previewWaiting" class="snapshot-loading waiting" style="display:${state.screenLoaded ? 'none' : 'flex'};">
-            <div class="snapshot-spinner"></div>
-            <span id="previewWaitingText">Waiting for video…</span>
-          </div>
-          <div id="previewNoSignal" class="snap-overlay" style="display:none;"></div>
-          <div id="previewAge" class="snap-age" style="display:none;"></div>
-        </div>
-        <div class="camera-section">
-          <div id="cameraList" class="camera-list"></div>
-          <button type="button" class="btn-add" id="btnManageCameras">+ Manage Cameras &amp; go2rtc Sources</button>
         </div>
 
-        <div class="card bn-card" id="bnCard">
-          <div class="bn-head">
-            <div class="bn-title">
-              <span>Newscast Banner</span>
-              <span class="bn-badge" id="bnBadge">OFF</span>
-            </div>
-            <div class="bn-head-actions">
-              <button type="button" class="btn btn-ghost btn-small${state.bnPreview ? ' btn-preview-on' : ''}" id="btnBnPreview" title="Preview draft overlay on the video stage without going live">${state.bnPreview ? 'Preview: ON' : 'Preview'}</button>
-              <button type="button" class="btn btn-ghost btn-small" id="btnBnQuickHide" style="display:none;">Hide</button>
-            </div>
-          </div>
-
-          <div class="bn-row">
-            <select id="selBnHistory" aria-label="Previous headlines">
-              <option value="">— Previous headlines —</option>
-            </select>
-            <button type="button" class="btn btn-ghost btn-small" id="btnBnDelHist" title="Remove selected headline from history" disabled>Remove</button>
-          </div>
-
-          <div class="bn-grid-2">
-            <div style="display:flex;flex-direction:column;gap:10px;min-width:0;">
-              <div class="bn-field">
-                <label for="selBnStyle">Broadcast Style</label>
-                <select id="selBnStyle">
-                  <option value="breaking">Breaking News (Crimson Glass)</option>
-                  <option value="occasion">Icon Card (Nature / Tortoise)</option>
-                  <option value="glass">Live Update (Variant-A Glass)</option>
-                  <option value="alert">Special Alert (Amber Glass)</option>
-                  <option value="classic">Classic TV Chyron (Vector)</option>
-                </select>
+        <div class="studio-grid">
+          <div class="studio-stage-col">
+            <div class="snapshot-outer studio-stage${state.sceneMode === 'edit' ? ' editing' : ''}" id="previewStage">
+              <img id="previewImg" alt="" style="display:${state.screenLoaded ? 'block' : 'none'};" ${state.lastScreenUrl ? `src="${state.lastScreenUrl}"` : ''}>
+              <div class="scene-edit-layer" id="sceneEditLayer" style="display:${state.sceneMode === 'edit' ? 'block' : 'none'};">
+                <div class="scene-canvas-1080" id="sceneCanvas1080"></div>
               </div>
-
-              <div class="bn-field" id="wrapBnIcon" style="display:none;">
-                <label for="selBnIcon">Card Icon</label>
-                <select id="selBnIcon">
-                  <option value="hibiscus">Hibiscus Flower</option>
-                  <option value="clover">Clover Leaf</option>
-                  <option value="lettuce">Lettuce / Greens</option>
-                  <option value="cactus">Cactus</option>
-                  <option value="tortoise">Tortoise</option>
-                  <option value="strawberry">Strawberry Treat</option>
-                  <option value="sun">Sun / Basking</option>
-                  <option value="bath">Bath / Soak</option>
-                  <option value="moon">Moon / Nap</option>
-                </select>
+              <div id="previewWaiting" class="snapshot-loading waiting" style="display:${state.screenLoaded ? 'none' : 'flex'};">
+                <div class="snapshot-spinner"></div>
+                <span id="previewWaitingText">Waiting for video…</span>
               </div>
-
-              <div class="bn-field">
-                <label>Banner Size</label>
-                <div class="size-seg-3" id="bnSizeSeg">
-                  <button type="button" class="zone-btn" data-bn-size="small">Small</button>
-                  <button type="button" class="zone-btn active" data-bn-size="normal">Medium</button>
-                  <button type="button" class="zone-btn" data-bn-size="large">Large</button>
-                </div>
-              </div>
-
-              <div class="bn-field">
-                <label for="inBnKicker">Tag / Kicker</label>
-                <input id="inBnKicker" type="text" placeholder="BREAKING NEWS" autocomplete="off">
-              </div>
+              <div id="previewNoSignal" class="snap-overlay" style="display:none;"></div>
+              <div id="previewAge" class="snap-age" style="display:none;"></div>
             </div>
 
-            <div style="display:flex;flex-direction:column;gap:10px;min-width:0;">
-              <div class="bn-field">
-                <label id="lblBnPosition">Placement (Active Camera)</label>
-                <div class="zone-picker" id="bnZonePicker">
-                  <button type="button" class="zone-btn zone-bar" data-bn-zone="top-full" title="Top Full-Width">Top Full-Width</button>
-                  <div class="zone-grid">
-                    ${bnGridCells.map(c => c
-                      ? `<button type="button" class="zone-btn" data-bn-zone="${c.id}" title="${c.title}">${c.label}</button>`
-                      : `<div class="zone-center" aria-hidden="true">•</div>`
-                    ).join('')}
-                  </div>
-                  <button type="button" class="zone-btn zone-bar" data-bn-zone="bottom-full" title="Bottom Full-Width">Bottom Full-Width</button>
-                </div>
+            <div class="studio-apply-bar" id="studioApplyBar">
+              <div class="studio-apply-status" id="studioApplyStatus"></div>
+              <div class="studio-apply-actions">
+                <button type="button" class="btn btn-ghost btn-small" id="btnSceneDiscard" style="display:none;">Discard</button>
+                <button type="button" class="btn btn-primary btn-small" id="btnSceneApply" style="display:none;">Apply Live</button>
               </div>
             </div>
           </div>
 
-          <div class="bn-row">
-            <input id="inBnHeadline" type="text" placeholder="Type a custom headline…" autocomplete="off">
-          </div>
-
-          <div class="bn-row">
-            <input id="inBnSubline" type="text" placeholder="Optional subline / detail…" autocomplete="off">
-          </div>
-
-          <div class="bn-footer">
-            <div class="bn-footer-left">
-              <span style="font-size:12px;color:var(--muted);">Auto-hide:</span>
-              <select id="selBnDuration" aria-label="Auto-hide duration">
-                <option value="0">Stay on</option>
-                <option value="15">15 min</option>
-                <option value="30">30 min</option>
-                <option value="60">1 hour</option>
-                <option value="120">2 hours</option>
-              </select>
+          <div class="studio-inspector card" id="sceneInspector">
+            <div class="insp-tabs" role="tablist">
+              <button type="button" class="insp-tab${state.sceneTool === 'banner' ? ' active' : ''}" data-scene-tool="banner">
+                <span class="insp-dot" id="dotToolBanner"></span>Banner
+              </button>
+              <button type="button" class="insp-tab${state.sceneTool === 'pip' ? ' active' : ''}" data-scene-tool="pip">
+                <span class="insp-dot" id="dotToolPip"></span>PiP
+              </button>
+              <button type="button" class="insp-tab${state.sceneTool === 'hud' ? ' active' : ''}" data-scene-tool="hud">
+                <span class="insp-dot" id="dotToolHud"></span>HUD
+              </button>
             </div>
-            <div class="bn-footer-right">
-              <button type="button" class="btn btn-ghost" id="btnBnHide" style="display:none;">Hide</button>
-              <button type="button" class="btn btn-primary" id="btnBnShow">Show on Stream</button>
-            </div>
+            <div class="insp-body" id="sceneInspectorBody"></div>
           </div>
         </div>
       </div>
     `;
+
     const manageBtn = document.getElementById('btnManageCameras');
     if (manageBtn) manageBtn.onclick = () => switchTab('settings', 'cameras');
-    wireBreakingNewsHandlers();
+    const maskBtn = document.getElementById('btnActiveMask');
+    if (maskBtn) {
+      maskBtn.onclick = () => {
+        const cam = activeCameraInfo();
+        if (cam) openMaskModal(cam.name, cam.title || cam.name, cam.index);
+      };
+    }
+    const btnLive = document.getElementById('btnModeLive');
+    const btnEdit = document.getElementById('btnModeEdit');
+    if (btnLive) btnLive.onclick = () => setSceneMode('live');
+    if (btnEdit) btnEdit.onclick = () => setSceneMode('edit');
+
+    const btnDiscard = document.getElementById('btnSceneDiscard');
+    const btnApply = document.getElementById('btnSceneApply');
+    if (btnDiscard) btnDiscard.onclick = discardSceneDraft;
+    if (btnApply) btnApply.onclick = applySceneLive;
+
+    document.querySelectorAll('[data-scene-tool]').forEach(btn => {
+      btn.onclick = () => selectSceneTool(btn.dataset.sceneTool, false);
+    });
+
     updateCameraListDom();
-    updateBreakingNewsDom(true);
+    renderSceneInspector();
+    renderSceneStage();
     updatePreviewOverlayDom();
-    requestAnimationFrame(updateBreakingNewsPreview);
+    if (state.sceneMode === 'edit') {
+      fetchRawFrames();
+    }
   }
 
   const BN_DEFAULT_KICKERS = {
@@ -615,558 +593,939 @@
     return fallback || 'bottom-right';
   }
 
-  function syncZonePickerButtons(selector, attr, selectedZone, occ) {
-    document.querySelectorAll(selector).forEach(btn => {
-      const z = btn.dataset[attr];
-      if (!btn.dataset.baseLabel) btn.dataset.baseLabel = btn.textContent.trim();
-      if (!btn.dataset.baseTitle) btn.dataset.baseTitle = btn.title || btn.dataset.baseLabel;
-      const blocker = occ[z];
-      const isOccupied = !!blocker;
-      btn.disabled = isOccupied;
-      btn.classList.toggle('occupied', isOccupied);
-      btn.classList.toggle('active', !isOccupied && z === selectedZone);
-      if (isOccupied) {
-        btn.title = `${btn.dataset.baseTitle} — Occupied by ${blocker.name}`;
-        btn.innerHTML = `<span>${esc(btn.dataset.baseLabel)}</span><span class="zone-occ-tag">${esc(blocker.tag)}</span>`;
-      } else {
-        btn.title = `${btn.dataset.baseTitle} — Free`;
-        btn.textContent = btn.dataset.baseLabel;
-      }
-    });
+  function prettyZoneName(z) {
+    const map = {
+      'top-left': 'Top-Left', 'top-center': 'Top-Center', 'top-right': 'Top-Right',
+      'mid-left': 'Mid-Left', 'mid-right': 'Mid-Right',
+      'bottom-left': 'Bottom-Left', 'bottom-center': 'Bottom-Center', 'bottom-right': 'Bottom-Right',
+      'top-full': 'Top Full-Width', 'bottom-full': 'Bottom Full-Width',
+    };
+    return map[z] || z || 'Bottom-Right';
   }
 
-  function getActiveBnPos() {
+  function buildSceneDraftFromLive(cam) {
+    const bn = state.live?.breakingNews || {};
+    const hud = state.live?.hud || {};
+    const camKey = cam?.name || '';
+    const pip = {
+      enabled: !!(cam && cam.pipEnabled),
+      sourceStream: cam?.pipSource || '',
+      corner: cam?.pipCorner || 'top-right',
+      sizePercent: Number(cam?.pipSizePercent || 24),
+      label: cam?.pipLabel || '',
+    };
+    const banner = {
+      enabled: !!bn.enabled,
+      style: bn.style || 'breaking',
+      icon: bn.icon || 'hibiscus',
+      size: bn.size || 'normal',
+      kicker: (bn.kicker !== undefined && bn.kicker !== null) ? bn.kicker : (BN_DEFAULT_KICKERS[bn.style || 'breaking'] || 'BREAKING NEWS'),
+      headline: bn.headline || '',
+      subline: bn.subline || '',
+      position: getSavedBnPos(camKey),
+      durationMinutes: Number(bn.durationMinutes || 0),
+    };
+    const hudDraft = {
+      showEnvironmentalOverlay: hud.showEnvironmentalOverlay !== undefined ? !!hud.showEnvironmentalOverlay : (state.live?.showEnvironmentalOverlay !== false),
+      showTimeOverlay: hud.showTimeOverlay !== undefined ? !!hud.showTimeOverlay : true,
+      showTortoiseTag: hud.showTortoiseTag !== undefined ? !!hud.showTortoiseTag : true,
+      showTortoiseBox: !!hud.showTortoiseBox,
+      avoidTortoiseOverlays: hud.avoidTortoiseOverlays !== undefined ? !!hud.avoidTortoiseOverlays : !!state.live?.avoidTortoiseOverlays,
+    };
+    return { pip, banner, hud: hudDraft };
+  }
+
+  function ensureSceneDraft(force) {
     const cam = activeCameraInfo();
-    const key = cam?.name || '__default__';
-    const occ = getOccupiedZones(cam?.name || '', 'news');
-    const chosen = state.bnPosDraftByCam[key] || getSavedBnPos(cam?.name || '');
-    if (occ[chosen]) {
-      return firstFreeCorner(occ, chosen);
+    const camKey = cam?.name || '';
+    if (force || !state.sceneDraft || state.sceneDraftCam !== camKey) {
+      state.sceneDraftCam = camKey;
+      state.sceneDraft = buildSceneDraftFromLive(cam);
+      state.sceneDirty = false;
+      state.rawFrameSrc = '';
+      state.rawPipSrc = '';
     }
-    return chosen;
+    return state.sceneDraft;
   }
 
-  function syncBnZoneButtons(pos) {
+  function syncSceneFromLive() {
+    if (EMBED) return;
     const cam = activeCameraInfo();
-    const occ = getOccupiedZones(cam?.name || '', 'news');
-    const effPos = occ[pos] ? firstFreeCorner(occ, pos) : pos;
-    syncZonePickerButtons('[data-bn-zone]', 'bnZone', effPos, occ);
-  }
-
-  function syncBnSizeButtons(sz) {
-    document.querySelectorAll('[data-bn-size]').forEach(btn => {
-      btn.classList.toggle('active', btn.dataset.bnSize === sz);
-    });
-  }
-
-  function syncBnPreviewButton() {
-    const btn = document.getElementById('btnBnPreview');
-    if (!btn) return;
-    btn.classList.toggle('btn-preview-on', !!state.bnPreview);
-    btn.textContent = state.bnPreview ? 'Preview: ON' : 'Preview';
-  }
-
-  function updateBreakingNewsPreview() {
-    const stageEl = document.getElementById('previewStage');
-    const canvasEl = document.getElementById('bnDraftCanvas');
-    const badgeEl = document.getElementById('bnDraftBadge');
-    if (!stageEl || !canvasEl) return;
-
-    if (EMBED || !state.bnPreview) {
-      canvasEl.innerHTML = '';
-      if (badgeEl) badgeEl.style.display = 'none';
-      syncBnPreviewButton();
+    const camKey = cam?.name || '';
+    if (!state.sceneDraft || state.sceneDraftCam !== camKey) {
+      ensureSceneDraft(true);
+      renderSceneInspector();
+      renderSceneStage();
+      if (state.sceneMode === 'edit') fetchRawFrames();
       return;
     }
-
-    const stageW = stageEl.clientWidth || 640;
-    canvasEl.style.transform = `scale(${stageW / 1920})`;
-
-    const selStyle = document.getElementById('selBnStyle');
-    const selIcon = document.getElementById('selBnIcon');
-    const inKicker = document.getElementById('inBnKicker');
-    const inSub = document.getElementById('inBnSubline');
-    const inHead = document.getElementById('inBnHeadline');
-
-    const style = selStyle ? selStyle.value : (state.bnStyleDraft || state.live?.breakingNews?.style || 'breaking');
-    const icon = selIcon ? selIcon.value : (state.bnIconDraft || state.live?.breakingNews?.icon || 'hibiscus');
-    const size = state.bnSizeDraft || state.live?.breakingNews?.size || 'normal';
-    const avoid = !!state.live?.avoidTortoiseOverlays;
-    const rawKicker = (inKicker ? inKicker.value : (state.bnKickerDraft ?? '')).trim();
-    const kicker = rawKicker || (style === 'occasion' ? (BN_ICON_KICKERS[icon] || 'SNACK TIME') : (BN_DEFAULT_KICKERS[style] || 'BREAKING NEWS'));
-    const headline = (inHead ? inHead.value : (state.bnDraft || '')).trim() || 'Headline preview — type below…';
-    const subline = (inSub ? inSub.value : (state.bnSublineDraft || '')).trim();
-    const pos = getActiveBnPos();
-
-    if (badgeEl) {
-      badgeEl.style.display = '';
-      badgeEl.textContent = avoid ? 'Draft Preview · Not Live · Auto-Avoid ON' : 'Draft Preview · Not Live';
+    if (!state.sceneDirty) {
+      const ae = document.activeElement;
+      const typingInInspector = ae && ae.closest && ae.closest('#sceneInspector') &&
+        (ae.tagName === 'INPUT' || ae.tagName === 'SELECT' || ae.tagName === 'TEXTAREA');
+      state.sceneDraft = buildSceneDraftFromLive(cam);
+      if (!typingInInspector) {
+        renderSceneInspector();
+      } else {
+        updateInspectorDots();
+      }
+      renderSceneStage();
+    } else {
+      renderSceneStage();
     }
-    syncBnPreviewButton();
+  }
 
+  function getDraftOccupiedZones(exclude) {
+    const d = state.sceneDraft;
+    const occ = {};
+    if (!d) return occ;
+    const allZones = ['top-full', 'top-left', 'top-center', 'top-right', 'mid-left', 'mid-right', 'bottom-left', 'bottom-center', 'bottom-right', 'bottom-full'];
+    const mark = (zOcc, tag, name) => {
+      for (const z of allZones) {
+        if (overlayZonesConflict(z, zOcc) && !occ[z]) occ[z] = { tag, name };
+      }
+    };
+    if (d.hud.showEnvironmentalOverlay) {
+      mark('top-left', 'HUD', 'Habitat HUD');
+    }
+    if (exclude !== 'pip' && d.pip.enabled && d.pip.sourceStream) {
+      mark(d.pip.corner, 'PiP', 'PiP overlay');
+    }
+    if (exclude !== 'banner' && d.banner.enabled) {
+      mark(d.banner.position, 'Banner', 'Banner');
+    }
+    return occ;
+  }
+
+  function setSceneMode(mode) {
+    if (EMBED) return;
+    state.sceneMode = (mode === 'edit') ? 'edit' : 'live';
+    const btnLive = document.getElementById('btnModeLive');
+    const btnEdit = document.getElementById('btnModeEdit');
+    const stageEl = document.getElementById('previewStage');
+    const editLayer = document.getElementById('sceneEditLayer');
+    if (btnLive) btnLive.classList.toggle('active', state.sceneMode === 'live');
+    if (btnEdit) btnEdit.classList.toggle('active', state.sceneMode === 'edit');
+    if (stageEl) stageEl.classList.toggle('editing', state.sceneMode === 'edit');
+    if (editLayer) editLayer.style.display = state.sceneMode === 'edit' ? 'block' : 'none';
+    updateStageBackgroundImg();
+    renderSceneStage();
+    updateSceneApplyBar();
+    if (state.sceneMode === 'edit') {
+      fetchRawFrames();
+    } else {
+      fetchScreenFrame();
+    }
+  }
+
+  function selectSceneTool(tool, enterEdit) {
+    state.sceneTool = tool;
+    document.querySelectorAll('[data-scene-tool]').forEach(b => {
+      b.classList.toggle('active', b.dataset.sceneTool === tool);
+    });
+    if (enterEdit && state.sceneMode !== 'edit') {
+      setSceneMode('edit');
+    }
+    renderSceneInspector();
+    renderSceneStage();
+  }
+
+  function markSceneDirty(reRenderInspector) {
+    state.sceneDirty = true;
+    if (state.sceneMode !== 'edit') {
+      setSceneMode('edit');
+    }
+    updateInspectorDots();
+    updateSceneApplyBar();
+    renderSceneStage();
+    if (reRenderInspector) renderSceneInspector();
+  }
+
+  function updateInspectorDots() {
+    const d = state.sceneDraft;
+    if (!d) return;
+    const dotB = document.getElementById('dotToolBanner');
+    const dotP = document.getElementById('dotToolPip');
+    const dotH = document.getElementById('dotToolHud');
+    if (dotB) dotB.classList.toggle('on', !!d.banner.enabled);
+    if (dotP) dotP.classList.toggle('on', !!(d.pip.enabled && d.pip.sourceStream));
+    if (dotH) dotH.classList.toggle('on', !!d.hud.showEnvironmentalOverlay);
+  }
+
+  function updateSceneApplyBar() {
+    const statusEl = document.getElementById('studioApplyStatus');
+    const btnDiscard = document.getElementById('btnSceneDiscard');
+    const btnApply = document.getElementById('btnSceneApply');
+    if (!statusEl) return;
     const cam = activeCameraInfo();
-    const hasTopRightPip = !!(cam && cam.pipEnabled && (!cam.pipCorner || cam.pipCorner === 'top-right'));
+    const camLabel = cam ? (cam.title || cam.name) : 'Active Camera';
+    if (state.sceneDirty) {
+      statusEl.innerHTML = `<span class="apply-dot dirty"></span><span><strong>${esc(camLabel)}</strong> · Unsaved scene changes</span>`;
+      if (btnDiscard) btnDiscard.style.display = '';
+      if (btnApply) {
+        btnApply.style.display = '';
+        btnApply.disabled = state.sceneApplying;
+        btnApply.textContent = state.sceneApplying ? 'Applying…' : 'Apply Live';
+      }
+    } else if (state.sceneMode === 'edit') {
+      statusEl.innerHTML = `<span class="apply-dot edit"></span><span>Editing <strong>${esc(camLabel)}</strong> · Click any card or open corner on the preview</span>`;
+      if (btnDiscard) btnDiscard.style.display = 'none';
+      if (btnApply) btnApply.style.display = 'none';
+    } else {
+      statusEl.innerHTML = `<span class="apply-dot live"></span><span>Live output · <strong>${esc(camLabel)}</strong></span>`;
+      if (btnDiscard) btnDiscard.style.display = 'none';
+      if (btnApply) btnApply.style.display = 'none';
+    }
+  }
+
+  function discardSceneDraft() {
+    ensureSceneDraft(true);
+    setSceneMode('live');
+    renderSceneInspector();
+    updateSceneApplyBar();
+    showToast('Draft changes discarded', true);
+  }
+
+  function updateStageBackgroundImg() {
+    const imgEl = document.getElementById('previewImg');
+    if (!imgEl) return;
+    if (state.sceneMode === 'edit' && state.rawFrameUrl) {
+      imgEl.src = state.rawFrameUrl;
+      imgEl.style.display = 'block';
+    } else if (state.lastScreenUrl) {
+      imgEl.src = state.lastScreenUrl;
+      imgEl.style.display = state.screenLoaded ? 'block' : 'none';
+    }
+  }
+
+  function renderHudStageCard(hudDraft) {
+    if (!hudDraft.showEnvironmentalOverlay) return '';
+    const liveHud = state.live?.hud || {};
+    const isYard = !!liveHud.isYard;
+    const mainTemp = isYard
+      ? (liveHud.hasYardTemp ? `${Number(liveHud.yardTemp).toFixed(1)}°` : '--.-°')
+      : (liveHud.hasHouseTemp ? `${Number(liveHud.houseTemp).toFixed(1)}°` : '--.-°');
+    const mainRh = isYard
+      ? (liveHud.hasYardHumidity ? `${Math.round(liveHud.yardHumidity)}% RH` : '--% RH')
+      : (liveHud.hasHouseHumidity ? `${Math.round(liveHud.houseHumidity)}% RH` : '--% RH');
+    const act = (liveHud.thermostatAction || 'idle').toLowerCase();
+    const actLbl = act === 'heating' ? 'HEAT' : (act === 'cooling' ? 'COOL' : 'IDLE');
+    const nowStr = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    const floorStr = liveHud.hasFloorTemp ? `${Number(liveHud.floorTemp).toFixed(1)}°F` : '--.-°F';
+    const shellStr = liveHud.hasShellTemp ? `${Number(liveHud.shellTemp).toFixed(1)}°F` : '';
+    const yardStr = liveHud.hasYardTemp ? `${Number(liveHud.yardTemp).toFixed(1)}°F` : '--.-°F';
+    const preset = liveHud.preset ? ` · ${liveHud.preset}` : '';
+    const tLow = Number(liveHud.targetLow || 80);
+    const tHigh = Number(liveHud.targetHigh || 85);
+    const pct = (v) => Math.max(0, Math.min(100, ((v - 60) / 30) * 100));
+    const curPct = liveHud.hasHouseTemp ? pct(liveHud.houseTemp) : 50;
+    const sel = state.sceneTool === 'hud' ? ' is-selected' : '';
+
+    return `
+      <div class="stage-overlay-card stage-hud-card${sel}" data-select-tool="hud" title="Click to edit HUD &amp; overlay rules">
+        <div class="shud-top">
+          <div class="shud-title">${isYard ? 'BACK YARD' : 'INSIDE HOUSE'}<span>${esc(preset)}</span></div>
+          ${hudDraft.showTimeOverlay ? `<div class="shud-time">${esc(nowStr)}</div>` : ''}
+        </div>
+        <div class="shud-mid">
+          <div>
+            <div class="shud-temp">${esc(mainTemp)}</div>
+            <div class="shud-rh">${esc(mainRh)}</div>
+          </div>
+          ${!isYard ? `
+            <div class="shud-badges">
+              <span class="shud-act ${act}">${actLbl}</span>
+              <div class="shud-mini-row">
+                <span class="shud-pill${liveHud.fanOn ? ' on' : ''}">FAN</span>
+                <span class="shud-pill${liveHud.uvOn ? ' on' : ''}">UV</span>
+              </div>
+            </div>
+          ` : ''}
+        </div>
+        ${!isYard ? `
+          <div class="shud-bar-wrap">
+            <div class="shud-bar-track">
+              <div class="shud-bar-band" style="left:${pct(tLow)}%;width:${Math.max(4, pct(tHigh) - pct(tLow))}%;"></div>
+              <div class="shud-bar-dot" style="left:${curPct}%;"></div>
+            </div>
+            <div class="shud-ticks"><span>60°</span><span>65°</span><span>70°</span><span>75°</span><span>80°</span><span>85°</span><span>90°</span></div>
+          </div>
+          <div class="shud-foot">
+            <span>Floor: <b>${esc(floorStr)}</b></span>
+            ${shellStr ? `<span>Shell: <b>${esc(shellStr)}</b></span>` : ''}
+            <span>Yard: <b>${esc(yardStr)}</b></span>
+          </div>
+        ` : ''}
+      </div>
+    `;
+  }
+
+  function renderPipStageCard(pip) {
+    if (!pip.enabled || !pip.sourceStream) return '';
     const edge = 32;
-    const maxFull = 1920 - edge * 2;
-    // Standardized card widths (1920x1080 logical canvas); Medium matches Info Card (545px).
+    const w = Math.max(220, Math.min(1152, Math.round(1920 * (pip.sizePercent / 100))));
+    const hdrH = pip.label ? 36 : 0;
+    const info = (state.live?.allStreams || []).find(s => s.name === pip.sourceStream);
+    let aspect = 16 / 9;
+    if (info && info.width > 0 && info.height > 0) {
+      aspect = Math.max(0.75, Math.min(2.4, info.width / info.height));
+    } else if (/thermal/i.test(pip.sourceStream) || /thermal/i.test(pip.label)) {
+      aspect = 4 / 3;
+    }
+    const vidH = Math.round((w - 24) / aspect);
+    const zone = pip.corner || 'top-right';
+    let posStyle = '';
+    if (zone === 'top-left') posStyle = `left:${edge}px;top:${edge}px;`;
+    else if (zone === 'top-center') posStyle = `left:50%;top:${edge}px;transform:translateX(-50%);`;
+    else if (zone === 'top-right') posStyle = `right:${edge}px;top:${edge}px;`;
+    else if (zone === 'mid-left') posStyle = `left:${edge}px;top:50%;transform:translateY(-50%);`;
+    else if (zone === 'mid-right') posStyle = `right:${edge}px;top:50%;transform:translateY(-50%);`;
+    else if (zone === 'bottom-left') posStyle = `left:${edge}px;bottom:${edge}px;`;
+    else if (zone === 'bottom-center') posStyle = `left:50%;bottom:${edge}px;transform:translateX(-50%);`;
+    else posStyle = `right:${edge}px;bottom:${edge}px;`;
+
+    const sel = state.sceneTool === 'pip' ? ' is-selected' : '';
+    const srcLabel = pip.label || pip.sourceStream.replace(/^rtsp:\/\/[^/]+\//i, '');
+    const liveImgHtml = state.rawPipUrl
+      ? `<img class="stage-pip-img" src="${state.rawPipUrl}" alt="">`
+      : `<div class="pip-prev-vid" style="height:${vidH}px;"><span>${esc(srcLabel)}</span><small>${pip.sizePercent}%</small></div>`;
+
+    return `
+      <div class="stage-overlay-card stage-pip-anchor${sel}" data-select-tool="pip" style="${posStyle}width:${w}px;" title="Click to edit PiP">
+        <div class="pip-prev-card">
+          ${hdrH ? `<div class="pip-prev-hdr">${esc(pip.label)}</div>` : ''}
+          <div class="stage-pip-media" style="height:${vidH}px;">${liveImgHtml}</div>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderBannerStageCard(banner, pip) {
+    if (!banner.enabled) return '';
+    const style = banner.style || 'breaking';
+    const icon = banner.icon || 'hibiscus';
+    const size = banner.size || 'normal';
+    const rawKicker = (banner.kicker || '').trim();
+    const kicker = rawKicker || (style === 'occasion' ? (BN_ICON_KICKERS[icon] || 'SNACK TIME') : (BN_DEFAULT_KICKERS[style] || 'BREAKING NEWS'));
+    const headline = (banner.headline || '').trim() || 'Headline preview — type on the right…';
+    const subline = (banner.subline || '').trim();
+    const pos = banner.position || 'bottom-right';
+    const hasTopRightPip = !!(pip.enabled && pip.sourceStream && pip.corner === 'top-right');
+    const edge = 32;
     const stdW = size === 'small' ? 420 : (size === 'large' ? 760 : 545);
 
     let anchorStyle = '';
-    if (pos === 'top-full') {
-      anchorStyle = `left:${edge}px;right:${edge}px;top:${edge}px;`;
-    } else if (pos === 'bottom-full') {
-      anchorStyle = `left:${edge}px;right:${edge}px;bottom:${edge}px;`;
-    } else if (pos === 'top-left') {
-      anchorStyle = `left:${edge}px;top:${edge}px;width:${stdW}px;`;
-    } else if (pos === 'top-center') {
+    if (pos === 'top-full') anchorStyle = `left:${edge}px;right:${edge}px;top:${edge}px;`;
+    else if (pos === 'bottom-full') anchorStyle = `left:${edge}px;right:${edge}px;bottom:${edge}px;`;
+    else if (pos === 'top-left') anchorStyle = `left:${edge}px;top:${edge}px;width:${stdW}px;`;
+    else if (pos === 'top-center') {
       const rightPad = hasTopRightPip ? 605 : edge;
       const availTop = Math.max(360, 1920 - 605 - rightPad);
       const topCenterW = Math.min(stdW, availTop);
       const leftPos = Math.round(605 + (Math.max(topCenterW, availTop) - topCenterW) * 0.5);
       anchorStyle = `left:${leftPos}px;top:${edge}px;width:${topCenterW}px;`;
-    } else if (pos === 'top-right') {
-      anchorStyle = `right:${edge}px;top:${edge}px;width:${stdW}px;`;
-    } else if (pos === 'mid-left') {
-      anchorStyle = `left:${edge}px;top:50%;transform:translateY(-50%);width:${stdW}px;`;
-    } else if (pos === 'mid-right') {
-      anchorStyle = `right:${edge}px;top:50%;transform:translateY(-50%);width:${stdW}px;`;
-    } else if (pos === 'bottom-left') {
-      anchorStyle = `left:${edge}px;bottom:${edge}px;width:${stdW}px;`;
-    } else if (pos === 'bottom-center') {
-      anchorStyle = `left:50%;bottom:${edge}px;transform:translateX(-50%);width:${stdW}px;`;
-    } else {
-      // bottom-right
-      anchorStyle = `right:${edge}px;bottom:${edge}px;width:${stdW}px;`;
-    }
+    } else if (pos === 'top-right') anchorStyle = `right:${edge}px;top:${edge}px;width:${stdW}px;`;
+    else if (pos === 'mid-left') anchorStyle = `left:${edge}px;top:50%;transform:translateY(-50%);width:${stdW}px;`;
+    else if (pos === 'mid-right') anchorStyle = `right:${edge}px;top:50%;transform:translateY(-50%);width:${stdW}px;`;
+    else if (pos === 'bottom-left') anchorStyle = `left:${edge}px;bottom:${edge}px;width:${stdW}px;`;
+    else if (pos === 'bottom-center') anchorStyle = `left:50%;bottom:${edge}px;transform:translateX(-50%);width:${stdW}px;`;
+    else anchorStyle = `right:${edge}px;bottom:${edge}px;width:${stdW}px;`;
 
     const isCompact = (pos !== 'top-full' && pos !== 'bottom-full');
-    const cls = `bn-prev-anchor bn-size-${size}${isCompact ? ' bn-compact' : ''}`;
+    const sel = state.sceneTool === 'banner' ? ' is-selected' : '';
+    const cls = `stage-overlay-card bn-prev-anchor bn-size-${size}${isCompact ? ' bn-compact' : ''}${sel}`;
 
     let inner = '';
     if (style === 'glass') {
-      inner = `
-        <div class="bn-prev-card-glass">
-          <div class="kpill">${esc(kicker)}</div>
-          <div class="tcol">
-            <div class="hl">${esc(headline)}</div>
-            ${subline ? `<div class="sl">${esc(subline)}</div>` : ''}
-          </div>
-        </div>
-      `;
+      inner = `<div class="bn-prev-card-glass"><div class="kpill">${esc(kicker)}</div><div class="tcol"><div class="hl">${esc(headline)}</div>${subline ? `<div class="sl">${esc(subline)}</div>` : ''}</div></div>`;
     } else if (style === 'alert') {
-      inner = `
-        <div class="bn-prev-card-alert">
-          <div class="kbar"><span>▲</span><span>${esc(kicker)}</span></div>
-          <div class="bwrap">
-            <div class="hl">${esc(headline)}</div>
-            ${subline ? `<div class="sl">${esc(subline)}</div>` : ''}
-          </div>
-        </div>
-      `;
+      inner = `<div class="bn-prev-card-alert"><div class="kbar"><span>▲</span><span>${esc(kicker)}</span></div><div class="bwrap"><div class="hl">${esc(headline)}</div>${subline ? `<div class="sl">${esc(subline)}</div>` : ''}</div></div>`;
     } else if (style === 'classic') {
-      inner = `
-        <div class="bn-prev-card-classic">
-          <div class="ktab">${esc(kicker)}</div>
-          <div class="cbar">
-            <div class="hl">${esc(headline)}</div>
-            ${subline ? `<div class="sl">${esc(subline)}</div>` : ''}
-          </div>
-        </div>
-      `;
+      inner = `<div class="bn-prev-card-classic"><div class="ktab">${esc(kicker)}</div><div class="cbar"><div class="hl">${esc(headline)}</div>${subline ? `<div class="sl">${esc(subline)}</div>` : ''}</div></div>`;
     } else if (style === 'occasion') {
       const ic = OCCASION_ICONS[icon] || OCCASION_ICONS.hibiscus;
-      inner = `
-        <div class="bn-prev-card-occasion">
-          <div class="imed" style="background:${ic.bg};border-color:${ic.border};">${ic.svg}</div>
-          <div class="tcol">
-            ${rawKicker ? `<div class="klbl" style="color:${ic.color};">${esc(rawKicker)}</div>` : ''}
-            <div class="hl">${esc(headline)}</div>
-            ${subline ? `<div class="sl">${esc(subline)}</div>` : ''}
-          </div>
-        </div>
-      `;
+      inner = `<div class="bn-prev-card-occasion"><div class="imed" style="background:${ic.bg};border-color:${ic.border};">${ic.svg}</div><div class="tcol">${rawKicker ? `<div class="klbl" style="color:${ic.color};">${esc(rawKicker)}</div>` : ''}<div class="hl">${esc(headline)}</div>${subline ? `<div class="sl">${esc(subline)}</div>` : ''}</div></div>`;
     } else {
-      inner = `
-        <div class="bn-prev-card-breaking">
-          <div class="kbar"><span class="kdot"></span><span>${esc(kicker)}</span></div>
-          <div class="bwrap">
-            <div class="hl">${esc(headline)}</div>
-            ${subline ? `<div class="sl">${esc(subline)}</div>` : ''}
-          </div>
-        </div>
-      `;
+      inner = `<div class="bn-prev-card-breaking"><div class="kbar"><span class="kdot"></span><span>${esc(kicker)}</span></div><div class="bwrap"><div class="hl">${esc(headline)}</div>${subline ? `<div class="sl">${esc(subline)}</div>` : ''}</div></div>`;
     }
-
-    canvasEl.innerHTML = `<div class="${cls}" style="${anchorStyle}">${inner}</div>`;
+    return `<div class="${cls}" data-select-tool="banner" style="${anchorStyle}" title="Click to edit Banner">${inner}</div>`;
   }
 
-  function wireBreakingNewsHandlers() {
-    const selHist = document.getElementById('selBnHistory');
-    const btnDel = document.getElementById('btnBnDelHist');
-    const selStyle = document.getElementById('selBnStyle');
-    const selIcon = document.getElementById('selBnIcon');
-    const wrapIcon = document.getElementById('wrapBnIcon');
-    const inKicker = document.getElementById('inBnKicker');
-    const inSub = document.getElementById('inBnSubline');
-    const inHead = document.getElementById('inBnHeadline');
-    const selDur = document.getElementById('selBnDuration');
-    const btnPreview = document.getElementById('btnBnPreview');
-    const btnShow = document.getElementById('btnBnShow');
-    const btnHide = document.getElementById('btnBnHide');
-    const btnQuickHide = document.getElementById('btnBnQuickHide');
+  function renderStageDropTargets(d) {
+    const tool = state.sceneTool;
+    const canPlacePip = tool === 'pip' && d.pip.enabled && !!d.pip.sourceStream;
+    const canPlaceBanner = tool === 'banner' && d.banner.enabled;
+    if (!canPlacePip && !canPlaceBanner) return '';
 
-    const activatePreview = () => {
-      state.bnPreview = true;
-      updateBreakingNewsPreview();
-    };
+    const exclude = canPlacePip ? 'pip' : 'banner';
+    const currentZone = canPlacePip ? d.pip.corner : d.banner.position;
+    const occ = getDraftOccupiedZones(exclude);
 
-    if (btnPreview) {
-      btnPreview.onclick = () => {
-        state.bnPreview = !state.bnPreview;
-        updateBreakingNewsPreview();
-      };
-    }
+    const slots = [
+      { id: 'top-left', label: 'Top-Left', style: 'left:32px;top:32px;' },
+      { id: 'top-center', label: 'Top-Center', style: 'left:50%;top:32px;transform:translateX(-50%);' },
+      { id: 'top-right', label: 'Top-Right', style: 'right:32px;top:32px;' },
+      { id: 'bottom-left', label: 'Bottom-Left', style: 'left:32px;bottom:32px;' },
+      { id: 'bottom-center', label: 'Bottom-Center', style: 'left:50%;bottom:32px;transform:translateX(-50%);' },
+      { id: 'bottom-right', label: 'Bottom-Right', style: 'right:32px;bottom:32px;' },
+    ];
+    const targetVerb = canPlacePip ? 'Move PiP here' : 'Move Banner here';
 
-    if (selHist) {
-      selHist.onchange = () => {
-        const val = selHist.value;
-        if (btnDel) btnDel.disabled = !val;
-        if (!val) return;
-        const hist = state.live?.breakingNews?.history || [];
-        const match = hist.find(h => (typeof h === 'string' ? h : h.headline) === val);
-        if (inHead) {
-          inHead.value = val;
-          state.bnDraft = val;
-        }
-        if (match && typeof match === 'object') {
-          if (selStyle && match.style) {
-            selStyle.value = match.style;
-            state.bnStyleDraft = match.style;
-            if (wrapIcon) wrapIcon.style.display = match.style === 'occasion' ? '' : 'none';
-          }
-          if (selIcon && match.icon) {
-            selIcon.value = match.icon;
-            state.bnIconDraft = match.icon;
-          }
-          if (inKicker) {
-            inKicker.value = match.kicker ?? (BN_DEFAULT_KICKERS[match.style || 'breaking'] || 'BREAKING NEWS');
-            state.bnKickerDraft = inKicker.value;
-          }
-          if (inSub) {
-            inSub.value = match.subline || '';
-            state.bnSublineDraft = inSub.value;
-          }
-        }
-        activatePreview();
-        if (inHead) inHead.focus();
-      };
-    }
-    if (selStyle) {
-      selStyle.onchange = () => {
-        const st = selStyle.value;
-        state.bnStyleDraft = st;
-        if (wrapIcon) wrapIcon.style.display = st === 'occasion' ? '' : 'none';
-        if (inKicker && isDefaultKicker(inKicker.value)) {
-          const ic = selIcon ? selIcon.value : (state.bnIconDraft || 'hibiscus');
-          inKicker.value = (st === 'occasion')
-            ? (BN_ICON_KICKERS[ic] || 'SNACK TIME')
-            : (BN_DEFAULT_KICKERS[st] || 'BREAKING NEWS');
-          state.bnKickerDraft = inKicker.value;
-        }
-        activatePreview();
-      };
-    }
-    if (selIcon) {
-      selIcon.onchange = () => {
-        const ic = selIcon.value;
-        state.bnIconDraft = ic;
-        if (inKicker && isDefaultKicker(inKicker.value)) {
-          inKicker.value = BN_ICON_KICKERS[ic] || 'SNACK TIME';
-          state.bnKickerDraft = inKicker.value;
-        }
-        activatePreview();
-      };
-    }
-    document.querySelectorAll('[data-bn-size]').forEach(btn => {
-      btn.onclick = () => {
-        state.bnSizeDraft = btn.dataset.bnSize;
-        syncBnSizeButtons(state.bnSizeDraft);
-        activatePreview();
-      };
-    });
-    document.querySelectorAll('[data-bn-zone]').forEach(btn => {
-      btn.onclick = () => {
-        if (btn.disabled) return;
-        const cam = activeCameraInfo();
-        const key = cam?.name || '__default__';
-        state.bnPosDraftByCam[key] = btn.dataset.bnZone;
-        syncBnZoneButtons(btn.dataset.bnZone);
-        activatePreview();
-      };
-    });
-    if (inKicker) {
-      inKicker.oninput = () => { state.bnKickerDraft = inKicker.value; activatePreview(); };
-      inKicker.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); submitBreakingNews(true); } };
-    }
-    if (inSub) {
-      inSub.oninput = () => { state.bnSublineDraft = inSub.value; activatePreview(); };
-      inSub.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); submitBreakingNews(true); } };
-    }
-    if (inHead) {
-      inHead.oninput = () => { state.bnDraft = inHead.value; activatePreview(); };
-      inHead.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); submitBreakingNews(true); } };
-    }
-    if (btnShow) btnShow.onclick = () => submitBreakingNews(true);
-    if (btnHide) btnHide.onclick = () => submitBreakingNews(false);
-    if (btnQuickHide) btnQuickHide.onclick = () => submitBreakingNews(false);
-    if (btnDel) {
-      btnDel.onclick = async () => {
-        const val = selHist ? selHist.value : '';
-        if (!val) return;
-        try {
-          const bn = await apiJson('/api/breaking-news', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ deleteHistory: val }),
-          });
-          if (state.live) state.live.breakingNews = bn;
-          if (selHist) selHist.value = '';
-          btnDel.disabled = true;
-          updateBreakingNewsDom(false);
-          showToast('Removed from history', true);
-        } catch (e) {
-          showToast(e.message || 'Failed to remove headline', false);
-        }
-      };
-    }
-    if (selDur) {
-      selDur.onchange = () => { state.bnDurationDraft = parseInt(selDur.value, 10) || 0; };
-    }
+    return slots.map(s => {
+      if (s.id === currentZone || occ[s.id]) return '';
+      return `<button type="button" class="stage-drop-slot" data-drop-zone="${s.id}" style="${s.style}" title="${targetVerb} (${s.label})">+ ${s.label}</button>`;
+    }).join('');
   }
 
-  async function submitBreakingNews(enable) {
-    const selStyle = document.getElementById('selBnStyle');
-    const selIcon = document.getElementById('selBnIcon');
-    const inKicker = document.getElementById('inBnKicker');
-    const inSub = document.getElementById('inBnSubline');
-    const inHead = document.getElementById('inBnHeadline');
-    const selDur = document.getElementById('selBnDuration');
+  function renderSceneStage() {
+    const stageEl = document.getElementById('previewStage');
+    const canvasEl = document.getElementById('sceneCanvas1080');
+    const editLayer = document.getElementById('sceneEditLayer');
+    if (!stageEl || !canvasEl || !editLayer) return;
 
-    const style = selStyle ? selStyle.value : (state.bnStyleDraft || 'breaking');
-    const icon = selIcon ? selIcon.value : (state.bnIconDraft || 'hibiscus');
-    const size = state.bnSizeDraft || state.live?.breakingNews?.size || 'normal';
-    const kicker = (inKicker ? inKicker.value : (state.bnKickerDraft ?? BN_DEFAULT_KICKERS[style])).trim();
-    const headline = (inHead ? inHead.value : (state.bnDraft || '')).trim();
-    const subline = (inSub ? inSub.value : (state.bnSublineDraft || '')).trim();
-    const durationMinutes = selDur ? (parseInt(selDur.value, 10) || 0) : 0;
-    const cam = activeCameraInfo();
-    const pos = getActiveBnPos();
+    updateSceneApplyBar();
+    updateInspectorDots();
 
-    if (enable && !headline) {
-      showToast('Enter or pick a headline first', false);
-      if (inHead) inHead.focus();
+    if (EMBED || state.sceneMode !== 'edit' || !state.sceneDraft) {
+      editLayer.style.display = 'none';
+      canvasEl.innerHTML = '';
       return;
     }
-    try {
-      const payload = enable
-        ? {
-            enabled: true,
-            style,
-            icon,
-            size,
-            kicker,
-            headline,
-            subline,
-            durationMinutes,
-            ...(cam?.name ? { cameraKey: cam.name, position: pos } : { defaultPosition: pos }),
-          }
-        : { enabled: false };
-      const bn = await apiJson('/api/breaking-news', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      if (state.live) state.live.breakingNews = bn;
-      state.bnDraft = bn.headline || '';
-      state.bnKickerDraft = bn.kicker || '';
-      state.bnSublineDraft = bn.subline || '';
-      state.bnStyleDraft = bn.style || 'breaking';
-      state.bnIconDraft = bn.icon || 'hibiscus';
-      state.bnSizeDraft = bn.size || 'normal';
-      delete state.bnPosDraftByCam[cam?.name || '__default__'];
-      state.bnPreview = false;
-      updateBreakingNewsDom(true);
-      updateBreakingNewsPreview();
-      setTimeout(fetchScreenFrame, 250);
-      showToast(enable ? 'Banner updated on stream' : 'Banner hidden', true);
-    } catch (e) {
-      showToast(e.message || 'Failed to update banner', false);
-    }
+
+    editLayer.style.display = 'block';
+    const stageW = stageEl.clientWidth || 640;
+    canvasEl.style.transform = `scale(${stageW / 1920})`;
+
+    const d = state.sceneDraft;
+    canvasEl.innerHTML =
+      renderStageDropTargets(d) +
+      renderHudStageCard(d.hud) +
+      renderPipStageCard(d.pip) +
+      renderBannerStageCard(d.banner, d.pip);
+
+    canvasEl.querySelectorAll('[data-select-tool]').forEach(el => {
+      el.onclick = (e) => {
+        e.stopPropagation();
+        selectSceneTool(el.dataset.selectTool, false);
+      };
+    });
+    canvasEl.querySelectorAll('[data-drop-zone]').forEach(btn => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        const z = btn.dataset.dropZone;
+        if (state.sceneTool === 'pip') {
+          d.pip.corner = z;
+        } else if (state.sceneTool === 'banner') {
+          d.banner.position = z;
+        }
+        markSceneDirty(true);
+      };
+    });
   }
 
-  function updateBreakingNewsDom(syncInput) {
-    const card = document.getElementById('bnCard');
-    if (!card) return;
-    const bn = state.live?.breakingNews;
-    if (!bn) return;
-
-    const badge = document.getElementById('bnBadge');
-    const btnShow = document.getElementById('btnBnShow');
-    const btnHide = document.getElementById('btnBnHide');
-    const btnQuickHide = document.getElementById('btnBnQuickHide');
-    const selHist = document.getElementById('selBnHistory');
-    const btnDel = document.getElementById('btnBnDelHist');
-    const selStyle = document.getElementById('selBnStyle');
-    const selIcon = document.getElementById('selBnIcon');
-    const wrapIcon = document.getElementById('wrapBnIcon');
-    const lblPos = document.getElementById('lblBnPosition');
-    const inKicker = document.getElementById('inBnKicker');
-    const inSub = document.getElementById('inBnSubline');
-    const inHead = document.getElementById('inBnHeadline');
-    const selDur = document.getElementById('selBnDuration');
-
-    const onAir = !!bn.enabled && !!(bn.headline || '').trim();
-    if (badge) {
-      badge.className = 'bn-badge' + (onAir ? ' live' : '');
-      let txt = onAir ? 'ON AIR' : 'OFF';
-      if (onAir && bn.remainingSeconds > 0) {
-        const mins = Math.ceil(bn.remainingSeconds / 60);
-        txt = `ON AIR · ${mins >= 60 ? `${Math.floor(mins / 60)}h ${mins % 60}m` : `${mins}m`} left`;
-      }
-      badge.textContent = txt;
-    }
-    if (btnShow) btnShow.textContent = onAir ? 'Update Banner' : 'Show on Stream';
-    if (btnHide) btnHide.style.display = onAir ? '' : 'none';
-    if (btnQuickHide) btnQuickHide.style.display = onAir ? '' : 'none';
-
+  function renderSceneInspector() {
+    const body = document.getElementById('sceneInspectorBody');
+    if (!body) return;
+    const d = ensureSceneDraft(false);
     const cam = activeCameraInfo();
-    if (lblPos) {
-      lblPos.textContent = cam?.title ? `Placement (${cam.title})` : 'Placement (Active Camera)';
-    }
-    syncBnZoneButtons(getActiveBnPos());
+    const camTitle = cam ? (cam.title || cam.name) : 'Active Camera';
+    updateInspectorDots();
 
-    if (selHist) {
-      const hist = bn.history || [];
-      const key = JSON.stringify(hist);
-      if (selHist.dataset.histKey !== key) {
-        const prevVal = selHist.value;
-        selHist.dataset.histKey = key;
-        selHist.innerHTML = `<option value="">— Previous headlines (${hist.length}) —</option>` +
-          hist.map(h => {
-            const hl = typeof h === 'string' ? h : (h.headline || '');
-            const kk = (typeof h === 'object' && h.kicker) ? h.kicker : '';
-            const label = kk && kk.toUpperCase() !== 'BREAKING NEWS' ? `[${kk}] ${hl}` : hl;
-            return `<option value="${esc(hl)}">${esc(label)}</option>`;
-          }).join('');
-        if (prevVal && hist.some(h => (typeof h === 'string' ? h : h.headline) === prevVal)) {
-          selHist.value = prevVal;
+    if (state.sceneTool === 'banner') {
+      const b = d.banner;
+      const bnLive = state.live?.breakingNews || {};
+      const hist = bnLive.history || [];
+      const occ = getDraftOccupiedZones('banner');
+      const topFullBlocked = !!occ['top-full'];
+      const botFullBlocked = !!occ['bottom-full'];
+      const isTopFull = b.position === 'top-full';
+      const isBotFull = b.position === 'bottom-full';
+      const styles = [
+        { id: 'breaking', label: 'Breaking' },
+        { id: 'occasion', label: 'Icon Card' },
+        { id: 'glass', label: 'Live Glass' },
+        { id: 'alert', label: 'Alert' },
+        { id: 'classic', label: 'Classic TV' },
+      ];
+      const iconList = [
+        { id: 'hibiscus', title: 'Hibiscus' },
+        { id: 'clover', title: 'Clover' },
+        { id: 'lettuce', title: 'Lettuce' },
+        { id: 'cactus', title: 'Cactus' },
+        { id: 'tortoise', title: 'Tortoise' },
+        { id: 'strawberry', title: 'Strawberry' },
+        { id: 'sun', title: 'Basking Sun' },
+        { id: 'bath', title: 'Bath / Soak' },
+        { id: 'moon', title: 'Nap / Moon' },
+      ];
+
+      body.innerHTML = `
+        <div class="insp-row-between">
+          <label class="toggle-row" style="margin:0;flex:1;">
+            <span style="font-size:14px;font-weight:600;">Show Banner</span>
+            <span class="toggle"><input type="checkbox" id="chkSceneBnOn" ${b.enabled ? 'checked' : ''}><span class="toggle-slider"></span></span>
+          </label>
+          <select id="selSceneBnDur" class="insp-mini-select" aria-label="Auto-hide duration" title="Auto-hide timer">
+            <option value="0" ${b.durationMinutes === 0 ? 'selected' : ''}>Stay on</option>
+            <option value="15" ${b.durationMinutes === 15 ? 'selected' : ''}>15 min</option>
+            <option value="30" ${b.durationMinutes === 30 ? 'selected' : ''}>30 min</option>
+            <option value="60" ${b.durationMinutes === 60 ? 'selected' : ''}>1 hour</option>
+            <option value="120" ${b.durationMinutes === 120 ? 'selected' : ''}>2 hours</option>
+          </select>
+        </div>
+
+        <div class="insp-section">
+          <div class="insp-label">Style</div>
+          <div class="chip-strip">
+            ${styles.map(s => `<button type="button" class="chip-btn${b.style === s.id ? ' active' : ''}" data-bn-style="${s.id}">${s.label}</button>`).join('')}
+          </div>
+        </div>
+
+        ${b.style === 'occasion' ? `
+          <div class="insp-section">
+            <div class="insp-label">Icon</div>
+            <div class="icon-picker-strip">
+              ${iconList.map(ic => {
+                const def = OCCASION_ICONS[ic.id];
+                return `<button type="button" class="icon-pick-btn${b.icon === ic.id ? ' active' : ''}" data-bn-icon="${ic.id}" title="${ic.title}" style="${b.icon === ic.id ? `border-color:${def.color};background:${def.bg};` : ''}">${def.svg}</button>`;
+              }).join('')}
+            </div>
+          </div>
+        ` : ''}
+
+        <div class="insp-section">
+          <div class="insp-label-row">
+            <span class="insp-label">Message</span>
+            ${hist.length ? `
+              <div class="insp-hist-wrap">
+                <select id="selSceneBnHist" class="insp-mini-select" aria-label="Previous headlines">
+                  <option value="">↺ History (${hist.length})</option>
+                  ${hist.map(h => {
+                    const hl = typeof h === 'string' ? h : (h.headline || '');
+                    const kk = (typeof h === 'object' && h.kicker) ? h.kicker : '';
+                    const lbl = kk && kk.toUpperCase() !== 'BREAKING NEWS' ? `[${kk}] ${hl}` : hl;
+                    return `<option value="${esc(hl)}">${esc(lbl)}</option>`;
+                  }).join('')}
+                </select>
+                <button type="button" class="btn btn-ghost btn-small" id="btnSceneBnDelHist" title="Remove selected headline" disabled>×</button>
+              </div>
+            ` : ''}
+          </div>
+          <input id="inSceneBnHeadline" type="text" value="${esc(b.headline)}" placeholder="Headline text…" autocomplete="off">
+          <div class="insp-2col">
+            <input id="inSceneBnKicker" type="text" value="${esc(b.kicker)}" placeholder="Tag / Kicker" autocomplete="off">
+            <input id="inSceneBnSubline" type="text" value="${esc(b.subline)}" placeholder="Optional subline…" autocomplete="off">
+          </div>
+        </div>
+
+        <div class="insp-section">
+          <div class="insp-label-row">
+            <span class="insp-label">Size &amp; Width</span>
+            <span class="insp-pos-tag">${esc(prettyZoneName(b.position))}</span>
+          </div>
+          <div class="chip-strip">
+            <button type="button" class="chip-btn${!isTopFull && !isBotFull && b.size === 'small' ? ' active' : ''}" data-bn-size="small" title="420px card">S</button>
+            <button type="button" class="chip-btn${!isTopFull && !isBotFull && b.size === 'normal' ? ' active' : ''}" data-bn-size="normal" title="545px (matches HUD)">M</button>
+            <button type="button" class="chip-btn${!isTopFull && !isBotFull && b.size === 'large' ? ' active' : ''}" data-bn-size="large" title="760px wide card">L</button>
+            <button type="button" class="chip-btn${isTopFull ? ' active' : ''}${topFullBlocked ? ' occupied' : ''}" data-bn-bar="top-full" ${topFullBlocked ? `disabled title="Occupied by ${esc(occ['top-full'].name)}"` : 'title="Top Full-Width bar"'}>Top Bar</button>
+            <button type="button" class="chip-btn${isBotFull ? ' active' : ''}${botFullBlocked ? ' occupied' : ''}" data-bn-bar="bottom-full" ${botFullBlocked ? `disabled title="Occupied by ${esc(occ['bottom-full'].name)}"` : 'title="Bottom Full-Width bar"'}>Bottom Bar</button>
+          </div>
+          <div class="insp-hint">${b.enabled ? 'Click any open corner on the preview to reposition.' : 'Turn Show Banner on to place and preview it live.'}</div>
+        </div>
+      `;
+
+      document.getElementById('chkSceneBnOn').onchange = (e) => {
+        b.enabled = e.target.checked;
+        if (b.enabled) {
+          const curOcc = getDraftOccupiedZones('banner');
+          if (curOcc[b.position]) b.position = firstFreeCorner(curOcc, 'bottom-right');
         }
-        if (btnDel) btnDel.disabled = !selHist.value;
+        markSceneDirty(true);
+      };
+      document.getElementById('selSceneBnDur').onchange = (e) => {
+        b.durationMinutes = parseInt(e.target.value, 10) || 0;
+        markSceneDirty(false);
+      };
+      body.querySelectorAll('[data-bn-style]').forEach(btn => {
+        btn.onclick = () => {
+          b.style = btn.dataset.bnStyle;
+          if (!b.enabled) {
+            b.enabled = true;
+            const curOcc = getDraftOccupiedZones('banner');
+            if (curOcc[b.position]) b.position = firstFreeCorner(curOcc, 'bottom-right');
+          }
+          if (isDefaultKicker(b.kicker)) {
+            b.kicker = (b.style === 'occasion')
+              ? (BN_ICON_KICKERS[b.icon] || 'SNACK TIME')
+              : (BN_DEFAULT_KICKERS[b.style] || 'BREAKING NEWS');
+          }
+          markSceneDirty(true);
+        };
+      });
+      body.querySelectorAll('[data-bn-icon]').forEach(btn => {
+        btn.onclick = () => {
+          b.icon = btn.dataset.bnIcon;
+          if (!b.enabled) b.enabled = true;
+          if (isDefaultKicker(b.kicker)) {
+            b.kicker = BN_ICON_KICKERS[b.icon] || 'SNACK TIME';
+          }
+          markSceneDirty(true);
+        };
+      });
+      body.querySelectorAll('[data-bn-size]').forEach(btn => {
+        btn.onclick = () => {
+          b.size = btn.dataset.bnSize;
+          if (b.position === 'top-full' || b.position === 'bottom-full') {
+            b.position = firstFreeCorner(getDraftOccupiedZones('banner'), 'bottom-right');
+          }
+          if (!b.enabled) b.enabled = true;
+          markSceneDirty(true);
+        };
+      });
+      body.querySelectorAll('[data-bn-bar]').forEach(btn => {
+        btn.onclick = () => {
+          if (btn.disabled) return;
+          b.position = btn.dataset.bnBar;
+          if (!b.enabled) b.enabled = true;
+          markSceneDirty(true);
+        };
+      });
+      const inH = document.getElementById('inSceneBnHeadline');
+      const inK = document.getElementById('inSceneBnKicker');
+      const inS = document.getElementById('inSceneBnSubline');
+      if (inH) {
+        inH.oninput = () => {
+          b.headline = inH.value;
+          if (!b.enabled && b.headline.trim().length > 0) {
+            b.enabled = true;
+            const curOcc = getDraftOccupiedZones('banner');
+            if (curOcc[b.position]) b.position = firstFreeCorner(curOcc, 'bottom-right');
+            const chk = document.getElementById('chkSceneBnOn');
+            if (chk) chk.checked = true;
+          }
+          markSceneDirty(false);
+        };
+        inH.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); applySceneLive(); } };
       }
+      if (inK) inK.oninput = () => { b.kicker = inK.value; markSceneDirty(false); };
+      if (inS) inS.oninput = () => { b.subline = inS.value; markSceneDirty(false); };
+
+      const selHist = document.getElementById('selSceneBnHist');
+      const btnDelHist = document.getElementById('btnSceneBnDelHist');
+      if (selHist) {
+        selHist.onchange = () => {
+          const val = selHist.value;
+          if (btnDelHist) btnDelHist.disabled = !val;
+          if (!val) return;
+          const match = hist.find(h => (typeof h === 'string' ? h : h.headline) === val);
+          b.headline = val;
+          b.enabled = true;
+          if (match && typeof match === 'object') {
+            if (match.style) b.style = match.style;
+            if (match.icon) b.icon = match.icon;
+            if (match.kicker !== undefined) b.kicker = match.kicker;
+            b.subline = match.subline || '';
+          }
+          const curOcc = getDraftOccupiedZones('banner');
+          if (curOcc[b.position]) b.position = firstFreeCorner(curOcc, 'bottom-right');
+          markSceneDirty(true);
+        };
+      }
+      if (btnDelHist) {
+        btnDelHist.onclick = async () => {
+          const val = selHist ? selHist.value : '';
+          if (!val) return;
+          try {
+            const bn = await apiJson('/api/breaking-news', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ deleteHistory: val }),
+            });
+            if (state.live) state.live.breakingNews = bn;
+            renderSceneInspector();
+            showToast('Removed from history', true);
+          } catch (e) {
+            showToast(e.message || 'Failed to remove headline', false);
+          }
+        };
+      }
+      return;
     }
 
-    const shouldSync = syncInput || !state.bnInitialized;
-    if (shouldSync) state.bnInitialized = true;
-    if (selStyle && shouldSync && document.activeElement !== selStyle) {
-      selStyle.value = state.bnStyleDraft || bn.style || 'breaking';
+    if (state.sceneTool === 'pip') {
+      const p = d.pip;
+      const streams = state.live?.allStreams || [];
+      const isDirectUrl = /^rtsps?:\/\//i.test(p.sourceStream || '');
+      const presets = [
+        { v: 20, label: 'S 20%' },
+        { v: 28, label: 'M 28%' },
+        { v: 36, label: 'L 36%' },
+        { v: 48, label: 'XL 48%' },
+      ];
+      body.innerHTML = `
+        <div class="insp-row-between">
+          <label class="toggle-row" style="margin:0;flex:1;">
+            <span style="font-size:14px;font-weight:600;">PiP on ${esc(camTitle)}</span>
+            <span class="toggle"><input type="checkbox" id="chkScenePipOn" ${p.enabled ? 'checked' : ''}><span class="toggle-slider"></span></span>
+          </label>
+          <span class="insp-pos-tag">${esc(prettyZoneName(p.corner))}</span>
+        </div>
+
+        <div class="insp-section">
+          <div class="insp-label">Second Camera Source</div>
+          <select id="selScenePipSrc">
+            <option value="">— Custom RTSP URL below —</option>
+            ${streams.map(s => {
+              const lbl = `${s.title || s.name}${s.detail ? ' · ' + s.detail : ''}`;
+              return `<option value="${esc(s.name)}" ${!isDirectUrl && p.sourceStream === s.name ? 'selected' : ''}>${esc(lbl)}</option>`;
+            }).join('')}
+          </select>
+          <input id="inScenePipUrl" type="text" value="${isDirectUrl ? esc(p.sourceStream) : ''}" placeholder="rtsp://192.168.1.12:8554/thermal_camera" autocomplete="off" spellcheck="false">
+        </div>
+
+        <div class="insp-section">
+          <div class="insp-label-row">
+            <span class="insp-label">PiP Width</span>
+            <span class="insp-pos-tag" id="valScenePipSize">${p.sizePercent}%</span>
+          </div>
+          <div class="chip-strip">
+            ${presets.map(pr => `<button type="button" class="chip-btn${p.sizePercent === pr.v ? ' active' : ''}" data-pip-sz="${pr.v}">${pr.label}</button>`).join('')}
+          </div>
+          <input type="range" id="rngScenePipSize" min="12" max="60" value="${p.sizePercent}" style="width:100%;margin-top:4px;">
+        </div>
+
+        <div class="insp-section">
+          <div class="insp-label">Header Label (optional)</div>
+          <input id="inScenePipLbl" type="text" value="${esc(p.label)}" placeholder="Blank for borderless PiP" autocomplete="off">
+          <div class="insp-hint">${p.enabled && p.sourceStream ? 'Click any open corner on the preview to move PiP.' : 'Enable PiP and pick a source to position it on the preview.'}</div>
+        </div>
+      `;
+
+      document.getElementById('chkScenePipOn').onchange = (e) => {
+        p.enabled = e.target.checked;
+        if (p.enabled) {
+          const curOcc = getDraftOccupiedZones('pip');
+          if (curOcc[p.corner]) p.corner = firstFreeCorner(curOcc, 'bottom-left');
+        }
+        markSceneDirty(true);
+        if (p.enabled && p.sourceStream) fetchRawFrames();
+      };
+      const selSrc = document.getElementById('selScenePipSrc');
+      const inUrl = document.getElementById('inScenePipUrl');
+      selSrc.onchange = () => {
+        if (selSrc.value) {
+          inUrl.value = '';
+          p.sourceStream = selSrc.value;
+          p.enabled = true;
+          const curOcc = getDraftOccupiedZones('pip');
+          if (curOcc[p.corner]) p.corner = firstFreeCorner(curOcc, 'bottom-left');
+          state.rawPipSrc = '';
+          markSceneDirty(true);
+          fetchRawFrames();
+        }
+      };
+      inUrl.oninput = () => {
+        const v = inUrl.value.trim();
+        if (v) {
+          selSrc.value = '';
+          p.sourceStream = v;
+          p.enabled = true;
+          const chk = document.getElementById('chkScenePipOn');
+          if (chk) chk.checked = true;
+        } else {
+          p.sourceStream = selSrc.value;
+        }
+        state.rawPipSrc = '';
+        markSceneDirty(false);
+        fetchRawFrames();
+      };
+      const rng = document.getElementById('rngScenePipSize');
+      const valEl = document.getElementById('valScenePipSize');
+      rng.oninput = () => {
+        p.sizePercent = parseInt(rng.value, 10) || 24;
+        if (valEl) valEl.textContent = `${p.sizePercent}%`;
+        body.querySelectorAll('[data-pip-sz]').forEach(b => b.classList.toggle('active', parseInt(b.dataset.pipSz, 10) === p.sizePercent));
+        markSceneDirty(false);
+      };
+      body.querySelectorAll('[data-pip-sz]').forEach(btn => {
+        btn.onclick = () => {
+          p.sizePercent = parseInt(btn.dataset.pipSz, 10) || 24;
+          rng.value = String(p.sizePercent);
+          if (valEl) valEl.textContent = `${p.sizePercent}%`;
+          body.querySelectorAll('[data-pip-sz]').forEach(b => b.classList.toggle('active', b === btn));
+          markSceneDirty(false);
+        };
+      });
+      document.getElementById('inScenePipLbl').oninput = (e) => {
+        p.label = e.target.value;
+        markSceneDirty(false);
+      };
+      return;
     }
-    if (selIcon && shouldSync && document.activeElement !== selIcon) {
-      selIcon.value = state.bnIconDraft || bn.icon || 'hibiscus';
+
+    // HUD & Rules tab
+    const h = d.hud;
+    const rows = [
+      { key: 'showEnvironmentalOverlay', title: 'Habitat HUD', sub: 'Top-Left climate & thermostat card' },
+      { key: 'showTimeOverlay', title: 'Clock', sub: 'Current time inside the HUD' },
+      { key: 'showTortoiseTag', title: 'Tortoise Temp Tag', sub: 'Shell temperature callout on Pickle' },
+      { key: 'showTortoiseBox', title: 'Tortoise Bounding Box', sub: 'Subtle corner brackets around Pickle' },
+      { key: 'avoidTortoiseOverlays', title: 'Auto-Move Overlays', sub: 'Temporarily shift PiP & Banner to an empty corner away from Pickle, then return' },
+    ];
+    body.innerHTML = `
+      <div class="insp-toggle-list">
+        ${rows.map(r => `
+          <label class="toggle-row insp-toggle-item">
+            <span>
+              <span style="font-size:13px;font-weight:600;display:block;">${r.title}</span>
+              <span style="font-size:11px;color:var(--muted);">${r.sub}</span>
+            </span>
+            <span class="toggle"><input type="checkbox" data-hud-key="${r.key}" ${h[r.key] ? 'checked' : ''}><span class="toggle-slider"></span></span>
+          </label>
+        `).join('')}
+      </div>
+    `;
+    body.querySelectorAll('[data-hud-key]').forEach(inp => {
+      inp.onchange = () => {
+        h[inp.dataset.hudKey] = inp.checked;
+        markSceneDirty(false);
+      };
+    });
+  }
+
+  async function applySceneLive() {
+    if (!state.sceneDraft || state.sceneApplying) return;
+    const d = state.sceneDraft;
+    const cam = activeCameraInfo();
+    const camKey = cam?.name || state.sceneDraftCam;
+
+    if (d.banner.enabled && !d.banner.headline.trim()) {
+      selectSceneTool('banner', true);
+      showToast('Enter a banner headline before applying', false);
+      const inH = document.getElementById('inSceneBnHeadline');
+      if (inH) inH.focus();
+      return;
     }
-    if (wrapIcon && selStyle) {
-      wrapIcon.style.display = selStyle.value === 'occasion' ? '' : 'none';
-    }
-    if (shouldSync) {
-      const sz = state.bnSizeDraft || bn.size || 'normal';
-      state.bnSizeDraft = sz;
-      syncBnSizeButtons(sz);
-    }
-    if (inKicker && shouldSync && document.activeElement !== inKicker) {
-      const k = (state.bnKickerDraft !== undefined) ? state.bnKickerDraft : (bn.kicker || BN_DEFAULT_KICKERS[bn.style || 'breaking'] || 'BREAKING NEWS');
-      inKicker.value = k;
-    }
-    if (inSub && shouldSync && document.activeElement !== inSub) {
-      inSub.value = (state.bnSublineDraft !== undefined) ? state.bnSublineDraft : (bn.subline || '');
-    }
-    if (inHead && shouldSync && document.activeElement !== inHead) {
-      if (state.bnDraft !== undefined && state.bnDraft !== null && state.bnDraft !== '') {
-        inHead.value = state.bnDraft;
-      } else if (bn.headline) {
-        inHead.value = bn.headline;
+
+    state.sceneApplying = true;
+    updateSceneApplyBar();
+    try {
+      // 1. Save HUD / Overlay toggles first (e.g. if HUD was turned off to free Top-Left)
+      await apiJson('/api/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ overlays: d.hud }),
+      });
+
+      const pipPayload = camKey ? {
+        cameraKey: camKey,
+        enabled: !!d.pip.enabled,
+        sourceStream: d.pip.sourceStream || '',
+        corner: d.pip.corner || 'top-right',
+        sizePercent: d.pip.sizePercent || 24,
+        label: d.pip.label || '',
+      } : null;
+
+      const bnPayload = d.banner.enabled ? {
+        enabled: true,
+        style: d.banner.style,
+        icon: d.banner.icon,
+        size: d.banner.size,
+        kicker: (d.banner.kicker || '').trim(),
+        headline: (d.banner.headline || '').trim(),
+        subline: (d.banner.subline || '').trim(),
+        durationMinutes: d.banner.durationMinutes || 0,
+        ...(camKey ? { cameraKey: camKey, position: d.banner.position } : { defaultPosition: d.banner.position }),
+      } : { enabled: false };
+
+      // 2. Smart swap order: if new PiP conflicts with old live Banner, vacate/move Banner first
+      const liveBnOn = !!state.live?.breakingNews?.enabled;
+      const liveBnPos = getSavedBnPos(camKey);
+      const livePipOn = !!(cam && cam.pipEnabled);
+      const livePipPos = cam?.pipCorner || '';
+      const newPipBlocksOldBn = pipPayload && pipPayload.enabled && pipPayload.sourceStream && liveBnOn && overlayZonesConflict(pipPayload.corner, liveBnPos);
+      const newBnBlocksOldPip = bnPayload.enabled && livePipOn && overlayZonesConflict(d.banner.position, livePipPos);
+
+      if (newPipBlocksOldBn && newBnBlocksOldPip) {
+        // Direct A <-> B swap: temporarily hide banner, move PiP, then re-enable banner
+        await apiJson('/api/breaking-news', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: false }) });
+        if (pipPayload) await apiJson('/api/pip', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(pipPayload) });
+        await apiJson('/api/breaking-news', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(bnPayload) });
+      } else if (newPipBlocksOldBn) {
+        await apiJson('/api/breaking-news', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(bnPayload) });
+        if (pipPayload) await apiJson('/api/pip', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(pipPayload) });
+      } else {
+        if (pipPayload) await apiJson('/api/pip', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(pipPayload) });
+        await apiJson('/api/breaking-news', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(bnPayload) });
       }
+
+      state.sceneDirty = false;
+      await loadState();
+      ensureSceneDraft(true);
+      setSceneMode('live');
+      renderSceneInspector();
+      setTimeout(fetchScreenFrame, 250);
+      showToast('Scene updated live', true);
+    } catch (e) {
+      showToast(e.message || 'Failed to apply scene', false);
+    } finally {
+      state.sceneApplying = false;
+      updateSceneApplyBar();
     }
-    if (selDur && shouldSync && document.activeElement !== selDur) {
-      const dVal = String(bn.durationMinutes || 0);
-      if ([...selDur.options].some(o => o.value === dVal)) {
-        selDur.value = dVal;
-      }
-    }
-    if (state.bnPreview) updateBreakingNewsPreview();
   }
 
   function updateCameraListDom() {
     const listEl = document.getElementById('cameraList');
     if (!listEl) return;
     if (!state.live) {
-      listEl.innerHTML = '<div class="loading-msg">Loading cameras…</div>';
+      listEl.innerHTML = '<div class="loading-msg" style="padding:4px 8px;">Loading cameras…</div>';
       return;
     }
     const cams = state.live.cameras || [];
     const activeIdx = state.live.activeIndex;
     if (!cams.length) {
-      listEl.innerHTML = '<div class="loading-msg">No cameras enabled yet. Open Settings → Cameras to enable go2rtc streams.</div>';
+      listEl.innerHTML = '<div class="loading-msg" style="padding:4px 8px;">No cameras enabled.</div>';
       return;
     }
+
+    if (EMBED) {
+      listEl.innerHTML = cams.map(c => {
+        const isPending = state.pendingCamIndex !== null && state.pendingCamIndex === c.index;
+        const isActive = state.pendingCamIndex === null && c.index === activeIdx;
+        const cls = isActive ? ' active' : (isPending ? ' selected' : '');
+        const statusHtml = isPending ? '<span class="cam-state">Switching…</span>' : (isActive ? '<span class="live-dot">On air</span>' : '');
+        return `
+          <div class="camera-row${cls}" data-idx="${c.index}" role="button" tabindex="0">
+            <div class="cam-icon-box">${ICONS.video}</div>
+            <div class="cam-info">
+              <span class="camera-name">${esc(c.title || c.name)}</span>
+              <div class="cam-sub">${statusHtml}${c.detail ? `<span>${esc(c.detail)}</span>` : ''}</div>
+            </div>
+          </div>
+        `;
+      }).join('');
+      listEl.querySelectorAll('.camera-row').forEach(row => {
+        const idx = parseInt(row.dataset.idx, 10);
+        row.addEventListener('click', () => selectCamera(idx));
+      });
+      return;
+    }
+
     listEl.innerHTML = cams.map(c => {
       const isPending = state.pendingCamIndex !== null && state.pendingCamIndex === c.index;
       const isActive = state.pendingCamIndex === null && c.index === activeIdx;
       const cls = isActive ? ' active' : (isPending ? ' selected' : '');
-      const statusHtml = isPending
-        ? '<span class="cam-state">Switching…</span>'
-        : (isActive ? '<span class="live-dot">On air</span>' : '');
-      const maskPill = c.maskEnabled ? `<span>· ${esc(c.maskSummary || 'Mask On')}</span>` : '';
-      const pipPill = c.pipEnabled ? `<span style="color:var(--accent);">· PiP: ${esc(c.pipSummary || 'On')}</span>` : '';
       return `
-        <div class="camera-row${cls}" data-idx="${c.index}" role="button" tabindex="0">
-          <div class="cam-icon-box">${ICONS.video}</div>
-          <div class="cam-info">
-            <span class="camera-name">${esc(c.title || c.name)}</span>
-            <div class="cam-sub">
-              ${statusHtml}
-              ${c.detail ? `<span>${esc(c.detail)}</span>` : ''}
-              ${pipPill}
-              ${maskPill}
-            </div>
-          </div>
-          <div class="cam-actions">
-            <button type="button" class="btn btn-ghost btn-icon${c.pipEnabled ? ' btn-primary' : ''}" data-pip-key="${esc(c.name)}" data-pip-idx="${c.index}" data-pip-title="${esc(c.title || c.name)}" title="Picture-in-Picture">${ICONS.pip}</button>
-            <button type="button" class="btn btn-ghost btn-icon" data-mask-key="${esc(c.name)}" data-mask-idx="${c.index}" data-mask-title="${esc(c.title || c.name)}" title="Privacy Mask">${ICONS.mask}</button>
-          </div>
-        </div>
+        <button type="button" class="cam-pill${cls}" data-idx="${c.index}" title="${esc(c.detail || c.name)}">
+          <span class="cam-pill-dot${isActive ? ' on' : ''}"></span>
+          <span>${esc(c.title || c.name)}</span>
+          ${c.pipEnabled ? '<span class="cam-pill-tag">PiP</span>' : ''}
+        </button>
       `;
     }).join('');
 
-    listEl.querySelectorAll('.camera-row').forEach(row => {
-      const idx = parseInt(row.dataset.idx, 10);
-      row.addEventListener('click', () => selectCamera(idx));
-      row.addEventListener('keydown', e => {
-        if (e.target === row && (e.key === 'Enter' || e.key === ' ')) {
-          e.preventDefault();
-          selectCamera(idx);
-        }
-      });
-    });
-    listEl.querySelectorAll('[data-pip-key]').forEach(btn => {
-      btn.addEventListener('click', e => {
-        e.stopPropagation();
-        openPipModal(btn.dataset.pipKey, btn.dataset.pipTitle, parseInt(btn.dataset.pipIdx, 10));
-      });
-    });
-    listEl.querySelectorAll('[data-mask-key]').forEach(btn => {
-      btn.addEventListener('click', e => {
-        e.stopPropagation();
-        openMaskModal(btn.dataset.maskKey, btn.dataset.maskTitle, parseInt(btn.dataset.maskIdx, 10));
-      });
+    listEl.querySelectorAll('.cam-pill').forEach(btn => {
+      btn.onclick = () => selectCamera(parseInt(btn.dataset.idx, 10));
     });
   }
 
@@ -1183,18 +1542,19 @@
     const waitTxt = document.getElementById('previewWaitingText');
     if (waitTxt) waitTxt.textContent = camName ? `Waiting for video from ${camName}…` : 'Waiting for video…';
 
-    imgEl.style.display = state.screenLoaded ? 'block' : 'none';
-    waitEl.style.display = state.screenLoaded ? 'none' : 'flex';
+    const hasImg = (state.sceneMode === 'edit' && !!state.rawFrameUrl) || state.screenLoaded;
+    imgEl.style.display = hasImg ? 'block' : 'none';
+    waitEl.style.display = hasImg ? 'none' : 'flex';
 
     const ageSec = state.lastScreenAt ? (Date.now() - state.lastScreenAt) / 1000 : 0;
-    const noSignal = state.screenLoaded && ageSec > 10;
+    const noSignal = state.sceneMode === 'live' && state.screenLoaded && ageSec > 10;
     imgEl.classList.toggle('snap-dim', noSignal);
     if (noSigEl) {
       noSigEl.style.display = noSignal ? 'flex' : 'none';
       if (noSignal) noSigEl.textContent = `No signal — last frame ${fmtDuration(ageSec)} ago`;
     }
     if (ageEl) {
-      const showAge = state.screenLoaded && !noSignal && ageSec > 6;
+      const showAge = state.sceneMode === 'live' && state.screenLoaded && !noSignal && ageSec > 6;
       ageEl.style.display = showAge ? 'block' : 'none';
       if (showAge) ageEl.textContent = `updated ${fmtDuration(ageSec)} ago`;
     }
@@ -1203,15 +1563,22 @@
   async function selectCamera(index) {
     if (state.live && state.live.activeIndex === index && state.pendingCamIndex === null) return;
     state.pendingCamIndex = index;
+    state.sceneDirty = false;
+    state.sceneDraft = null;
     updateCameraListDom();
-    updateBreakingNewsDom(false);
+    ensureSceneDraft(true);
+    renderSceneInspector();
+    renderSceneStage();
     try {
       await apiJson('/api/camera', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ index }),
       });
-      setTimeout(loadState, 250);
+      setTimeout(() => {
+        loadState();
+        if (state.sceneMode === 'edit') fetchRawFrames();
+      }, 250);
     } catch (e) {
       state.pendingCamIndex = null;
       updateCameraListDom();
@@ -1219,10 +1586,61 @@
     }
   }
 
-  // ── Screen.jpg 3fps preloader ──────────────────────────────────────────────
+  // ── Clean raw camera snapshot fetcher for Edit Scene mode ──────────────────
+  async function fetchRawFrames() {
+    if (state.hidden || state.tab !== 'cameras' || state.sceneMode !== 'edit') return;
+    const cam = activeCameraInfo();
+    const mainSrc = cam?.streamName || cam?.name || '';
+    if (mainSrc && !state.rawFrameFetching) {
+      state.rawFrameFetching = true;
+      try {
+        const r = await apiFetch(`/api/raw-frame.jpg?src=${encodeURIComponent(mainSrc)}&t=${Date.now()}`, { cache: 'no-store' });
+        if (r.status === 200) {
+          const blob = await r.blob();
+          const url = URL.createObjectURL(blob);
+          const prev = state.rawFrameUrl;
+          state.rawFrameUrl = url;
+          state.rawFrameSrc = mainSrc;
+          updateStageBackgroundImg();
+          updatePreviewOverlayDom();
+          if (prev) setTimeout(() => URL.revokeObjectURL(prev), 600);
+        }
+      } catch (_) {
+      } finally {
+        state.rawFrameFetching = false;
+      }
+    }
+    const pipSrc = (state.sceneDraft?.pip?.enabled && state.sceneDraft?.pip?.sourceStream) ? state.sceneDraft.pip.sourceStream : '';
+    if (pipSrc && !state.rawPipFetching) {
+      state.rawPipFetching = true;
+      try {
+        const r = await apiFetch(`/api/raw-frame.jpg?src=${encodeURIComponent(pipSrc)}&t=${Date.now()}`, { cache: 'no-store' });
+        if (r.status === 200) {
+          const blob = await r.blob();
+          const url = URL.createObjectURL(blob);
+          const prev = state.rawPipUrl;
+          state.rawPipUrl = url;
+          state.rawPipSrc = pipSrc;
+          const pipImg = document.querySelector('#sceneCanvas1080 .stage-pip-img');
+          if (pipImg) pipImg.src = url;
+          else renderSceneStage();
+          if (prev) setTimeout(() => URL.revokeObjectURL(prev), 600);
+        }
+      } catch (_) {
+      } finally {
+        state.rawPipFetching = false;
+      }
+    }
+  }
+
+  // ── Screen.jpg preloader ───────────────────────────────────────────────────
   async function fetchScreenFrame() {
     if (state.hidden || state.screenFetching) return;
-    const needPreview = state.tab === 'cameras' || !!state.maskModal || !!state.pipModal;
+    if (state.tab === 'cameras' && state.sceneMode === 'edit' && !state.maskModal) {
+      fetchRawFrames();
+      return;
+    }
+    const needPreview = state.tab === 'cameras' || !!state.maskModal;
     if (!needPreview) return;
     state.screenFetching = true;
     try {
@@ -1234,12 +1652,12 @@
         state.lastScreenUrl = url;
         state.screenLoaded = true;
         state.lastScreenAt = Date.now();
-        const imgEl = document.getElementById('previewImg');
-        if (imgEl) imgEl.src = url;
+        if (state.sceneMode === 'live' || EMBED) {
+          const imgEl = document.getElementById('previewImg');
+          if (imgEl) imgEl.src = url;
+        }
         const maskImg = document.getElementById('maskPreviewImg');
         if (maskImg) maskImg.src = url;
-        const pipImg = document.getElementById('pipPreviewImg');
-        if (pipImg) pipImg.src = url;
         if (prevUrl) setTimeout(() => URL.revokeObjectURL(prevUrl), 500);
         updatePreviewOverlayDom();
       }
@@ -1484,301 +1902,18 @@
     stage.addEventListener('pointercancel', endDrag);
   }
 
-  // ── Per-Camera Picture-in-Picture Modal ────────────────────────────────────
+  // ── Jump straight into the unified Scene Composer with PiP selected ────────
   async function openPipModal(cameraKey, title, camIndex) {
+    state.sceneTool = 'pip';
+    state.sceneMode = 'edit';
+    if (state.tab !== 'cameras') {
+      switchTab('cameras');
+    }
     if (typeof camIndex === 'number' && !isNaN(camIndex) && camIndex >= 0) {
       await selectCamera(camIndex);
     }
-    try {
-      const data = await apiJson(`/api/pip?camera=${encodeURIComponent(cameraKey)}`);
-      state.pipModal = {
-        cameraKey,
-        title: title || cameraKey,
-        enabled: !!data.enabled,
-        sourceStream: data.sourceStream || '',
-        corner: data.corner || 'top-right',
-        sizePercent: Number(data.sizePercent || 24),
-        label: data.label || '',
-        allStreams: data.allStreams || [],
-      };
-      renderPipModal();
-      fetchScreenFrame();
-    } catch (e) {
-      showToast(e.message || 'Failed to load PiP config', false);
-    }
-  }
-
-  function closePipModal() {
-    state.pipModal = null;
-    state._updatePipPreview = null;
-    elModalRoot.innerHTML = '';
-  }
-
-  function renderPipModal() {
-    const p = state.pipModal;
-    if (!p) { elModalRoot.innerHTML = ''; return; }
-    const streams = p.allStreams || [];
-    const isDirectUrl = /^rtsps?:\/\//i.test(p.sourceStream || '');
-    const gridCells = [
-      { id: 'top-left', label: 'TL', title: 'Top Left' },
-      { id: 'top-center', label: 'TC', title: 'Top Center' },
-      { id: 'top-right', label: 'TR', title: 'Top Right' },
-      { id: 'mid-left', label: 'ML', title: 'Middle Left' },
-      null,
-      { id: 'mid-right', label: 'MR', title: 'Middle Right' },
-      { id: 'bottom-left', label: 'BL', title: 'Bottom Left' },
-      { id: 'bottom-center', label: 'BC', title: 'Bottom Center' },
-      { id: 'bottom-right', label: 'BR', title: 'Bottom Right' },
-    ];
-
-    const sizePresets = [
-      { label: 'S · 18%', val: 18 },
-      { label: 'M · 24%', val: 24 },
-      { label: 'L · 34%', val: 34 },
-      { label: 'XL · 46%', val: 46 },
-    ];
-
-    elModalRoot.innerHTML = `
-      <div class="modal-bg" id="pipBackdrop">
-        <div class="modal" role="dialog" aria-modal="true">
-          <div class="modal-head">
-            <div>
-              <div class="modal-title">Picture-in-Picture · ${esc(p.title)}</div>
-              <div style="font-size:12px;color:var(--muted);margin-top:2px;">Preview placement &amp; size below before clicking <strong>Apply &amp; Save</strong> — changes do not go live until saved.</div>
-            </div>
-            <button type="button" class="btn btn-ghost btn-small" id="btnPipClose">Close</button>
-          </div>
-
-          <div class="mask-stage" id="pipStage" style="cursor:default;margin-bottom:14px;">
-            <img id="pipPreviewImg" alt="" ${state.lastScreenUrl ? `src="${state.lastScreenUrl}"` : ''}>
-            <div class="draft-stage-layer" id="pipDraftLayer">
-              <div class="draft-pill-badge" id="pipDraftBadge" style="display:none;">PiP Preview · Not Saved</div>
-              <div class="draft-canvas-1080" id="pipDraftCanvas"></div>
-            </div>
-          </div>
-
-          <div class="form-grid" style="margin-bottom:12px;">
-            <div class="field field-full">
-              <label class="toggle-row" style="margin:0;">
-                <span style="font-size:14px;font-weight:600;">Enable PiP Overlay on ${esc(p.title)}</span>
-                <span class="toggle"><input type="checkbox" id="chkPipEnabled" ${p.enabled ? 'checked' : ''}><span class="toggle-slider"></span></span>
-              </label>
-            </div>
-
-            <div class="field field-full">
-              <label class="flabel" for="selPipSource">go2rtc Stream</label>
-              <select id="selPipSource">
-                <option value="">— Use custom RTSP URL below —</option>
-                ${streams.map(s => {
-                  const lbl = `${s.title || s.name} (${s.name}${s.detail ? ' · ' + s.detail : ''})`;
-                  return `<option value="${esc(s.name)}" ${!isDirectUrl && p.sourceStream === s.name ? 'selected' : ''}>${esc(lbl)}</option>`;
-                }).join('')}
-              </select>
-            </div>
-
-            <div class="field field-full">
-              <label class="flabel" for="inPipUrl">Or Direct RTSP URL (overrides dropdown)</label>
-              <input id="inPipUrl" type="text" value="${isDirectUrl ? esc(p.sourceStream) : ''}" placeholder="rtsp://192.168.1.12:8554/thermal_camera" autocomplete="off" spellcheck="false">
-            </div>
-
-            <div class="field">
-              <label class="flabel">Preferred Snap Zone</label>
-              <div class="zone-picker">
-                <div class="zone-grid" id="pipZoneGrid">
-                  ${gridCells.map(c => c
-                    ? `<button type="button" class="zone-btn${p.corner === c.id ? ' active' : ''}" data-pip-zone="${c.id}" title="${c.title}">${c.label}</button>`
-                    : `<div class="zone-center" aria-hidden="true">•</div>`
-                  ).join('')}
-                </div>
-              </div>
-            </div>
-
-            <div class="field" style="display:flex;flex-direction:column;gap:10px;">
-              <div>
-                <label class="flabel" for="inPipLabel">Header Label (optional)</label>
-                <input id="inPipLabel" type="text" value="${esc(p.label || '')}" placeholder="e.g. Thermal (blank for none)">
-              </div>
-              <div class="slider-card" style="padding:10px 12px;">
-                <div class="slider-head">
-                  <span class="slider-title">PiP Width</span>
-                  <span class="slider-val" id="valPipSize">${p.sizePercent}%</span>
-                </div>
-                <input type="range" id="rngPipSize" min="12" max="60" step="1" value="${p.sizePercent}">
-                <div class="size-presets" id="pipSizePresets">
-                  ${sizePresets.map(pr => `<button type="button" class="zone-btn${p.sizePercent === pr.val ? ' active' : ''}" data-pip-size="${pr.val}">${pr.label}</button>`).join('')}
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div class="modal-footer">
-            <button type="button" class="btn btn-ghost" id="btnPipCancel">Cancel</button>
-            <button type="button" class="btn btn-primary" id="btnPipSave">Apply &amp; Save</button>
-          </div>
-        </div>
-      </div>
-    `;
-
-    const updatePipPreview = () => {
-      const stageEl = document.getElementById('pipStage');
-      const canvasEl = document.getElementById('pipDraftCanvas');
-      const badgeEl = document.getElementById('pipDraftBadge');
-      if (!stageEl || !canvasEl) return;
-
-      const enabled = document.getElementById('chkPipEnabled').checked;
-      const avoid = !!state.live?.avoidTortoiseOverlays;
-      const customUrl = document.getElementById('inPipUrl').value.trim();
-      const sourceStream = customUrl || document.getElementById('selPipSource').value;
-      const sizePercent = Math.max(12, Math.min(60, parseInt(document.getElementById('rngPipSize').value, 10) || 24));
-      const label = document.getElementById('inPipLabel').value.trim();
-      const zone = p.corner || 'top-right';
-
-      const stageW = stageEl.clientWidth || 640;
-      canvasEl.style.transform = `scale(${stageW / 1920})`;
-
-      if (!enabled || !sourceStream) {
-        canvasEl.innerHTML = '';
-        if (badgeEl) badgeEl.style.display = 'none';
-        return;
-      }
-
-      if (badgeEl) {
-        badgeEl.style.display = '';
-        badgeEl.textContent = avoid ? 'PiP Preview · Not Saved · Auto-Avoid ON' : 'PiP Preview · Not Saved';
-      }
-      // Match PipOverlay.qml aspect & pixel geometry on 1920x1080 logical canvas
-      const info = streams.find(s => s.name === sourceStream);
-      let aspect = 16 / 9;
-      if (info && info.width > 0 && info.height > 0) {
-        aspect = Math.max(0.75, Math.min(2.4, info.width / info.height));
-      } else if (/thermal/i.test(sourceStream) || /thermal/i.test(label)) {
-        aspect = 4 / 3;
-      }
-
-      const cardW = Math.round(1920 * (sizePercent / 100));
-      const cardPad = 16;
-      const vidW = Math.max(64, cardW - cardPad * 2);
-      const vidH = Math.round(vidW / aspect);
-      const headerH = label ? 50 : 0;
-      const cardH = vidH + cardPad * 2 + headerH;
-      const edge = 32;
-
-      let left = 1920 - cardW - edge;
-      if (zone === 'top-left' || zone === 'mid-left' || zone === 'bottom-left') left = edge;
-      else if (zone === 'top-center' || zone === 'bottom-center') left = Math.round((1920 - cardW) / 2);
-
-      let top = edge;
-      if (zone === 'mid-left' || zone === 'mid-right') top = Math.round((1080 - cardH) / 2);
-      else if (zone === 'bottom-left' || zone === 'bottom-center' || zone === 'bottom-right') top = 1080 - cardH - edge;
-
-      const srcLabel = (info && info.title) ? info.title : sourceStream;
-      canvasEl.innerHTML = `
-        <div class="pip-prev-card" style="left:${left}px;top:${top}px;width:${cardW}px;">
-          ${label ? `
-            <div class="pip-prev-head"><span>${esc(label.toUpperCase())}</span><span class="pip-prev-dot"></span></div>
-            <div class="pip-prev-div"></div>
-          ` : ''}
-          <div class="pip-prev-vid" style="height:${vidH}px;">
-            <span>${esc(srcLabel)}</span>
-            <small>${sizePercent}% · ${zone.replace('-', ' ')}${avoid ? ' · auto-avoid' : ''}</small>
-          </div>
-        </div>
-      `;
-    };
-    state._updatePipPreview = updatePipPreview;
-
-    const applyPip = async () => {
-      const enabled = document.getElementById('chkPipEnabled').checked;
-      const customUrl = document.getElementById('inPipUrl').value.trim();
-      const sourceStream = customUrl || document.getElementById('selPipSource').value;
-      const corner = p.corner || 'top-right';
-      const sizePercent = parseInt(document.getElementById('rngPipSize').value, 10) || 24;
-      const label = document.getElementById('inPipLabel').value.trim();
-      p.enabled = enabled;
-      p.sourceStream = sourceStream;
-      p.corner = corner;
-      p.sizePercent = sizePercent;
-      p.label = label;
-      try {
-        await apiJson('/api/pip', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            cameraKey: p.cameraKey,
-            enabled,
-            sourceStream,
-            corner,
-            sizePercent,
-            label,
-          }),
-        });
-        await Promise.all([loadState(), loadCamerasConfig()]);
-        closePipModal();
-        fetchScreenFrame();
-        showToast(enabled && sourceStream ? 'PiP overlay saved' : 'PiP overlay disabled', true);
-      } catch (e) {
-        showToast(e.message || 'Save failed', false);
-      }
-    };
-
-    document.getElementById('btnPipClose').onclick = closePipModal;
-    document.getElementById('btnPipCancel').onclick = closePipModal;
-    document.getElementById('pipBackdrop').onclick = e => { if (e.target.id === 'pipBackdrop') closePipModal(); };
-    document.getElementById('btnPipSave').onclick = applyPip;
-
-    document.getElementById('chkPipEnabled').onchange = updatePipPreview;
-    document.getElementById('selPipSource').onchange = () => {
-      if (document.getElementById('selPipSource').value) {
-        document.getElementById('inPipUrl').value = '';
-        document.getElementById('chkPipEnabled').checked = true;
-      }
-      updatePipPreview();
-    };
-    document.getElementById('inPipUrl').oninput = () => {
-      if (document.getElementById('inPipUrl').value.trim()) {
-        document.getElementById('selPipSource').value = '';
-        document.getElementById('chkPipEnabled').checked = true;
-      }
-      updatePipPreview();
-    };
-    document.getElementById('inPipLabel').oninput = updatePipPreview;
-    const pipOcc = getOccupiedZones(p.cameraKey, 'pip');
-    if (pipOcc[p.corner]) {
-      p.corner = firstFreeCorner(pipOcc, p.corner);
-    }
-    syncZonePickerButtons('[data-pip-zone]', 'pipZone', p.corner, pipOcc);
-
-    document.querySelectorAll('[data-pip-zone]').forEach(btn => {
-      btn.onclick = () => {
-        if (btn.disabled) return;
-        p.corner = btn.dataset.pipZone;
-        syncZonePickerButtons('[data-pip-zone]', 'pipZone', p.corner, getOccupiedZones(p.cameraKey, 'pip'));
-        updatePipPreview();
-      };
-    });
-    const syncSizePresets = (val) => {
-      document.querySelectorAll('[data-pip-size]').forEach(b => {
-        b.classList.toggle('active', parseInt(b.dataset.pipSize, 10) === val);
-      });
-    };
-    const rng = document.getElementById('rngPipSize');
-    rng.oninput = () => {
-      const val = parseInt(rng.value, 10) || 24;
-      document.getElementById('valPipSize').textContent = `${val}%`;
-      syncSizePresets(val);
-      updatePipPreview();
-    };
-    document.querySelectorAll('[data-pip-size]').forEach(btn => {
-      btn.onclick = () => {
-        const val = parseInt(btn.dataset.pipSize, 10) || 24;
-        rng.value = String(val);
-        document.getElementById('valPipSize').textContent = `${val}%`;
-        syncSizePresets(val);
-        updatePipPreview();
-      };
-    });
-
-    requestAnimationFrame(updatePipPreview);
+    setSceneMode('edit');
+    selectSceneTool('pip', true);
   }
 
   // ── YouTube Tab (ha-rtsp-switcher + Terrapin RTMP tiles) ───────────────────
@@ -2864,7 +2999,7 @@
       renderYtStrip();
       if (state.tab === 'cameras') {
         updateCameraListDom();
-        updateBreakingNewsDom(false);
+        syncSceneFromLive();
         updatePreviewOverlayDom();
       } else if (state.tab === 'settings' && state.settingsSub === 'diagnostics') {
         const ta = document.getElementById('inImportJson');
@@ -2943,8 +3078,7 @@
     window.addEventListener(ev, () => setHidden(false), true);
   }
   window.addEventListener('resize', () => {
-    if (state.bnPreview) updateBreakingNewsPreview();
-    if (state.pipModal && typeof state._updatePipPreview === 'function') state._updatePipPreview();
+    if (state.tab === 'cameras' && state.sceneMode === 'edit') renderSceneStage();
   });
 
   renderMain();
