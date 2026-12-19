@@ -430,6 +430,11 @@ void Sensors::process(SensorValue sensorValue) {
             m_activity_status = sensorValue.activity_status.value_or(QString());
             Q_EMIT activityLogChanged();
         }
+        if (sensorValue.sensor_type == SensorTypes::SensorType::StatsSlides &&
+            idLower == QStringLiteral("sensor.tortoise_stats")) {
+            m_stats_slides = sensorValue.stats_slides.value_or(QVariantList());
+            Q_EMIT statsSlidesChanged();
+        }
         if (sensorValue.sensor_type == SensorTypes::SensorType::Weather && idLower == weatherEnt) {
             if (sensorValue.weather_condition.has_value()) {
                 m_weather_condition = sensorValue.weather_condition.value();

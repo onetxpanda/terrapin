@@ -650,6 +650,29 @@ void HomeAssistant::handleNewStateData(QString entity_id, QVariantMap state, boo
             }
             sensorValue.activity_events = parsed;
         }
+    } else if (entity_id.compare(QStringLiteral("sensor.tortoise_stats"), Qt::CaseInsensitive) == 0) {
+        const QString trimmed = stateStr.trimmed();
+        if (trimmed.compare(QStringLiteral("unknown"), Qt::CaseInsensitive) != 0 &&
+            trimmed.compare(QStringLiteral("unavailable"), Qt::CaseInsensitive) != 0) {
+            sensorValue.sensor_type = SensorTypes::SensorType::StatsSlides;
+            QVariantList parsed;
+            const QVariantList rawSlides = attributes.value(QStringLiteral("slides")).toList();
+            for (const QVariant &sv : rawSlides) {
+                const QVariantMap sm = sv.toMap();
+                const QString title = sm.value(QStringLiteral("title")).toString().trimmed();
+                const QString body = sm.value(QStringLiteral("body")).toString().trimmed();
+                if (title.isEmpty() && body.isEmpty()) continue;
+                const QString kicker = sm.value(QStringLiteral("kicker")).toString().trimmed();
+                QVariantMap item;
+                item.insert(QStringLiteral("id"), sm.value(QStringLiteral("id")).toString().trimmed());
+                item.insert(QStringLiteral("kicker"), kicker.isEmpty() ? QStringLiteral("PICKLE STATS") : kicker);
+                item.insert(QStringLiteral("title"), title);
+                item.insert(QStringLiteral("body"), body);
+                item.insert(QStringLiteral("live"), true);
+                parsed.append(item);
+            }
+            sensorValue.stats_slides = parsed;
+        }
     } else if (attributes.contains("device_class")) {
         auto device_class = attributes.value("device_class").toString();
 

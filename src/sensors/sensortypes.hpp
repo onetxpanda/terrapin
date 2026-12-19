@@ -35,7 +35,8 @@ public:
         HouseBox,
         ThermalPosition,
         TextValue,
-        ActivityLog
+        ActivityLog,
+        StatsSlides
     };
     Q_ENUM(SensorType)
 
@@ -106,6 +107,7 @@ public:
     std::optional<QString> text_value;
     std::optional<QVariantList> activity_events;
     std::optional<QString> activity_status;
+    std::optional<QVariantList> stats_slides;
 };
 
 Q_DECLARE_METATYPE(SensorValue)

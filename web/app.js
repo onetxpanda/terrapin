@@ -1799,6 +1799,7 @@
     const bioSlides = (w.bio.slides && w.bio.slides.length) ? w.bio.slides : [{ kicker: 'MEET THE TORTOISE', title: 'Pickle the Sulcata', body: '' }];
     if (state.bioSlideEditIdx >= bioSlides.length) state.bioSlideEditIdx = Math.max(0, bioSlides.length - 1);
     const curSlide = bioSlides[state.bioSlideEditIdx];
+    const liveStatsCount = (state.live?.statsSlides || []).length;
 
     const widgetMeta = [
       {
@@ -1889,6 +1890,7 @@
               <input id="inWBioTitle" class="msg-in-headline" type="text" maxlength="60" value="${esc(curSlide.title || '')}" placeholder="Card title…" autocomplete="off">
               <textarea id="inWBioBody" rows="3" maxlength="220" class="w-textarea" placeholder="Short description…">${esc(curSlide.body || '')}</textarea>
             </div>
+            ${liveStatsCount > 0 ? `<div class="insp-hint" style="margin-top:6px;">+${liveStatsCount} live Pickle Stats slide${liveStatsCount === 1 ? '' : 's'} from Home Assistant interleaved automatically (1:1).</div>` : ''}
           </div>
         `,
       },

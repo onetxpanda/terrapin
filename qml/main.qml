@@ -60,6 +60,20 @@ ApplicationWindow {
         resolveAvoidanceZones(true)
     }
 
+    function interleaveBioSlides(staticSlides, statsSlides) {
+        var st = staticSlides || []
+        var lv = statsSlides || []
+        if (lv.length === 0) return st
+        if (st.length === 0) return lv
+        var out = []
+        var pairs = Math.max(st.length, lv.length)
+        for (var i = 0; i < pairs; ++i) {
+            out.push(st[i % st.length])
+            out.push(lv[i % lv.length])
+        }
+        return out
+    }
+
     readonly property string activeBreakingNewsPosition: {
         var key = window.activeCameraKey || ""
         var map = window.breakingNewsCameraPositions
@@ -1379,8 +1393,11 @@ ApplicationWindow {
                     ? Number(window.channelOverlays.bio.cadenceMinutes) : 10
                 showSeconds: (window.channelOverlays && window.channelOverlays.bio && window.channelOverlays.bio.showSeconds !== undefined)
                     ? Number(window.channelOverlays.bio.showSeconds) : 20
-                slides: (window.channelOverlays && window.channelOverlays.bio && window.channelOverlays.bio.slides)
-                    ? window.channelOverlays.bio.slides : []
+                slides: window.interleaveBioSlides(
+                    (window.channelOverlays && window.channelOverlays.bio && window.channelOverlays.bio.slides)
+                        ? window.channelOverlays.bio.slides : [],
+                    sensors.statsSlides
+                )
                 bottomOffset: tickerOverlay.shouldShow ? 46 : 0
                 readonly property var midSlot: (corner === "mid-left" || corner === "mid-right")
                     ? window.computeMidSideSlot(corner === "mid-left" ? "left" : "right", "bio")

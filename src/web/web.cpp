@@ -861,6 +861,12 @@ void Web::refreshStateCache() {
         }
         root.insert("activityLog", actArr);
         root.insert("activityStatus", m_sensors->activityStatus());
+
+        QJsonArray statsArr;
+        for (const QVariant &sv : m_sensors->statsSlides()) {
+            statsArr.append(QJsonObject::fromVariantMap(sv.toMap()));
+        }
+        root.insert("statsSlides", statsArr);
     }
     root.insert("hud", hud);
 

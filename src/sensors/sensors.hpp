@@ -137,9 +137,11 @@ public:
     Q_PROPERTY(bool tortoiseInYard MEMBER m_tortoise_in_yard NOTIFY hudTelemetryChanged)
     Q_PROPERTY(QVariantList activityLog READ activityLog NOTIFY activityLogChanged)
     Q_PROPERTY(QString activityStatus READ activityStatus NOTIFY activityLogChanged)
+    Q_PROPERTY(QVariantList statsSlides READ statsSlides NOTIFY statsSlidesChanged)
 
     QVariantList activityLog() const { return m_activity_log; }
     QString activityStatus() const { return m_activity_status; }
+    QVariantList statsSlides() const { return m_stats_slides; }
 
 private Q_SLOTS:
     void process(SensorValue sensorValue);
@@ -202,6 +204,7 @@ Q_SIGNALS:
     void cameraOptionsChanged();
     void hudTelemetryChanged();
     void activityLogChanged();
+    void statsSlidesChanged();
 
 
 private:
@@ -341,6 +344,7 @@ private:
     bool m_tortoise_in_yard = false;
     QVariantList m_activity_log;
     QString m_activity_status;
+    QVariantList m_stats_slides;
 };
 
 #endif // SENSORS_H

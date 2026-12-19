@@ -156,13 +156,13 @@ Item {
                     width: 10
                     height: 10
                     radius: 5
-                    color: "#34D399"
+                    color: bioRoot.currentSlide.live ? "#38BDF8" : "#34D399"
                 }
 
                 Text {
                     Layout.fillWidth: true
                     text: String(bioRoot.currentSlide.kicker || "SULCATA FACT").toUpperCase()
-                    color: "#6EE7B7"
+                    color: bioRoot.currentSlide.live ? "#7DD3FC" : "#6EE7B7"
                     font.pixelSize: 24
                     font.weight: Font.Bold
                     font.letterSpacing: 1.2
@@ -239,7 +239,7 @@ Item {
                 anchors.bottom: parent.bottom
                 width: Math.round(parent.width * bioRoot.cycleProgress)
                 radius: 2
-                color: "#B834D399"
+                color: bioRoot.currentSlide.live ? "#B838BDF8" : "#B834D399"
                 Behavior on width { NumberAnimation { duration: 950; easing.type: Easing.Linear } }
             }
         }
