@@ -48,7 +48,11 @@ Item {
     readonly property real parentW: parent ? parent.width : 1920
     readonly property real parentH: parent ? parent.height : 1080
 
-    width: Math.round(parentW * (clampedSize / 100.0))
+    // Snap standard S/M/L presets to exact grid widths (420 / 545 / 760) to align flush with HUD & cards
+    width: clampedSize === 22 ? 420
+         : (clampedSize === 28 ? 545
+         : (clampedSize === 40 ? 760
+         : Math.round(parentW * (clampedSize / 100.0))))
     readonly property int videoBoxWidth: Math.max(64, width - (cardPad * 2))
     readonly property int videoBoxHeight: Math.round(videoBoxWidth / streamAspect)
     height: card.implicitHeight

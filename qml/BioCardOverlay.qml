@@ -91,7 +91,7 @@ Item {
     readonly property real parentW: parent ? parent.width : 1920
     readonly property real parentH: parent ? parent.height : 1080
 
-    width: 440
+    width: 545
     height: card.implicitHeight
 
     x: (corner === "top-left" || corner === "mid-left" || corner === "bottom-left")
@@ -126,7 +126,7 @@ Item {
         width: parent.width
         implicitHeight: col.implicitHeight + 40
         height: implicitHeight
-        radius: 22
+        radius: 25
         color: "#C20B0F17"
         border.color: "#22FFFFFF"
         border.width: 2

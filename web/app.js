@@ -1348,10 +1348,10 @@
       const isDirectUrl = /^rtsps?:\/\//i.test(p.sourceStream || '');
       const occ = getDraftOccupiedZones('pip');
       const presets = [
-        { v: 20, label: 'S 20%' },
-        { v: 28, label: 'M 28%' },
-        { v: 36, label: 'L 36%' },
-        { v: 48, label: 'XL 48%' },
+        { v: 22, label: 'S · 420px' },
+        { v: 28, label: 'M · 545px' },
+        { v: 40, label: 'L · 760px' },
+        { v: 48, label: 'XL · 48%' },
       ];
       body.innerHTML = `
         <div class="insp-row-between">
