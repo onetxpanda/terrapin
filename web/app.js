@@ -452,12 +452,6 @@
   const BN_DEFAULT_KICKERS = {
     breaking: 'BREAKING NEWS',
     occasion: 'SNACK TIME',
-    editorial: 'FIELD NOTES',
-    sunset: 'DESERT WATCH',
-    botanical: 'HABITAT LOG',
-    neon: 'LIVE FEED',
-    retro: 'REC // CAM 01',
-    sports: 'LIVE PLAY',
     alert: 'SPECIAL REPORT',
     glass: 'LIVE UPDATE',
     classic: 'BREAKING NEWS',
@@ -466,12 +460,6 @@
   const BN_STYLES = [
     { id: 'occasion', name: 'Icon Card', desc: 'Nature & tortoise SVG medallion' },
     { id: 'breaking', name: 'Breaking News', desc: 'Crimson broadcast header glass' },
-    { id: 'editorial', name: 'Documentary', desc: 'Minimal obsidian with gold rule' },
-    { id: 'sunset', name: 'Desert Sunset', desc: 'Warm terracotta & gold gradient' },
-    { id: 'botanical', name: 'Botanical', desc: 'Deep forest emerald & sage frame' },
-    { id: 'neon', name: 'Cyber Neon', desc: 'Midnight glass & cyan/magenta glow' },
-    { id: 'retro', name: 'Retro VHS', desc: 'CRT scanlines & amber/teal stripe' },
-    { id: 'sports', name: 'Sports Ticker', desc: 'Cobalt block & electric lime bar' },
     { id: 'alert', name: 'Special Alert', desc: 'Warm amber warning glass' },
     { id: 'glass', name: 'Live Glass', desc: 'Frosted teal pill matching HUD' },
     { id: 'classic', name: 'Classic TV', desc: 'Retro red tab over light chyron' },
@@ -494,24 +482,6 @@
     if (style === 'occasion') {
       const ic = OCCASION_ICONS[icon] || OCCASION_ICONS.hibiscus;
       return `<div class="bn-prev-card-occasion"><div class="imed" style="background:${ic.bg};border-color:${ic.border};">${ic.svg}</div><div class="tcol">${(rawKicker || '').trim() ? `<div class="klbl" style="color:${ic.color};">${esc((rawKicker || '').trim())}</div>` : `<div class="klbl" style="color:${ic.color};">${esc(kicker)}</div>`}<div class="hl">${esc(hl)}</div>${sl ? `<div class="sl">${esc(sl)}</div>` : ''}</div></div>`;
-    }
-    if (style === 'editorial') {
-      return `<div class="bn-prev-card-editorial"><div class="econtent"><div class="klbl">${esc(kicker)}</div><div class="hl">${esc(hl)}</div>${sl ? `<div class="sl">${esc(sl)}</div>` : ''}</div></div>`;
-    }
-    if (style === 'sunset') {
-      return `<div class="bn-prev-card-sunset"><div class="krow"><span class="sdot"></span><span>${esc(kicker)}</span></div><div class="hl">${esc(hl)}</div>${sl ? `<div class="sl">${esc(sl)}</div>` : ''}</div>`;
-    }
-    if (style === 'botanical') {
-      return `<div class="bn-prev-card-botanical"><div class="binner"><div class="krow"><span class="bstar">✦</span><span>${esc(kicker)}</span></div><div class="hl">${esc(hl)}</div>${sl ? `<div class="sl">${esc(sl)}</div>` : ''}</div></div>`;
-    }
-    if (style === 'neon') {
-      return `<div class="bn-prev-card-neon"><div class="ntop"></div><div class="nbody"><div class="klbl">${esc(kicker)}</div><div class="hl">${esc(hl)}</div>${sl ? `<div class="sl">${esc(sl)}</div>` : ''}</div></div>`;
-    }
-    if (style === 'retro') {
-      return `<div class="bn-prev-card-retro"><div class="rstripe"></div><div class="rbody"><div class="krow"><span class="rdot"></span><span>${esc(kicker)}</span></div><div class="hl">${esc(hl)}</div>${sl ? `<div class="sl">${esc(sl)}</div>` : ''}</div></div>`;
-    }
-    if (style === 'sports') {
-      return `<div class="bn-prev-card-sports"><div class="kbar"><span>${esc(kicker)}</span></div><div class="bwrap"><div class="hl">${esc(hl)}</div>${sl ? `<div class="sl">${esc(sl)}</div>` : ''}</div></div>`;
     }
     return `<div class="bn-prev-card-breaking"><div class="kbar"><span class="kdot"></span><span>${esc(kicker)}</span></div><div class="bwrap"><div class="hl">${esc(hl)}</div>${sl ? `<div class="sl">${esc(sl)}</div>` : ''}</div></div>`;
   }
