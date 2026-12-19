@@ -159,15 +159,24 @@ function editCameraInfo() {
   return cams[0];
 }
 
-function isEditingOffline() {
+export function isEditingOffline() {
   const liveCam = liveCameraInfo();
   const editCam = editCameraInfo();
   return !!(liveCam && editCam && liveCam.name !== editCam.name);
 }
 
-// ── Reference Background Image (Raw Camera Frame, Never Switches Live) ────
+// ── Stage Image: Live Composited Stream when On Air, Raw Frame when Offline ──
 export async function refreshEditRefFrame(force = false) {
-  if (EMBED || state.hidden || state.editRefFetching) return;
+  if (EMBED || state.hidden) return;
+  const img = document.getElementById('layoutRefImg');
+  if (!isEditingOffline()) {
+    if (img && state.lastScreenUrl && img.src !== state.lastScreenUrl) {
+      img.src = state.lastScreenUrl;
+    }
+    fetchScreenFrame();
+    return;
+  }
+  if (state.editRefFetching) return;
   const editCam = editCameraInfo();
   if (!editCam) return;
   const stream = editCam.streamName || '';
@@ -185,10 +194,9 @@ export async function refreshEditRefFrame(force = false) {
       const prev = state.editRefUrl;
       state.editRefUrl = url;
       state.editRefCam = stream;
-      const img = document.getElementById('layoutRefImg');
-      if (img) {
-        img.src = url;
-        img.style.opacity = '';
+      const curImg = document.getElementById('layoutRefImg');
+      if (curImg && isEditingOffline()) {
+        curImg.src = url;
       }
       if (prev) setTimeout(() => URL.revokeObjectURL(prev), 500);
     }
@@ -544,7 +552,12 @@ async function runLiveSave(fn) {
     if (state.sceneDraft) {
       state.lastLiveDraftSig = JSON.stringify(state.sceneDraft);
     }
-    setTimeout(() => refreshEditRefFrame(false), 350);
+    if (!isEditingOffline()) {
+      setTimeout(() => fetchScreenFrame(), 180);
+      setTimeout(() => fetchScreenFrame(), 580);
+    } else {
+      setTimeout(() => refreshEditRefFrame(false), 350);
+    }
   } catch (e) {
     showToast(e.message || 'Update failed', false);
     state.mutationGen++;
@@ -885,7 +898,7 @@ export function renderCamerasTab() {
       <div class="layout-workspace">
         <div class="layout-stage-col">
           <div class="frame-board">
-            <img id="layoutRefImg" class="ref-bg" alt="" ${state.editRefUrl ? `src="${state.editRefUrl}"` : (state.lastScreenUrl ? `src="${state.lastScreenUrl}"` : '')}>
+            <img id="layoutRefImg" class="ref-bg" alt="" ${(!isEditingOffline() && state.lastScreenUrl) ? `src="${state.lastScreenUrl}"` : (state.editRefUrl ? `src="${state.editRefUrl}"` : (state.lastScreenUrl ? `src="${state.lastScreenUrl}"` : ''))}>
             <div id="layoutFrameGrid" class="frame-grid"></div>
           </div>
 
@@ -967,49 +980,22 @@ function updateOfflineBannerDom() {
   }
 }
 
-// ── 16:9 Fixed Slot Canvas + Dynamic Overlays Cards ───────────────────────
+// ── 16:9 Dotted-Outline Slot Overlay (Transparent Over Live Video) ────────
 function renderSlotTileHtml(d, slotId, extraCls = '') {
   const meta = SLOT_META[slotId];
   const occId = occupantOfSlot(d, slotId);
   const occ = occId ? OVERLAY_META[occId] : null;
   const isSel = state.selectedSlot === slotId;
   const cls = `slot-tile${occ ? ' occupied' : ''}${isSel ? ' selected' : ''}${extraCls ? ' ' + extraCls : ''}`;
-
-  if (slotId === 'ticker-bar' || slotId === 'top-full' || slotId === 'bottom-full') {
-    return `
-      <button type="button" class="${cls}" data-slot="${slotId}">
-        <span class="slot-zone-inline">
-          <span class="slot-lbl-full">${esc(meta.label)}</span>
-          <span class="slot-lbl-short">${esc(meta.short)}</span>
-        </span>
-        ${occ
-          ? `<span class="slot-name">${esc(occ.name)}</span>
-             <span class="slot-sub slot-sub-full">${esc(overlaySummary(d, occId))}</span>
-             <span class="slot-tag ${occ.scope === 'Per Camera' ? 'per-cam' : 'on'}">${occ.scope === 'Per Camera' ? 'Per Cam' : 'On'}</span>`
-          : `<span class="slot-empty-inline">+ Empty</span>`}
-      </button>
-    `;
-  }
+  const titleAttr = occ
+    ? `${meta.label}: ${occ.name} (${overlaySummary(d, occId)}) — click to configure`
+    : `${meta.label}: Empty — click to place an overlay`;
 
   return `
-    <button type="button" class="${cls}" data-slot="${slotId}">
-      <div class="slot-zone">
-        <span class="slot-lbl-full">${esc(meta.label)}</span>
-        <span class="slot-lbl-short">${esc(meta.short)}</span>
-        ${occ ? `<span class="slot-tag ${occ.scope === 'Per Camera' ? 'per-cam' : 'on'}">${occ.scope === 'Per Camera' ? 'Per Cam' : 'On'}</span>` : ''}
-      </div>
-      ${occ ? `
-        <div class="slot-occ-body">
-          <div class="slot-name slot-name-full">${esc(occ.name)}</div>
-          <div class="slot-name slot-name-short">${esc(occ.short)}</div>
-          <div class="slot-sub slot-sub-full">${esc(overlaySummary(d, occId))}</div>
-        </div>
-      ` : `
-        <div class="slot-empty">
-          <span class="slot-lbl-full">+ Empty</span>
-          <span class="slot-lbl-short">+</span>
-        </div>
-      `}
+    <button type="button" class="${cls}" data-slot="${slotId}" title="${esc(titleAttr)}">
+      ${occ
+        ? `<span class="slot-pill is-occ"><span class="slot-pill-z">${esc(meta.short)}</span><span class="slot-pill-n">${esc(occ.short)}</span></span>`
+        : `<span class="slot-pill is-empty">${esc(meta.short)}</span>`}
     </button>
   `;
 }
@@ -1939,8 +1925,11 @@ export async function selectCamera(index) {
     });
     setTimeout(() => {
       appActions.loadState();
-      if (EMBED) fetchScreenFrame();
+      if (EMBED || !isEditingOffline()) fetchScreenFrame();
     }, 250);
+    setTimeout(() => {
+      if (EMBED || !isEditingOffline()) fetchScreenFrame();
+    }, 700);
   } catch (e) {
     state.pendingCamIndex = null;
     updateCameraListDom();

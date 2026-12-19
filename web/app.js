@@ -5,7 +5,7 @@ import {
 import {
   renderCamerasTab, scaleStyleThumbs, hasPendingLiveSave,
   syncSceneFromLive, updateCameraListDom, updatePreviewOverlayDom,
-  updateActivityLogPanelDom, refreshEditRefFrame, selectCamera,
+  updateActivityLogPanelDom, refreshEditRefFrame, isEditingOffline, selectCamera,
 } from "./inspector.js";
 import { renderYouTubeTab } from "./youtube.js";
 import {
@@ -217,7 +217,7 @@ function refreshAll() {
   loadYouTubeStatus();
   if (state.tab === 'youtube') { loadYouTubeConfig(); loadRtmpConfig(); }
   if (state.tab === 'settings') { loadCamerasConfig(); loadSettings(); loadRtmpConfig(); }
-  if (EMBED) fetchScreenFrame();
+  if (EMBED || !isEditingOffline()) fetchScreenFrame();
   else refreshEditRefFrame(true);
 }
 
@@ -248,6 +248,7 @@ Object.assign(appActions, {
   loadSettings,
   selectCamera,
   updatePreviewOverlayDom,
+  isEditingOffline,
 });
 
 renderMain();
@@ -257,15 +258,15 @@ setInterval(() => { if (!state.hidden) loadState(); }, 2500);
 setInterval(() => { if (!state.hidden) loadYouTubeStatus(); }, 3000);
 setInterval(() => {
   if (state.hidden) return;
-  if (EMBED || (state.maskModal && !state.maskModal.streamName)) {
+  if (EMBED || (state.tab === 'cameras' && !isEditingOffline()) || (state.maskModal && !state.maskModal.streamName)) {
     fetchScreenFrame();
   }
 }, 900);
 setInterval(() => {
-  if (!state.hidden && !EMBED && state.tab === 'cameras') {
+  if (!state.hidden && !EMBED && state.tab === 'cameras' && isEditingOffline()) {
     refreshEditRefFrame(false);
   }
-}, 5000);
+}, 3000);
 setInterval(() => {
   if (!state.hidden) {
     renderYtStrip();

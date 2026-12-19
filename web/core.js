@@ -21,6 +21,7 @@ export const appActions = {
   loadSettings: () => Promise.resolve(),
   selectCamera: () => Promise.resolve(),
   updatePreviewOverlayDom: () => {},
+  isEditingOffline: () => false,
 };
 
 export const BASE = (window.INGRESS_PATH || '').replace(/\/$/, '');
@@ -319,6 +320,8 @@ export async function fetchScreenFrame() {
       state.lastScreenAt = Date.now();
       const imgEl = document.getElementById('previewImg');
       if (imgEl) imgEl.src = url;
+      const refImg = document.getElementById('layoutRefImg');
+      if (refImg && !appActions.isEditingOffline()) refImg.src = url;
       const maskImg = document.getElementById('maskPreviewImg');
       if (maskImg && state.maskModal && !state.maskModal.streamName) maskImg.src = url;
       if (prevUrl) setTimeout(() => URL.revokeObjectURL(prevUrl), 500);
