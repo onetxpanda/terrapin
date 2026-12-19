@@ -19,7 +19,7 @@ Item {
     property int tickElapsedSec: 0
 
     readonly property bool isMid: corner === "mid-left" || corner === "mid-right"
-    readonly property real naturalHeight: Math.max(130, col.implicitHeight + 42)
+    readonly property real naturalHeight: Math.max(136, col.implicitHeight + 48)
 
     readonly property var validSlides: {
         var arr = slides || []
@@ -145,7 +145,7 @@ Item {
             anchors.leftMargin: 22
             anchors.rightMargin: 22
             anchors.topMargin: 18
-            anchors.bottomMargin: 18
+            anchors.bottomMargin: 26
             spacing: 8
 
             RowLayout {
@@ -221,20 +221,25 @@ Item {
             }
         }
 
-        // Subtle progress bar along the bottom edge
+        // Subtle pill progress bar tucked cleanly inside the rounded card bottom
         Rectangle {
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.bottom: parent.bottom
-            height: 3
-            color: "#14FFFFFF"
+            anchors.leftMargin: 22
+            anchors.rightMargin: 22
+            anchors.bottomMargin: 12
+            height: 4
+            radius: 2
+            color: "#1AFFFFFF"
 
             Rectangle {
                 anchors.left: parent.left
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
                 width: Math.round(parent.width * bioRoot.cycleProgress)
-                color: "#9934D399"
+                radius: 2
+                color: "#B834D399"
                 Behavior on width { NumberAnimation { duration: 950; easing.type: Easing.Linear } }
             }
         }
