@@ -1260,6 +1260,8 @@ ApplicationWindow {
                     ? String(window.channelOverlays.activity.corner) : "bottom-left"
                 maxItems: (window.channelOverlays && window.channelOverlays.activity && window.channelOverlays.activity.maxItems !== undefined)
                     ? Number(window.channelOverlays.activity.maxItems) : 4
+                showHeader: (window.channelOverlays && window.channelOverlays.activity && window.channelOverlays.activity.showHeader !== undefined)
+                    ? !!window.channelOverlays.activity.showHeader : true
                 items: sensors.activityLog
                 statusText: sensors.activityStatus
                 bottomOffset: tickerOverlay.shouldShow ? 46 : 0

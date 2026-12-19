@@ -667,6 +667,7 @@
         enabled: false,
         corner: 'bottom-left',
         maxItems: 4,
+        showHeader: true,
       },
       countdown: {
         enabled: false,
@@ -1696,8 +1697,15 @@
             <div class="chip-strip">
               ${[3, 4, 5].map(n => `<button type="button" class="chip-btn${Number(w.activity.maxItems) === n ? ' active' : ''}" data-w-act-max="${n}">${n} rows</button>`).join('')}
             </div>
-            <div class="insp-hint">Automatically tracks Pickle waking up, going for walks, and returning inside from Home Assistant (resets at midnight).</div>
           </div>
+          <label class="toggle-row insp-toggle-item" style="margin-top:2px;">
+            <span>
+              <span style="font-size:12px;font-weight:600;display:block;">Show Header</span>
+              <span style="font-size:11px;color:var(--muted);">Hide "TODAY'S ACTIVITY" title to fit more rows</span>
+            </span>
+            <span class="toggle"><input type="checkbox" id="chkWActHeader" ${w.activity.showHeader !== false ? 'checked' : ''}><span class="toggle-slider"></span></span>
+          </label>
+          <div class="insp-hint">Automatically tracks Pickle waking up, going for walks, naps, and bedtime from Home Assistant (resets at midnight).</div>
         `,
       },
       {
@@ -1902,6 +1910,8 @@
       body.querySelectorAll('[data-w-act-max]').forEach(btn => {
         btn.onclick = () => { w.activity.maxItems = parseInt(btn.dataset.wActMax, 10) || 4; commitWidgetLive('activity'); renderSceneInspector(); };
       });
+      const chkHdr = document.getElementById('chkWActHeader');
+      if (chkHdr) chkHdr.onchange = () => { w.activity.showHeader = chkHdr.checked; commitWidgetLive('activity'); };
     } else if (exp === 'countdown') {
       const inL = document.getElementById('inWCdLabel');
       const inTm = document.getElementById('inWCdTime');

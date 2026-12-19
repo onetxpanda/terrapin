@@ -7,6 +7,7 @@ Item {
     property bool active: false
     property string corner: "bottom-left" // top-left | top-right | mid-left | mid-right | bottom-left | bottom-right
     property int maxItems: 4
+    property bool showHeader: true
     property var items: []
     property string statusText: ""
     property int bottomOffset: 0
@@ -14,13 +15,14 @@ Item {
     property real customMidH: -1
 
     readonly property bool isMid: corner === "mid-left" || corner === "mid-right"
-    readonly property real naturalHeight: Math.max(120, col.implicitHeight + 36)
+    readonly property real naturalHeight: Math.max(showHeader ? 120 : 72, col.implicitHeight + 36)
 
     readonly property var displayItems: {
         var list = items || []
         var cap = Math.max(1, Math.min(6, maxItems))
         if (isMid && customMidH > 0) {
-            var availRowsH = Math.max(24, Math.round(customMidH) - 82)
+            var chromeH = showHeader ? 82 : 36
+            var availRowsH = Math.max(24, Math.round(customMidH) - chromeH)
             var maxFit = Math.max(1, Math.floor((availRowsH + 10) / 30))
             cap = Math.min(cap, maxFit)
         }
@@ -102,32 +104,38 @@ Item {
             anchors.topMargin: 18
             spacing: 10
 
-            RowLayout {
+            ColumnLayout {
+                visible: actRoot.showHeader
                 Layout.fillWidth: true
-                spacing: 8
+                spacing: 10
 
-                Text {
+                RowLayout {
                     Layout.fillWidth: true
-                    text: "TODAY'S ACTIVITY"
-                    color: "#94A3B8"
-                    font.pixelSize: 15
-                    font.weight: Font.Bold
-                    font.letterSpacing: 1.2
+                    spacing: 8
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: "TODAY'S ACTIVITY"
+                        color: "#94A3B8"
+                        font.pixelSize: 15
+                        font.weight: Font.Bold
+                        font.letterSpacing: 1.2
+                    }
+
+                    Rectangle {
+                        width: 8
+                        height: 8
+                        radius: 4
+                        color: "#34D399"
+                        opacity: 0.85
+                    }
                 }
 
                 Rectangle {
-                    width: 8
-                    height: 8
-                    radius: 4
-                    color: "#34D399"
-                    opacity: 0.85
+                    Layout.fillWidth: true
+                    height: 1
+                    color: "#1AFFFFFF"
                 }
-            }
-
-            Rectangle {
-                Layout.fillWidth: true
-                height: 1
-                color: "#1AFFFFFF"
             }
 
             RowLayout {

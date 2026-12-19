@@ -488,6 +488,7 @@ static QJsonObject defaultChannelOverlaysJson() {
     activity.insert("enabled", false);
     activity.insert("corner", QStringLiteral("bottom-left"));
     activity.insert("maxItems", 4);
+    activity.insert("showHeader", true);
     root.insert("activity", activity);
 
     QJsonObject countdown;
@@ -588,6 +589,7 @@ static QJsonObject mergeSanitizeChannelOverlays(const QJsonObject &base, const Q
         if (p.contains("enabled")) cur.insert("enabled", p.value("enabled").toBool());
         if (p.contains("corner")) cur.insert("corner", sanitizeCorner4(p.value("corner").toString(), QStringLiteral("bottom-left")));
         if (p.contains("maxItems")) cur.insert("maxItems", std::max(2, std::min(6, p.value("maxItems").toInt(4))));
+        if (p.contains("showHeader")) cur.insert("showHeader", p.value("showHeader").toBool());
         out.insert("activity", cur);
     }
 
