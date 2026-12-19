@@ -22,6 +22,7 @@ public:
     virtual void queue_render_buffer(DMABufBuffer &buffer) = 0;
     virtual void set_bitrate(int bitrate) = 0;
     virtual QString backendName() const = 0;
+    virtual bool zeroCopyInput() const { return false; }
 
 Q_SIGNALS:
     void h264DataReady(QByteArray data, struct timeval timestamp);

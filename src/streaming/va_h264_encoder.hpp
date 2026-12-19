@@ -29,9 +29,16 @@ public:
     void queue_render_buffer(DMABufBuffer &buffer) override;
     void set_bitrate(int bitrate) override;
     QString backendName() const override { return m_backendName; }
+    bool zeroCopyInput() const override { return m_dmabuf_caps.load(); }
 
 private:
     Q_DISABLE_COPY(VaH264Encoder)
+
+    enum class InputCapsMode {
+        DmabufDrm,
+        DmabufNv12,
+        RawNv12
+    };
 
     struct Slot {
         gbm_bo *bo = nullptr;
@@ -48,9 +55,14 @@ private:
 
     static void onBufferReleased(gpointer data);
     static QString pickBackend(const QString &preferredBackend);
+    static const char *capsModeName(InputCapsMode mode);
 
     void initGbmBuffers();
+    bool buildPipelineFor(const QString &backend, InputCapsMode mode);
+    void teardownPipelineLocked();
+    bool rebuildWithFallbackMode();
     void initPipeline();
+    void logNegotiatedCaps();
     void pullLoop();
 
     int m_width = 0;
@@ -67,12 +79,18 @@ private:
     std::deque<int> m_free_indices;
     uint64_t m_frame_index = 0;
 
+    std::mutex m_pipe_mutex;
     GstElement *m_pipeline = nullptr;
     GstElement *m_appsrc = nullptr;
+    GstElement *m_vpost = nullptr;
     GstElement *m_enc = nullptr;
     GstElement *m_appsink = nullptr;
     GstAllocator *m_dmabuf_alloc = nullptr;
 
+    InputCapsMode m_caps_mode = InputCapsMode::RawNv12;
+    std::atomic<bool> m_dmabuf_caps{false};
+    std::atomic<bool> m_first_encoded{false};
+    std::atomic<bool> m_fallback_requested{false};
     std::atomic<bool> m_running{false};
     std::thread m_pull_thread;
 };

@@ -715,6 +715,7 @@ QJsonObject Web::buildDiagnosticsJson(int maxLogLines) const {
         const int h = m_renderStream->outputHeight();
         const int fps = m_renderStream->outputFramerate();
         out.insert("encoderBackend", m_renderStream->encoderBackend());
+        out.insert("encoderZeroCopy", m_renderStream->encoderZeroCopy());
         out.insert("outputWidth", w);
         out.insert("outputHeight", h);
         out.insert("outputFramerate", fps);
@@ -775,6 +776,7 @@ void Web::publishDiagnosticsToHa() {
     attrs.insert("dropped_frames", d.value("droppedBusyFrames"));
     attrs.insert("native_fence", d.value("nativeFenceActive"));
     attrs.insert("encoder_backend", d.value("encoderBackend"));
+    attrs.insert("encoder_zero_copy", d.value("encoderZeroCopy"));
     attrs.insert("output_resolution", d.value("outputResolution"));
     attrs.insert("bitrate_kbps", d.value("bitrateKbps"));
     attrs.insert("rtmp_enabled", d.value("rtmpEnabled"));

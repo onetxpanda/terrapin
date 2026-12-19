@@ -114,6 +114,7 @@ public:
 
     QString rtmpStatus() const { return m_rtmpStatus; }
     QString encoderBackend() const { return m_encoderBackend; }
+    bool encoderZeroCopy() const { return m_encoder ? m_encoder->zeroCopyInput() : false; }
     bool rtmpSendingActive() const;
     double rtmpStableSec() const;
     double measuredRenderFps() const { return m_measured_render_fps.load(); }

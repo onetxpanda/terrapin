@@ -1103,9 +1103,7 @@ QString Go2RtcClient::rtspPipelineFor(const QString &name) const {
         : QStringLiteral("rtsp://%1:%2/%3").arg(host()).arg(rtspPort()).arg(name);
 
     const QString codec = meta.codec.toUpper();
-    const bool smallStream = (meta.width > 0 && meta.width <= 800) ||
-                             name.contains(QStringLiteral("thermal"), Qt::CaseInsensitive);
-    const bool hw = !smallStream && (canHardwareDecode(meta) || (isDirectUrl && !meta.probed && m_hwH264Available));
+    const bool hw = canHardwareDecode(meta) || (!meta.probed && m_hwH264Available);
     const QString glTail = QStringLiteral(
         " ! queue max-size-buffers=3 leaky=downstream ! glupload name=glup ! glcolorconvert ! "
         "video/x-raw(memory:GLMemory),format=RGBA,texture-target=2D ! "
