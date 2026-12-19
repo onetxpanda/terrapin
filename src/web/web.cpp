@@ -817,6 +817,7 @@ void Web::refreshStateCache() {
     hud.insert("isYard", m_window ? m_window->property("activeCameraIsYard").toBool() : false);
     if (m_appSettings) {
         hud.insert("showEnvironmentalOverlay", m_appSettings->property("showEnvironmentalOverlay").toBool());
+        hud.insert("showHudHeader", m_appSettings->property("showHudHeader").toBool());
         hud.insert("showTimeOverlay", m_appSettings->property("showTimeOverlay").toBool());
         hud.insert("showTortoiseTag", m_appSettings->property("showTortoiseTag").toBool());
         hud.insert("showTortoiseBox", m_appSettings->property("showTortoiseBox").toBool());
@@ -1397,6 +1398,7 @@ QJsonObject Web::buildSettingsJson() const {
     if (m_appSettings) {
         overlays.insert("showTimeOverlay", m_appSettings->property("showTimeOverlay").toBool());
         overlays.insert("showEnvironmentalOverlay", m_appSettings->property("showEnvironmentalOverlay").toBool());
+        overlays.insert("showHudHeader", m_appSettings->property("showHudHeader").toBool());
         overlays.insert("showTortoiseTag", m_appSettings->property("showTortoiseTag").toBool());
         overlays.insert("showTortoiseBox", m_appSettings->property("showTortoiseBox").toBool());
         overlays.insert("avoidTortoiseOverlays", m_appSettings->property("avoidTortoiseOverlays").toBool());
@@ -1790,6 +1792,7 @@ void Web::serve() {
                 QJsonObject ov = obj.value("overlays").toObject();
                 if (ov.contains("showTimeOverlay")) m_appSettings->setProperty("showTimeOverlay", ov.value("showTimeOverlay").toBool());
                 if (ov.contains("showEnvironmentalOverlay")) m_appSettings->setProperty("showEnvironmentalOverlay", ov.value("showEnvironmentalOverlay").toBool());
+                if (ov.contains("showHudHeader")) m_appSettings->setProperty("showHudHeader", ov.value("showHudHeader").toBool());
                 if (ov.contains("showTortoiseTag")) m_appSettings->setProperty("showTortoiseTag", ov.value("showTortoiseTag").toBool());
                 if (ov.contains("showTortoiseBox")) m_appSettings->setProperty("showTortoiseBox", ov.value("showTortoiseBox").toBool());
                 if (ov.contains("avoidTortoiseOverlays")) m_appSettings->setProperty("avoidTortoiseOverlays", ov.value("avoidTortoiseOverlays").toBool());

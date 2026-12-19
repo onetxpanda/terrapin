@@ -5,6 +5,7 @@ Item {
     id: hud
 
     property bool isYard: false
+    property bool showHeader: true
     property bool showClock: true
 
     property real houseTemp: 0.0
@@ -127,42 +128,48 @@ Item {
             spacing: 0
 
             // ── Top header row ──────────────────────────────────────────────
-            RowLayout {
+            ColumnLayout {
+                visible: hud.showHeader
                 Layout.fillWidth: true
-                spacing: 12
+                spacing: 0
 
-                Text {
+                RowLayout {
                     Layout.fillWidth: true
-                    textFormat: Text.RichText
-                    text: {
-                        if (hud.isYard) {
-                            var w = hud.weather.length > 0 ? (" · " + hud.weather) : ""
-                            return "<b style='color:#FFFFFF;'>YARD PEN</b>" + w
-                        } else {
-                            var p = hud.preset.length > 0 ? (" · " + hud.preset) : ""
-                            return "<b style='color:#FFFFFF;'>INSIDE HOUSE</b>" + p
+                    spacing: 12
+
+                    Text {
+                        Layout.fillWidth: true
+                        textFormat: Text.RichText
+                        text: {
+                            if (hud.isYard) {
+                                var w = hud.weather.length > 0 ? (" · " + hud.weather) : ""
+                                return "<b style='color:#FFFFFF;'>YARD PEN</b>" + w
+                            } else {
+                                var p = hud.preset.length > 0 ? (" · " + hud.preset) : ""
+                                return "<b style='color:#FFFFFF;'>INSIDE HOUSE</b>" + p
+                            }
                         }
+                        color: "#CBD5E1"
+                        font.pixelSize: 24
+                        elide: Text.ElideRight
                     }
-                    color: "#CBD5E1"
-                    font.pixelSize: 24
-                    elide: Text.ElideRight
+
+                    Text {
+                        visible: hud.showClock && hud.clockText.length > 0
+                        text: hud.clockText
+                        color: "#CBD5E1"
+                        font.pixelSize: 24
+                        font.weight: Font.Medium
+                    }
                 }
 
-                Text {
-                    visible: hud.showClock && hud.clockText.length > 0
-                    text: hud.clockText
-                    color: "#CBD5E1"
-                    font.pixelSize: 24
-                    font.weight: Font.Medium
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.topMargin: 12
+                    Layout.bottomMargin: 16
+                    height: 2
+                    color: "#1AFFFFFF"
                 }
-            }
-
-            Rectangle {
-                Layout.fillWidth: true
-                Layout.topMargin: 12
-                Layout.bottomMargin: 16
-                height: 2
-                color: "#1AFFFFFF"
             }
 
             // ── Main row: Big Temp + RH on left, Status Badges on right ─────

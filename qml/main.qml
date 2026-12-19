@@ -210,9 +210,10 @@ ApplicationWindow {
 
         var topBound = hasTop ? (maxTopBottom + gap) : edge
         var botBound = hasBottom ? (minBottomTop - gap) : (ph - botOff - edge)
-        var availSpan = Math.max(60, botBound - topBound)
+        var rawAvailSpan = botBound - topBound
+        var availSpan = Math.max(60, rawAvailSpan)
         var n = midList.length
-        if (n === 0) return { y: Math.round(topBound), h: -1 }
+        if (n === 0) return { y: Math.round(topBound), h: -1, availSpan: Math.round(rawAvailSpan) }
 
         // Case 1: Sandwiched between top & bottom items -> fill the exact grid cell(s)
         // so the gap above and below is ALWAYS exactly 32px (never collapses, never overflows).
@@ -223,11 +224,11 @@ ApplicationWindow {
             for (var g = 0; g < n; ++g) {
                 var cellH = (g === n - 1) ? Math.max(60, botBound - curGridY) : baseH
                 if (midList[g].key === itemKey) {
-                    return { y: Math.round(curGridY), h: Math.round(cellH) }
+                    return { y: Math.round(curGridY), h: Math.round(cellH), availSpan: Math.round(rawAvailSpan) }
                 }
                 curGridY += cellH + gap
             }
-            return { y: Math.round(topBound), h: Math.round(availSpan) }
+            return { y: Math.round(topBound), h: Math.round(availSpan), availSpan: Math.round(rawAvailSpan) }
         }
 
         // Cases 2-4: Open on top, bottom, or both -> stack with exact 32px gap, clamping to bounds
@@ -250,11 +251,11 @@ ApplicationWindow {
         for (var j = 0; j < n; ++j) {
             var itemH = clamped ? Math.max(60, Math.floor((availSpan - gap * (n - 1)) / n)) : midList[j].h
             if (midList[j].key === itemKey) {
-                return { y: Math.round(curY), h: clamped ? Math.round(itemH) : -1 }
+                return { y: Math.round(curY), h: clamped ? Math.round(itemH) : -1, availSpan: Math.round(rawAvailSpan) }
             }
             curY += itemH + gap
         }
-        return { y: Math.round(startY), h: -1 }
+        return { y: Math.round(startY), h: -1, availSpan: Math.round(rawAvailSpan) }
     }
 
     function pipRectForZone(zone) {
@@ -273,10 +274,11 @@ ApplicationWindow {
             var slot = computeMidSideSlot(zone === "mid-left" ? "left" : "right", "pip", h)
             ry = slot.y
             if (slot.h > 0) rh = slot.h
+            return { x: rx, y: ry, w: w, h: rh, fits: slot.availSpan >= h }
         } else if (zone === "bottom-left" || zone === "bottom-center" || zone === "bottom-right") {
             ry = ph - h - edge - botOff
         }
-        return { x: rx, y: ry, w: w, h: rh }
+        return { x: rx, y: ry, w: w, h: rh, fits: true }
     }
 
     function newsRectForZone(zone, hasTopRightPip) {
@@ -344,10 +346,11 @@ ApplicationWindow {
             var slot = computeMidSideSlot(zone === "mid-left" ? "left" : "right", itemKey, h)
             ry = slot.y
             if (slot.h > 0) rh = slot.h
+            return { x: rx, y: ry, w: rw, h: rh, fits: slot.availSpan >= h }
         } else if (zone === "bottom-left" || zone === "bottom-center" || zone === "bottom-right") {
             ry = ph - h - edge - botOff
         }
-        return { x: rx, y: ry, w: rw, h: rh }
+        return { x: rx, y: ry, w: rw, h: rh, fits: true }
     }
 
     function tortoiseRectPadded(pad) {
@@ -363,7 +366,10 @@ ApplicationWindow {
         return { x: x1 - pad, y: y1 - pad, w: (x2 - x1) + pad * 2, h: (y2 - y1) + pad * 2 }
     }
 
-    // Unified corner-only tortoise avoidance for PiP, Breaking News, and corner/side widgets.
+    // Unified tortoise avoidance for PiP, Breaking News, and corner/side widgets.
+    // Items placed in corners ONLY move to another unoccupied corner (never to mid-left/mid-right).
+    // Items placed in mid-left / mid-right may move to an unoccupied corner OR the opposite side's
+    // middle slot (mid-right / mid-left) when all corners are taken or covered by Pickle.
     function resolveCornerAvoidance(curZone, returnClearSinceMs, prefZone, isActive, rectFn, obstacles, tRect, tHyst, hasBox, immediate, now, dwellMs) {
         if (!window.avoidTortoiseOverlays || !isActive) {
             return { zone: prefZone, returnClearSinceMs: 0 }
@@ -382,6 +388,10 @@ ApplicationWindow {
         }
 
         var corners = ["bottom-right", "bottom-left", "top-right", "top-left"]
+        var isPrefMid = (prefZone === "mid-left" || prefZone === "mid-right")
+        var candidates = isPrefMid
+            ? ["bottom-right", "bottom-left", "top-right", "top-left", "mid-right", "mid-left"]
+            : corners
         var prefR = rectFn(prefZone)
         var effectiveCur = curZone || prefZone
         var curR = rectFn(effectiveCur)
@@ -407,8 +417,9 @@ ApplicationWindow {
             return sum
         }
 
-        var curIsCorner = corners.indexOf(effectiveCur) >= 0
-        var curBlocked = (effectiveCur !== prefZone && !curIsCorner)
+        var curAllowed = candidates.indexOf(effectiveCur) >= 0
+        var curFits = (curR.fits === undefined) ? true : !!curR.fits
+        var curBlocked = (effectiveCur !== prefZone && (!curAllowed || !curFits))
             || rectOverlapArea(curR, tRect) > 0
             || (effectiveCur !== prefZone && obstacleOverlap(curR) > 0)
 
@@ -419,15 +430,19 @@ ApplicationWindow {
             return { zone: prefZone, returnClearSinceMs: 0 }
         }
 
-        // Only move to an unoccupied corner (never stack on top of HUD / PiP / another widget).
+        // Only move to an unoccupied slot (never stack on top of HUD / PiP / another widget).
+        // For mid-side items, prefer an empty tortoise-free corner first, then the opposite mid-side slot.
         var bestFreeZ = ""
         var bestFreeR = null
         var bestFreeScore = 1e18
-        for (var i = 0; i < corners.length; i++) {
-            var z = corners[i]
+        for (var i = 0; i < candidates.length; i++) {
+            var z = candidates[i]
             var r = rectFn(z)
+            if (r.fits === false) continue
             if (obstacleOverlap(r) > 0) continue
+            var isMidPenalty = (z === "mid-left" || z === "mid-right") ? 5000.0 : 0.0
             var score = rectOverlapArea(r, tRect) * 100.0
+                      + isMidPenalty
                       + rectCenterDist(r, prefR) * 0.05
                       + (z === prefZone ? -15 : 0)
             if (score < bestFreeScore) {
@@ -458,7 +473,7 @@ ApplicationWindow {
         var hasBox = window.activeCameraMatchesHouseBox && sensors.hasHouseBox
 
         var hudRect = (settings.showEnvironmentalOverlay && typeof plcCornerHud !== "undefined" && plcCornerHud)
-            ? { x: 16, y: 16, w: Math.max(545, plcCornerHud.width) + 32, h: Math.max(300, plcCornerHud.height) + 32 }
+            ? { x: 16, y: 16, w: Math.max(545, plcCornerHud.width) + 32, h: Math.max(240, plcCornerHud.height) + 32 }
             : null
 
         var pipActive = !!(activePipConfig && activePipConfig.enabled && activePipConfig.sourceStream)
@@ -486,7 +501,7 @@ ApplicationWindow {
         var tRect = hasBox ? tortoiseRectPadded(24) : null
         var tHyst = hasBox ? tortoiseRectPadded(64) : null
 
-        // 1. Resolve PiP corner
+        // 1. Resolve PiP
         var pipRes = resolveCornerAvoidance(
             resolvedPipCorner, pipReturnClearSinceMs, prefPip, pipActive,
             function(z) { return pipRectForZone(z) },
@@ -497,7 +512,7 @@ ApplicationWindow {
         var effPip = pipActive ? paddedObstacle(pipRectForZone(resolvedPipCorner)) : null
         var effTopRightPip = pipActive && resolvedPipCorner === "top-right"
 
-        // 2. Resolve Breaking News corner
+        // 2. Resolve Breaking News
         var newsRes = resolveCornerAvoidance(
             resolvedNewsPlacement, newsReturnClearSinceMs, prefNews, newsActive,
             function(z) { return newsRectForZone(z, effTopRightPip) },
@@ -561,6 +576,7 @@ ApplicationWindow {
     Connections {
         target: settings
         function onShowEnvironmentalOverlayChanged() { window.resolveAvoidanceZones(true) }
+        function onShowHudHeaderChanged() { window.resolveAvoidanceZones(true) }
     }
 
     Connections {
@@ -814,6 +830,7 @@ ApplicationWindow {
         property bool buzzerEnabled: false
         property bool showTimeOverlay: true
         property bool showEnvironmentalOverlay: true
+        property bool showHudHeader: true
         property bool showTortoiseTag: true
         property bool showTortoiseBox: false
         property bool avoidTortoiseOverlays: false
@@ -1443,6 +1460,7 @@ ApplicationWindow {
 
                 visible: settings.showEnvironmentalOverlay
                 isYard: window.activeCameraIsYard
+                showHeader: settings.showHudHeader
                 showClock: settings.showTimeOverlay
 
                 houseTemp: sensors.houseTemp

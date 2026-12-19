@@ -39,13 +39,14 @@ RUN if [ -f /ctx/CMakeLists.txt ]; then \
 
 RUN --mount=type=cache,id=terrapin-ccache,target=/ccache \
     export CCACHE_DIR=/ccache \
-           CCACHE_BASEDIR=/src \
+           CCACHE_BASEDIR=/ \
+           CCACHE_NOHASHDIR=true \
            CCACHE_MAXSIZE=1G \
-           CCACHE_PCH_EXTSUM=true \
-           CCACHE_SLOPPINESS=pch_defines,time_macros,include_file_mtime,include_file_ctime && \
+           CCACHE_SLOPPINESS=time_macros,include_file_mtime,include_file_ctime && \
     cmake -G Ninja -B /build -S /src \
       -DCMAKE_BUILD_TYPE=Release \
       -DTERRAPIN_ENABLE_LIBCAMERA=OFF \
+      -DTERRAPIN_USE_PCH=OFF \
       -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
       -DCMAKE_C_COMPILER_LAUNCHER=ccache && \
     cmake --build /build --parallel "$(nproc)" && \

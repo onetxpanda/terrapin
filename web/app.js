@@ -722,6 +722,7 @@
     };
     const hudDraft = {
       showEnvironmentalOverlay: hud.showEnvironmentalOverlay !== undefined ? !!hud.showEnvironmentalOverlay : (state.live?.showEnvironmentalOverlay !== false),
+      showHudHeader: hud.showHudHeader !== undefined ? !!hud.showHudHeader : true,
       showTimeOverlay: hud.showTimeOverlay !== undefined ? !!hud.showTimeOverlay : true,
       showTortoiseTag: hud.showTortoiseTag !== undefined ? !!hud.showTortoiseTag : true,
       showTortoiseBox: !!hud.showTortoiseBox,
@@ -1504,6 +1505,7 @@
     const h = d.hud;
     const rows = [
       { key: 'showEnvironmentalOverlay', title: 'Habitat HUD', sub: 'Top-Left climate & thermostat card' },
+      { key: 'showHudHeader', title: 'HUD Title Row', sub: 'Location label, mode & clock at top of HUD' },
       { key: 'showTimeOverlay', title: 'Clock', sub: 'Current time inside the HUD' },
       { key: 'showTortoiseTag', title: 'Tortoise Temp Tag', sub: 'Shell temperature callout on Pickle' },
       { key: 'showTortoiseBox', title: 'Tortoise Bounding Box', sub: 'Subtle corner brackets around Pickle' },
@@ -2926,6 +2928,15 @@
             <div class="tile-sub">PLC corner thermostat card</div>
           </div>
           <span class="pill-badge${ov.showEnvironmentalOverlay ? ' on' : ''}">${ov.showEnvironmentalOverlay ? 'ON' : 'OFF'}</span>
+        </button>
+
+        <button type="button" class="toggle-tile${ov.showHudHeader !== false ? ' on' : ''}" data-ov="showHudHeader">
+          <div class="tile-icon">${ICONS.news}</div>
+          <div class="tile-body">
+            <div class="tile-title">HUD Title Row</div>
+            <div class="tile-sub">Location, mode &amp; clock header</div>
+          </div>
+          <span class="pill-badge${ov.showHudHeader !== false ? ' on' : ''}">${ov.showHudHeader !== false ? 'ON' : 'OFF'}</span>
         </button>
 
         <button type="button" class="toggle-tile${ov.showTortoiseTag ? ' on' : ''}" data-ov="showTortoiseTag">
