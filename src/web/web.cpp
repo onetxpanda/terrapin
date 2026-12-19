@@ -133,7 +133,10 @@ void Web::startCaptureLoop() {
 static QString sanitizeBnStyle(const QString &s) {
     const QString v = s.trimmed().toLower();
     if (v == QStringLiteral("glass") || v == QStringLiteral("alert") ||
-        v == QStringLiteral("classic") || v == QStringLiteral("occasion")) {
+        v == QStringLiteral("classic") || v == QStringLiteral("occasion") ||
+        v == QStringLiteral("editorial") || v == QStringLiteral("sunset") ||
+        v == QStringLiteral("botanical") || v == QStringLiteral("neon") ||
+        v == QStringLiteral("retro") || v == QStringLiteral("sports")) {
         return v;
     }
     return QStringLiteral("breaking");

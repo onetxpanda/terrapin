@@ -5,7 +5,7 @@ Item {
     id: newsRoot
 
     property bool active: false
-    property string newsStyle: "breaking" // "breaking" | "glass" | "alert" | "classic" | "occasion"
+    property string newsStyle: "breaking" // "breaking" | "occasion" | "editorial" | "sunset" | "botanical" | "neon" | "retro" | "sports" | "glass" | "alert" | "classic"
     property string iconName: "hibiscus" // "clover" | "lettuce" | "cactus" | "hibiscus" | "tortoise" | "sun" | "bath" | "moon" | "strawberry"
     property string newsSize: "normal" // "small" | "normal" | "large"
     property string kicker: "BREAKING NEWS"
@@ -25,6 +25,12 @@ Item {
         if (k.length > 0) return k.toUpperCase()
         if (newsStyle === "glass") return "LIVE UPDATE"
         if (newsStyle === "alert") return "SPECIAL REPORT"
+        if (newsStyle === "editorial") return "FIELD NOTES"
+        if (newsStyle === "sunset") return "DESERT WATCH"
+        if (newsStyle === "botanical") return "HABITAT LOG"
+        if (newsStyle === "neon") return "LIVE FEED"
+        if (newsStyle === "retro") return "REC // CAM 01"
+        if (newsStyle === "sports") return "LIVE PLAY"
         return "BREAKING NEWS"
     }
     readonly property bool hasSubline: (subline || "").trim().length > 0
@@ -45,6 +51,12 @@ Item {
         if (newsStyle === "alert") return alertCard.implicitWidth
         if (newsStyle === "classic") return classicWrap.implicitWidth
         if (newsStyle === "occasion") return occasionCard.implicitWidth
+        if (newsStyle === "editorial") return editorialCard.implicitWidth
+        if (newsStyle === "sunset") return sunsetCard.implicitWidth
+        if (newsStyle === "botanical") return botanicalCard.implicitWidth
+        if (newsStyle === "neon") return neonCard.implicitWidth
+        if (newsStyle === "retro") return retroCard.implicitWidth
+        if (newsStyle === "sports") return sportsCard.implicitWidth
         return breakingCard.implicitWidth
     }
 
@@ -66,6 +78,12 @@ Item {
         if (newsStyle === "alert") return alertCard.implicitHeight
         if (newsStyle === "classic") return classicWrap.implicitHeight
         if (newsStyle === "occasion") return occasionCard.implicitHeight
+        if (newsStyle === "editorial") return editorialCard.implicitHeight
+        if (newsStyle === "sunset") return sunsetCard.implicitHeight
+        if (newsStyle === "botanical") return botanicalCard.implicitHeight
+        if (newsStyle === "neon") return neonCard.implicitHeight
+        if (newsStyle === "retro") return retroCard.implicitHeight
+        if (newsStyle === "sports") return sportsCard.implicitHeight
         return breakingCard.implicitHeight
     }
 
@@ -677,6 +695,547 @@ Item {
                         wrapMode: Text.WordWrap
                         maximumLineCount: 2
                         elide: Text.ElideRight
+                    }
+                }
+            }
+        }
+    }
+
+    // ── STYLE 6: DOCUMENTARY (Cinema Gold-Rule Editorial) ────────────────────
+    Item {
+        id: editorialWrap
+        visible: newsRoot.newsStyle === "editorial"
+        anchors.fill: parent
+
+        Rectangle {
+            anchors.fill: editorialCard
+            anchors.topMargin: 10
+            anchors.bottomMargin: -10
+            radius: 16
+            color: "#52000000"
+        }
+
+        Rectangle {
+            id: editorialCard
+            width: parent.width
+            implicitWidth: editorialCol.implicitWidth + 56
+            implicitHeight: editorialCol.implicitHeight + newsRoot.sz(newsRoot.isTopCompact ? 30 : 40)
+            height: implicitHeight
+            radius: 14
+            color: "#D90A0C10"
+            border.color: "#33FACC15"
+            border.width: 1.5
+
+            Rectangle {
+                anchors.left: parent.left
+                anchors.leftMargin: 18
+                anchors.top: parent.top
+                anchors.topMargin: 16
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: 16
+                width: 5
+                radius: 2
+                color: "#FACC15"
+            }
+
+            ColumnLayout {
+                id: editorialCol
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.leftMargin: 38
+                anchors.rightMargin: 26
+                spacing: 4
+
+                Text {
+                    Layout.fillWidth: true
+                    text: newsRoot.resolvedKicker
+                    color: "#FACC15"
+                    font.pixelSize: newsRoot.sz(newsRoot.isTopCompact ? 14 : 17)
+                    font.weight: Font.Black
+                    font.letterSpacing: 3.0
+                    elide: Text.ElideRight
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    text: newsRoot.headline
+                    color: "#FAFAF9"
+                    font.pixelSize: newsRoot.sz(newsRoot.isTopCompact ? 27 : 38)
+                    font.weight: Font.DemiBold
+                    wrapMode: Text.WordWrap
+                    maximumLineCount: 2
+                    elide: Text.ElideRight
+                }
+
+                Text {
+                    visible: newsRoot.hasSubline
+                    Layout.fillWidth: true
+                    text: newsRoot.subline
+                    color: "#A8A29E"
+                    font.pixelSize: newsRoot.sz(newsRoot.isTopCompact ? 17 : 21)
+                    wrapMode: Text.WordWrap
+                    maximumLineCount: 2
+                    elide: Text.ElideRight
+                }
+            }
+        }
+    }
+
+    // ── STYLE 7: DESERT SUNSET (Warm Terracotta & Gold) ──────────────────────
+    Item {
+        id: sunsetWrap
+        visible: newsRoot.newsStyle === "sunset"
+        anchors.fill: parent
+
+        Rectangle {
+            anchors.fill: sunsetCard
+            anchors.topMargin: 10
+            anchors.bottomMargin: -10
+            radius: 24
+            color: "#55000000"
+        }
+
+        Rectangle {
+            id: sunsetCard
+            width: parent.width
+            implicitWidth: sunsetCol.implicitWidth + 56
+            implicitHeight: sunsetCol.implicitHeight + newsRoot.sz(newsRoot.isTopCompact ? 32 : 42)
+            height: implicitHeight
+            radius: 22
+            border.color: "#7AFBBF24"
+            border.width: 2
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0.0; color: "#E67C2D12" }
+                GradientStop { position: 0.55; color: "#E69A3412" }
+                GradientStop { position: 1.0; color: "#E64A1D48" }
+            }
+
+            ColumnLayout {
+                id: sunsetCol
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.leftMargin: 26
+                anchors.rightMargin: 26
+                spacing: 5
+
+                RowLayout {
+                    spacing: 8
+                    Rectangle {
+                        width: 10; height: 10; radius: 5
+                        color: "#FDE047"
+                        Layout.alignment: Qt.AlignVCenter
+                    }
+                    Text {
+                        Layout.fillWidth: true
+                        text: newsRoot.resolvedKicker
+                        color: "#FDE68A"
+                        font.pixelSize: newsRoot.sz(newsRoot.isTopCompact ? 14 : 18)
+                        font.weight: Font.Black
+                        font.letterSpacing: 2.0
+                        elide: Text.ElideRight
+                    }
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    text: newsRoot.headline
+                    color: "#FFFBEB"
+                    font.pixelSize: newsRoot.sz(newsRoot.isTopCompact ? 28 : 39)
+                    font.weight: Font.ExtraBold
+                    wrapMode: Text.WordWrap
+                    maximumLineCount: 2
+                    elide: Text.ElideRight
+                }
+
+                Text {
+                    visible: newsRoot.hasSubline
+                    Layout.fillWidth: true
+                    text: newsRoot.subline
+                    color: "#FED7AA"
+                    font.pixelSize: newsRoot.sz(newsRoot.isTopCompact ? 17 : 21)
+                    wrapMode: Text.WordWrap
+                    maximumLineCount: 2
+                    elide: Text.ElideRight
+                }
+            }
+        }
+    }
+
+    // ── STYLE 8: BOTANICAL (Deep Forest & Sage Gold) ─────────────────────────
+    Item {
+        id: botanicalWrap
+        visible: newsRoot.newsStyle === "botanical"
+        anchors.fill: parent
+
+        Rectangle {
+            anchors.fill: botanicalCard
+            anchors.topMargin: 10
+            anchors.bottomMargin: -10
+            radius: 22
+            color: "#52000000"
+        }
+
+        Rectangle {
+            id: botanicalCard
+            width: parent.width
+            implicitWidth: botanicalCol.implicitWidth + 58
+            implicitHeight: botanicalCol.implicitHeight + newsRoot.sz(newsRoot.isTopCompact ? 34 : 44)
+            height: implicitHeight
+            radius: 20
+            border.color: "#734ADE80"
+            border.width: 2
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0.0; color: "#E605241B" }
+                GradientStop { position: 1.0; color: "#E60B3B2B" }
+            }
+
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: 6
+                radius: 15
+                color: "transparent"
+                border.color: "#2EFDE68A"
+                border.width: 1
+            }
+
+            ColumnLayout {
+                id: botanicalCol
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.leftMargin: 28
+                anchors.rightMargin: 28
+                spacing: 4
+
+                RowLayout {
+                    spacing: 8
+                    Text {
+                        text: "✦"
+                        color: "#FDE68A"
+                        font.pixelSize: newsRoot.sz(newsRoot.isTopCompact ? 14 : 18)
+                    }
+                    Text {
+                        Layout.fillWidth: true
+                        text: newsRoot.resolvedKicker
+                        color: "#86EFAC"
+                        font.pixelSize: newsRoot.sz(newsRoot.isTopCompact ? 14 : 17)
+                        font.weight: Font.ExtraBold
+                        font.letterSpacing: 2.0
+                        elide: Text.ElideRight
+                    }
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    text: newsRoot.headline
+                    color: "#F0FDF4"
+                    font.pixelSize: newsRoot.sz(newsRoot.isTopCompact ? 27 : 38)
+                    font.weight: Font.Bold
+                    wrapMode: Text.WordWrap
+                    maximumLineCount: 2
+                    elide: Text.ElideRight
+                }
+
+                Text {
+                    visible: newsRoot.hasSubline
+                    Layout.fillWidth: true
+                    text: newsRoot.subline
+                    color: "#BBF7D0"
+                    font.pixelSize: newsRoot.sz(newsRoot.isTopCompact ? 17 : 21)
+                    wrapMode: Text.WordWrap
+                    maximumLineCount: 2
+                    elide: Text.ElideRight
+                }
+            }
+        }
+    }
+
+    // ── STYLE 9: CYBER NEON (Electric Cyan & Magenta Glow) ───────────────────
+    Item {
+        id: neonWrap
+        visible: newsRoot.newsStyle === "neon"
+        anchors.fill: parent
+
+        Rectangle {
+            anchors.fill: neonCard
+            anchors.margins: -3
+            radius: 23
+            color: "#2E22D3EE"
+        }
+
+        Rectangle {
+            id: neonCard
+            width: parent.width
+            implicitWidth: neonCol.implicitWidth + 56
+            implicitHeight: neonCol.implicitHeight + newsRoot.sz(newsRoot.isTopCompact ? 38 : 48)
+            height: implicitHeight
+            radius: 20
+            color: "#EB09081B"
+            border.color: "#9922D3EE"
+            border.width: 2
+            clip: true
+
+            Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                height: 6
+                gradient: Gradient {
+                    orientation: Gradient.Horizontal
+                    GradientStop { position: 0.0; color: "#22D3EE" }
+                    GradientStop { position: 0.5; color: "#A855F7" }
+                    GradientStop { position: 1.0; color: "#EC4899" }
+                }
+            }
+
+            ColumnLayout {
+                id: neonCol
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.verticalCenterOffset: 3
+                anchors.leftMargin: 26
+                anchors.rightMargin: 26
+                spacing: 5
+
+                Text {
+                    Layout.fillWidth: true
+                    text: newsRoot.resolvedKicker
+                    color: "#22D3EE"
+                    font.pixelSize: newsRoot.sz(newsRoot.isTopCompact ? 14 : 18)
+                    font.weight: Font.Black
+                    font.letterSpacing: 2.2
+                    elide: Text.ElideRight
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    text: newsRoot.headline
+                    color: "#FFFFFF"
+                    font.pixelSize: newsRoot.sz(newsRoot.isTopCompact ? 27 : 38)
+                    font.weight: Font.ExtraBold
+                    wrapMode: Text.WordWrap
+                    maximumLineCount: 2
+                    elide: Text.ElideRight
+                }
+
+                Text {
+                    visible: newsRoot.hasSubline
+                    Layout.fillWidth: true
+                    text: newsRoot.subline
+                    color: "#D8B4FE"
+                    font.pixelSize: newsRoot.sz(newsRoot.isTopCompact ? 17 : 21)
+                    wrapMode: Text.WordWrap
+                    maximumLineCount: 2
+                    elide: Text.ElideRight
+                }
+            }
+        }
+    }
+
+    // ── STYLE 10: RETRO VHS / ARCADE (Scanline CRT) ──────────────────────────
+    Item {
+        id: retroWrap
+        visible: newsRoot.newsStyle === "retro"
+        anchors.fill: parent
+
+        Rectangle {
+            anchors.fill: retroCard
+            anchors.topMargin: 8
+            anchors.bottomMargin: -8
+            radius: 10
+            color: "#5A000000"
+        }
+
+        Rectangle {
+            id: retroCard
+            width: parent.width
+            implicitWidth: retroCol.implicitWidth + 52
+            implicitHeight: retroCol.implicitHeight + newsRoot.sz(newsRoot.isTopCompact ? 38 : 48)
+            height: implicitHeight
+            radius: 8
+            color: "#ED111318"
+            border.color: "#B3F59E0B"
+            border.width: 2
+            clip: true
+
+            // Top twin retro stripes
+            Rectangle { anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top; height: 4; color: "#F59E0B" }
+            Rectangle { anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top; anchors.topMargin: 4; height: 3; color: "#14B8A6" }
+
+            // Subtle CRT scanlines
+            Column {
+                anchors.fill: parent
+                spacing: 4
+                opacity: 0.08
+                Repeater {
+                    model: 40
+                    Rectangle { width: retroCard.width; height: 2; color: "#FFFFFF" }
+                }
+            }
+
+            ColumnLayout {
+                id: retroCol
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.verticalCenterOffset: 3
+                anchors.leftMargin: 24
+                anchors.rightMargin: 24
+                spacing: 4
+
+                RowLayout {
+                    spacing: 8
+                    Rectangle {
+                        width: 9; height: 9; radius: 4.5
+                        color: "#EF4444"
+                        Layout.alignment: Qt.AlignVCenter
+                    }
+                    Text {
+                        Layout.fillWidth: true
+                        text: newsRoot.resolvedKicker
+                        color: "#FBBF24"
+                        font.family: "monospace"
+                        font.pixelSize: newsRoot.sz(newsRoot.isTopCompact ? 15 : 19)
+                        font.weight: Font.Bold
+                        font.letterSpacing: 1.6
+                        elide: Text.ElideRight
+                    }
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    text: newsRoot.headline
+                    color: "#F8FAFC"
+                    font.pixelSize: newsRoot.sz(newsRoot.isTopCompact ? 27 : 38)
+                    font.weight: Font.Black
+                    wrapMode: Text.WordWrap
+                    maximumLineCount: 2
+                    elide: Text.ElideRight
+                }
+
+                Text {
+                    visible: newsRoot.hasSubline
+                    Layout.fillWidth: true
+                    text: newsRoot.subline
+                    color: "#5EEAD4"
+                    font.family: "monospace"
+                    font.pixelSize: newsRoot.sz(newsRoot.isTopCompact ? 16 : 20)
+                    wrapMode: Text.WordWrap
+                    maximumLineCount: 2
+                    elide: Text.ElideRight
+                }
+            }
+        }
+    }
+
+    // ── STYLE 11: SPORTS TICKER (Cobalt Block + Electric Lime) ───────────────
+    Item {
+        id: sportsWrap
+        visible: newsRoot.newsStyle === "sports"
+        anchors.fill: parent
+
+        Rectangle {
+            anchors.fill: sportsCard
+            anchors.topMargin: 10
+            anchors.bottomMargin: -10
+            radius: 14
+            color: "#5A000000"
+        }
+
+        Rectangle {
+            id: sportsCard
+            width: parent.width
+            implicitWidth: sportsCol.implicitWidth + 52
+            implicitHeight: sportsCol.implicitHeight
+            height: implicitHeight
+            radius: 12
+            color: "#E80F172A"
+            border.color: "#4D3B82F6"
+            border.width: 2
+            clip: true
+
+            ColumnLayout {
+                id: sportsCol
+                width: parent.width
+                spacing: 0
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    implicitHeight: sportsHeadRow.implicitHeight + (newsRoot.isTopCompact ? 12 : 16)
+                    Layout.preferredHeight: implicitHeight
+                    gradient: Gradient {
+                        orientation: Gradient.Horizontal
+                        GradientStop { position: 0.0; color: "#2563EB" }
+                        GradientStop { position: 0.8; color: "#1D4ED8" }
+                        GradientStop { position: 1.0; color: "#1E3A8A" }
+                    }
+
+                    Rectangle {
+                        anchors.left: parent.left
+                        anchors.top: parent.top
+                        anchors.bottom: parent.bottom
+                        width: 7
+                        color: "#A3E635"
+                    }
+
+                    RowLayout {
+                        id: sportsHeadRow
+                        anchors.fill: parent
+                        anchors.leftMargin: 22
+                        anchors.rightMargin: 20
+                        Text {
+                            Layout.fillWidth: true
+                            text: newsRoot.resolvedKicker
+                            color: "#FFFFFF"
+                            font.pixelSize: newsRoot.sz(newsRoot.isTopCompact ? 15 : 19)
+                            font.weight: Font.Black
+                            font.letterSpacing: 1.8
+                            elide: Text.ElideRight
+                        }
+                    }
+                }
+
+                Item {
+                    Layout.fillWidth: true
+                    implicitHeight: sportsBodyCol.implicitHeight + newsRoot.sz(newsRoot.isTopCompact ? 22 : 30)
+                    Layout.preferredHeight: implicitHeight
+
+                    ColumnLayout {
+                        id: sportsBodyCol
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.leftMargin: 22
+                        anchors.rightMargin: 22
+                        spacing: 4
+
+                        Text {
+                            Layout.fillWidth: true
+                            text: newsRoot.headline
+                            color: "#FFFFFF"
+                            font.pixelSize: newsRoot.sz(newsRoot.isTopCompact ? 28 : 39)
+                            font.weight: Font.Black
+                            wrapMode: Text.WordWrap
+                            maximumLineCount: 2
+                            elide: Text.ElideRight
+                        }
+
+                        Text {
+                            visible: newsRoot.hasSubline
+                            Layout.fillWidth: true
+                            text: newsRoot.subline
+                            color: "#BEF264"
+                            font.pixelSize: newsRoot.sz(newsRoot.isTopCompact ? 17 : 21)
+                            font.weight: Font.DemiBold
+                            wrapMode: Text.WordWrap
+                            maximumLineCount: 2
+                            elide: Text.ElideRight
+                        }
                     }
                 }
             }

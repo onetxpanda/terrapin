@@ -449,11 +449,78 @@
 
   const BN_DEFAULT_KICKERS = {
     breaking: 'BREAKING NEWS',
-    glass: 'LIVE UPDATE',
-    alert: 'SPECIAL REPORT',
-    classic: 'BREAKING NEWS',
     occasion: 'SNACK TIME',
+    editorial: 'FIELD NOTES',
+    sunset: 'DESERT WATCH',
+    botanical: 'HABITAT LOG',
+    neon: 'LIVE FEED',
+    retro: 'REC // CAM 01',
+    sports: 'LIVE PLAY',
+    alert: 'SPECIAL REPORT',
+    glass: 'LIVE UPDATE',
+    classic: 'BREAKING NEWS',
   };
+
+  const BN_STYLES = [
+    { id: 'occasion', name: 'Icon Card', desc: 'Nature & tortoise SVG medallion' },
+    { id: 'breaking', name: 'Breaking News', desc: 'Crimson broadcast header glass' },
+    { id: 'editorial', name: 'Documentary', desc: 'Minimal obsidian with gold rule' },
+    { id: 'sunset', name: 'Desert Sunset', desc: 'Warm terracotta & gold gradient' },
+    { id: 'botanical', name: 'Botanical', desc: 'Deep forest emerald & sage frame' },
+    { id: 'neon', name: 'Cyber Neon', desc: 'Midnight glass & cyan/magenta glow' },
+    { id: 'retro', name: 'Retro VHS', desc: 'CRT scanlines & amber/teal stripe' },
+    { id: 'sports', name: 'Sports Ticker', desc: 'Cobalt block & electric lime bar' },
+    { id: 'alert', name: 'Special Alert', desc: 'Warm amber warning glass' },
+    { id: 'glass', name: 'Live Glass', desc: 'Frosted teal pill matching HUD' },
+    { id: 'classic', name: 'Classic TV', desc: 'Retro red tab over light chyron' },
+  ];
+
+  function renderBannerCardHtml(style, icon, rawKicker, headline, subline) {
+    const kicker = (rawKicker || '').trim() ||
+      (style === 'occasion' ? (BN_ICON_KICKERS[icon] || 'SNACK TIME') : (BN_DEFAULT_KICKERS[style] || 'BREAKING NEWS'));
+    const hl = (headline || '').trim() || 'Headline preview…';
+    const sl = (subline || '').trim();
+    if (style === 'glass') {
+      return `<div class="bn-prev-card-glass"><div class="kpill">${esc(kicker)}</div><div class="tcol"><div class="hl">${esc(hl)}</div>${sl ? `<div class="sl">${esc(sl)}</div>` : ''}</div></div>`;
+    }
+    if (style === 'alert') {
+      return `<div class="bn-prev-card-alert"><div class="kbar"><span>▲</span><span>${esc(kicker)}</span></div><div class="bwrap"><div class="hl">${esc(hl)}</div>${sl ? `<div class="sl">${esc(sl)}</div>` : ''}</div></div>`;
+    }
+    if (style === 'classic') {
+      return `<div class="bn-prev-card-classic"><div class="ktab">${esc(kicker)}</div><div class="cbar"><div class="hl">${esc(hl)}</div>${sl ? `<div class="sl">${esc(sl)}</div>` : ''}</div></div>`;
+    }
+    if (style === 'occasion') {
+      const ic = OCCASION_ICONS[icon] || OCCASION_ICONS.hibiscus;
+      return `<div class="bn-prev-card-occasion"><div class="imed" style="background:${ic.bg};border-color:${ic.border};">${ic.svg}</div><div class="tcol">${(rawKicker || '').trim() ? `<div class="klbl" style="color:${ic.color};">${esc((rawKicker || '').trim())}</div>` : `<div class="klbl" style="color:${ic.color};">${esc(kicker)}</div>`}<div class="hl">${esc(hl)}</div>${sl ? `<div class="sl">${esc(sl)}</div>` : ''}</div></div>`;
+    }
+    if (style === 'editorial') {
+      return `<div class="bn-prev-card-editorial"><div class="econtent"><div class="klbl">${esc(kicker)}</div><div class="hl">${esc(hl)}</div>${sl ? `<div class="sl">${esc(sl)}</div>` : ''}</div></div>`;
+    }
+    if (style === 'sunset') {
+      return `<div class="bn-prev-card-sunset"><div class="krow"><span class="sdot"></span><span>${esc(kicker)}</span></div><div class="hl">${esc(hl)}</div>${sl ? `<div class="sl">${esc(sl)}</div>` : ''}</div>`;
+    }
+    if (style === 'botanical') {
+      return `<div class="bn-prev-card-botanical"><div class="binner"><div class="krow"><span class="bstar">✦</span><span>${esc(kicker)}</span></div><div class="hl">${esc(hl)}</div>${sl ? `<div class="sl">${esc(sl)}</div>` : ''}</div></div>`;
+    }
+    if (style === 'neon') {
+      return `<div class="bn-prev-card-neon"><div class="ntop"></div><div class="nbody"><div class="klbl">${esc(kicker)}</div><div class="hl">${esc(hl)}</div>${sl ? `<div class="sl">${esc(sl)}</div>` : ''}</div></div>`;
+    }
+    if (style === 'retro') {
+      return `<div class="bn-prev-card-retro"><div class="rstripe"></div><div class="rbody"><div class="krow"><span class="rdot"></span><span>${esc(kicker)}</span></div><div class="hl">${esc(hl)}</div>${sl ? `<div class="sl">${esc(sl)}</div>` : ''}</div></div>`;
+    }
+    if (style === 'sports') {
+      return `<div class="bn-prev-card-sports"><div class="kbar"><span>${esc(kicker)}</span></div><div class="bwrap"><div class="hl">${esc(hl)}</div>${sl ? `<div class="sl">${esc(sl)}</div>` : ''}</div></div>`;
+    }
+    return `<div class="bn-prev-card-breaking"><div class="kbar"><span class="kdot"></span><span>${esc(kicker)}</span></div><div class="bwrap"><div class="hl">${esc(hl)}</div>${sl ? `<div class="sl">${esc(sl)}</div>` : ''}</div></div>`;
+  }
+
+  function renderStyleMiniThumb(styleId, iconId, sampleKicker, sampleHeadline) {
+    const k = (sampleKicker || '').trim() ||
+      (styleId === 'occasion' ? (BN_ICON_KICKERS[iconId] || 'SNACK TIME') : (BN_DEFAULT_KICKERS[styleId] || 'BREAKING'));
+    const h = (sampleHeadline || '').trim() || 'Pickle on Cam';
+    const card = renderBannerCardHtml(styleId, iconId, k, h, '');
+    return `<div class="style-mini-wrap"><div class="style-mini-canvas bn-compact bn-size-normal">${card}</div></div>`;
+  }
 
   const BN_ICON_KICKERS = {
     hibiscus: 'HIBISCUS TREAT',
@@ -934,20 +1001,7 @@
     const isCompact = (pos !== 'top-full' && pos !== 'bottom-full');
     const sel = state.sceneTool === 'banner' ? ' is-selected' : '';
     const cls = `stage-overlay-card bn-prev-anchor bn-size-${size}${isCompact ? ' bn-compact' : ''}${sel}`;
-
-    let inner = '';
-    if (style === 'glass') {
-      inner = `<div class="bn-prev-card-glass"><div class="kpill">${esc(kicker)}</div><div class="tcol"><div class="hl">${esc(headline)}</div>${subline ? `<div class="sl">${esc(subline)}</div>` : ''}</div></div>`;
-    } else if (style === 'alert') {
-      inner = `<div class="bn-prev-card-alert"><div class="kbar"><span>▲</span><span>${esc(kicker)}</span></div><div class="bwrap"><div class="hl">${esc(headline)}</div>${subline ? `<div class="sl">${esc(subline)}</div>` : ''}</div></div>`;
-    } else if (style === 'classic') {
-      inner = `<div class="bn-prev-card-classic"><div class="ktab">${esc(kicker)}</div><div class="cbar"><div class="hl">${esc(headline)}</div>${subline ? `<div class="sl">${esc(subline)}</div>` : ''}</div></div>`;
-    } else if (style === 'occasion') {
-      const ic = OCCASION_ICONS[icon] || OCCASION_ICONS.hibiscus;
-      inner = `<div class="bn-prev-card-occasion"><div class="imed" style="background:${ic.bg};border-color:${ic.border};">${ic.svg}</div><div class="tcol">${rawKicker ? `<div class="klbl" style="color:${ic.color};">${esc(rawKicker)}</div>` : ''}<div class="hl">${esc(headline)}</div>${subline ? `<div class="sl">${esc(subline)}</div>` : ''}</div></div>`;
-    } else {
-      inner = `<div class="bn-prev-card-breaking"><div class="kbar"><span class="kdot"></span><span>${esc(kicker)}</span></div><div class="bwrap"><div class="hl">${esc(headline)}</div>${subline ? `<div class="sl">${esc(subline)}</div>` : ''}</div></div>`;
-    }
+    const inner = renderBannerCardHtml(style, icon, rawKicker, headline, subline);
     return `<div class="${cls}" data-select-tool="banner" style="${anchorStyle}" title="Click to edit Banner">${inner}</div>`;
   }
 
@@ -1040,13 +1094,7 @@
       const botFullBlocked = !!occ['bottom-full'];
       const isTopFull = b.position === 'top-full';
       const isBotFull = b.position === 'bottom-full';
-      const styles = [
-        { id: 'breaking', label: 'Breaking' },
-        { id: 'occasion', label: 'Icon Card' },
-        { id: 'glass', label: 'Live Glass' },
-        { id: 'alert', label: 'Alert' },
-        { id: 'classic', label: 'Classic TV' },
-      ];
+      const curStyleMeta = BN_STYLES.find(s => s.id === b.style) || BN_STYLES[0];
       const iconList = [
         { id: 'hibiscus', title: 'Hibiscus' },
         { id: 'clover', title: 'Clover' },
@@ -1076,8 +1124,26 @@
 
         <div class="insp-section">
           <div class="insp-label">Style</div>
-          <div class="chip-strip">
-            ${styles.map(s => `<button type="button" class="chip-btn${b.style === s.id ? ' active' : ''}" data-bn-style="${s.id}">${s.label}</button>`).join('')}
+          <div class="style-dd" id="bnStyleDd">
+            <button type="button" class="style-dd-trigger" id="btnBnStyleDd" aria-haspopup="listbox" aria-expanded="false">
+              ${renderStyleMiniThumb(b.style, b.icon, b.kicker, b.headline)}
+              <div class="style-dd-meta">
+                <div class="style-dd-name">${esc(curStyleMeta.name)}</div>
+                <div class="style-dd-desc">${esc(curStyleMeta.desc)}</div>
+              </div>
+              <span class="style-dd-chev">▾</span>
+            </button>
+            <div class="style-dd-menu" id="bnStyleMenu" role="listbox" style="display:none;">
+              ${BN_STYLES.map(s => `
+                <button type="button" class="style-dd-opt${b.style === s.id ? ' active' : ''}" data-bn-style="${s.id}" role="option">
+                  ${renderStyleMiniThumb(s.id, b.icon, isDefaultKicker(b.kicker) ? '' : b.kicker, b.headline)}
+                  <div class="style-dd-meta">
+                    <div class="style-dd-name">${esc(s.name)}</div>
+                    <div class="style-dd-desc">${esc(s.desc)}</div>
+                  </div>
+                </button>
+              `).join('')}
+            </div>
           </div>
         </div>
 
@@ -1111,10 +1177,10 @@
               </div>
             ` : ''}
           </div>
-          <input id="inSceneBnHeadline" type="text" value="${esc(b.headline)}" placeholder="Headline text…" autocomplete="off">
-          <div class="insp-2col">
-            <input id="inSceneBnKicker" type="text" value="${esc(b.kicker)}" placeholder="Tag / Kicker" autocomplete="off">
-            <input id="inSceneBnSubline" type="text" value="${esc(b.subline)}" placeholder="Optional subline…" autocomplete="off">
+          <div class="msg-stack">
+            <input id="inSceneBnKicker" class="msg-in-kicker" type="text" value="${esc(b.kicker)}" placeholder="TAG / KICKER" autocomplete="off">
+            <input id="inSceneBnHeadline" class="msg-in-headline" type="text" value="${esc(b.headline)}" placeholder="Main headline…" autocomplete="off">
+            <input id="inSceneBnSubline" class="msg-in-subline" type="text" value="${esc(b.subline)}" placeholder="Optional subline…" autocomplete="off">
           </div>
         </div>
 
@@ -1146,22 +1212,60 @@
         b.durationMinutes = parseInt(e.target.value, 10) || 0;
         markSceneDirty(false);
       };
-      body.querySelectorAll('[data-bn-style]').forEach(btn => {
-        btn.onclick = () => {
-          b.style = btn.dataset.bnStyle;
-          if (!b.enabled) {
-            b.enabled = true;
-            const curOcc = getDraftOccupiedZones('banner');
-            if (curOcc[b.position]) b.position = firstFreeCorner(curOcc, 'bottom-right');
+      const ddBtn = document.getElementById('btnBnStyleDd');
+      const ddMenu = document.getElementById('bnStyleMenu');
+      const closeStyleDd = () => {
+        if (ddMenu) ddMenu.style.display = 'none';
+        if (ddBtn) ddBtn.setAttribute('aria-expanded', 'false');
+      };
+      const wireStyleOpts = () => {
+        if (!ddMenu) return;
+        ddMenu.querySelectorAll('[data-bn-style]').forEach(btn => {
+          btn.onclick = (e) => {
+            e.stopPropagation();
+            closeStyleDd();
+            b.style = btn.dataset.bnStyle;
+            if (!b.enabled) {
+              b.enabled = true;
+              const curOcc = getDraftOccupiedZones('banner');
+              if (curOcc[b.position]) b.position = firstFreeCorner(curOcc, 'bottom-right');
+            }
+            if (isDefaultKicker(b.kicker)) {
+              b.kicker = (b.style === 'occasion')
+                ? (BN_ICON_KICKERS[b.icon] || 'SNACK TIME')
+                : (BN_DEFAULT_KICKERS[b.style] || 'BREAKING NEWS');
+            }
+            markSceneDirty(true);
+          };
+        });
+      };
+      if (ddBtn && ddMenu) {
+        ddBtn.onclick = (e) => {
+          e.stopPropagation();
+          const open = ddMenu.style.display === 'none';
+          if (open) {
+            ddMenu.innerHTML = BN_STYLES.map(s => `
+              <button type="button" class="style-dd-opt${b.style === s.id ? ' active' : ''}" data-bn-style="${s.id}" role="option">
+                ${renderStyleMiniThumb(s.id, b.icon, isDefaultKicker(b.kicker) ? '' : b.kicker, b.headline)}
+                <div class="style-dd-meta">
+                  <div class="style-dd-name">${esc(s.name)}</div>
+                  <div class="style-dd-desc">${esc(s.desc)}</div>
+                </div>
+              </button>
+            `).join('');
+            wireStyleOpts();
           }
-          if (isDefaultKicker(b.kicker)) {
-            b.kicker = (b.style === 'occasion')
-              ? (BN_ICON_KICKERS[b.icon] || 'SNACK TIME')
-              : (BN_DEFAULT_KICKERS[b.style] || 'BREAKING NEWS');
-          }
-          markSceneDirty(true);
+          ddMenu.style.display = open ? 'flex' : 'none';
+          ddBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
         };
-      });
+        const onDocClick = (e) => {
+          const wrap = document.getElementById('bnStyleDd');
+          if (!wrap) { document.removeEventListener('click', onDocClick); return; }
+          if (!wrap.contains(e.target)) closeStyleDd();
+        };
+        document.addEventListener('click', onDocClick);
+      }
+      wireStyleOpts();
       body.querySelectorAll('[data-bn-icon]').forEach(btn => {
         btn.onclick = () => {
           b.icon = btn.dataset.bnIcon;
