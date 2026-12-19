@@ -109,26 +109,13 @@ Item {
                 Layout.fillWidth: true
                 spacing: 10
 
-                RowLayout {
+                Text {
                     Layout.fillWidth: true
-                    spacing: 8
-
-                    Text {
-                        Layout.fillWidth: true
-                        text: "TODAY'S ACTIVITY"
-                        color: "#94A3B8"
-                        font.pixelSize: 15
-                        font.weight: Font.Bold
-                        font.letterSpacing: 1.2
-                    }
-
-                    Rectangle {
-                        width: 8
-                        height: 8
-                        radius: 4
-                        color: "#34D399"
-                        opacity: 0.85
-                    }
+                    text: "TODAY'S ACTIVITY"
+                    color: "#94A3B8"
+                    font.pixelSize: 15
+                    font.weight: Font.Bold
+                    font.letterSpacing: 1.2
                 }
 
                 Rectangle {
