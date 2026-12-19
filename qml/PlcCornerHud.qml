@@ -335,17 +335,17 @@ Item {
 
                             Rectangle {
                                 visible: modelData.active
-                                implicitWidth: 70
-                                implicitHeight: 100
-                                radius: 14
+                                implicitWidth: 82
+                                implicitHeight: 117
+                                radius: 15
                                 color: modelData.isNow ? "#1F38BDF8" : "#2264748B"
                                 border.color: modelData.isNow ? "#5938BDF8" : "#4494A3B8"
                                 border.width: 2
 
                                 ColumnLayout {
                                     anchors.fill: parent
-                                    anchors.topMargin: 7
-                                    anchors.bottomMargin: 7
+                                    anchors.topMargin: 8
+                                    anchors.bottomMargin: 8
                                     anchors.leftMargin: 4
                                     anchors.rightMargin: 4
                                     spacing: 2
@@ -354,7 +354,7 @@ Item {
                                         Layout.alignment: Qt.AlignHCenter
                                         text: modelData.label
                                         color: modelData.isNow ? "#7DD3FC" : "#94A3B8"
-                                        font.pixelSize: 13
+                                        font.pixelSize: 15
                                         font.weight: Font.ExtraBold
                                         font.letterSpacing: 0.8
                                     }
@@ -362,8 +362,8 @@ Item {
                                     Canvas {
                                         id: wxCanvas
                                         Layout.alignment: Qt.AlignHCenter
-                                        Layout.preferredWidth: 36
-                                        Layout.preferredHeight: 36
+                                        Layout.preferredWidth: 42
+                                        Layout.preferredHeight: 42
                                         property string cond: String(modelData.cond || "").toLowerCase()
                                         onCondChanged: requestPaint()
                                         Component.onCompleted: requestPaint()
@@ -372,6 +372,7 @@ Item {
                                             var ctx = getContext("2d")
                                             ctx.reset()
                                             ctx.clearRect(0, 0, width, height)
+                                            ctx.scale(width / 36.0, height / 36.0)
                                             var c = cond
                                             var drawCloud = function(ox, oy, s, fill) {
                                                 ctx.fillStyle = fill
@@ -482,7 +483,7 @@ Item {
                                         visible: modelData.hasTemp
                                         text: Math.round(modelData.temp) + "°"
                                         color: "#FFFFFF"
-                                        font.pixelSize: 20
+                                        font.pixelSize: 23
                                         font.weight: Font.ExtraBold
                                     }
                                 }
