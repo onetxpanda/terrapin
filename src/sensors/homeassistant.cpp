@@ -468,6 +468,14 @@ void HomeAssistant::handleNewStateData(QString entity_id, QVariantMap state, boo
         } else {
             sensorValue.text_value = trimmed;
         }
+    } else if (entity_id.compare(QStringLiteral("sensor.tortoise_location"), Qt::CaseInsensitive) == 0) {
+        const QString trimmed = stateStr.trimmed();
+        if (!trimmed.isEmpty() &&
+            trimmed.compare(QStringLiteral("unknown"), Qt::CaseInsensitive) != 0 &&
+            trimmed.compare(QStringLiteral("unavailable"), Qt::CaseInsensitive) != 0) {
+            sensorValue.sensor_type = SensorTypes::SensorType::TextValue;
+            sensorValue.text_value = trimmed;
+        }
     } else if (attributes.contains("device_class")) {
         auto device_class = attributes.value("device_class").toString();
 

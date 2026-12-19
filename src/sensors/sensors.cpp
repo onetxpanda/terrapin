@@ -448,7 +448,6 @@ void Sensors::process(SensorValue sensorValue) {
             }
         }
         if (sensorValue.state.has_value()) {
-            const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
             if (idLower == uvEnt) {
                 m_uv_on = sensorValue.state.value();
                 hudChanged = true;
@@ -464,63 +463,6 @@ void Sensors::process(SensorValue sensorValue) {
                 }
                 m_has_awake_state = true;
                 m_tortoise_awake = nextAwake;
-            }
-            if (idLower == QStringLiteral("binary_sensor.tortoise_in_house")) {
-                const bool nextIn = sensorValue.state.value();
-                if (!m_has_in_house_state) {
-                    if (nextIn && m_activity_log.isEmpty()) {
-                        appendActivityEvent(QStringLiteral("Hanging out inside"), QStringLiteral("house"));
-                    }
-                    if (!nextIn) {
-                        m_in_house_off_since_ms = nowMs;
-                    }
-                } else if (nextIn && !m_tortoise_in_house) {
-                    // Only log "Came back inside" if confirmed away >= 3 min or seen in yard
-                    const bool confirmedAway = m_seen_in_yard_since_inside ||
-                        (m_in_house_off_since_ms > 0 && (nowMs - m_in_house_off_since_ms) >= 180000);
-                    if (confirmedAway) {
-                        appendActivityEvent(QStringLiteral("Came back inside"), QStringLiteral("house"));
-                    }
-                    m_in_house_off_since_ms = 0;
-                    m_seen_in_yard_since_inside = false;
-                    m_seen_in_house_since_yard = true;
-                } else if (!nextIn && m_tortoise_in_house) {
-                    m_in_house_off_since_ms = nowMs;
-                }
-                if (nextIn) {
-                    m_seen_in_house_since_yard = true;
-                }
-                m_has_in_house_state = true;
-                m_tortoise_in_house = nextIn;
-                hudChanged = true;
-            }
-            if (idLower == QStringLiteral("binary_sensor.tortoise_in_yard")) {
-                const bool nextYard = sensorValue.state.value();
-                if (!m_has_in_yard_state) {
-                    if (nextYard && m_activity_log.isEmpty()) {
-                        appendActivityEvent(QStringLiteral("Went for a walk"), QStringLiteral("yard"));
-                    }
-                    if (!nextYard) {
-                        m_in_yard_off_since_ms = nowMs;
-                    }
-                } else if (nextYard && !m_tortoise_in_yard) {
-                    const bool confirmedNewWalk = m_seen_in_house_since_yard ||
-                        (m_in_yard_off_since_ms > 0 && (nowMs - m_in_yard_off_since_ms) >= 180000);
-                    if (confirmedNewWalk) {
-                        appendActivityEvent(QStringLiteral("Went for a walk"), QStringLiteral("yard"));
-                    }
-                    m_in_yard_off_since_ms = 0;
-                    m_seen_in_house_since_yard = false;
-                    m_seen_in_yard_since_inside = true;
-                } else if (!nextYard && m_tortoise_in_yard) {
-                    m_in_yard_off_since_ms = nowMs;
-                }
-                if (nextYard) {
-                    m_seen_in_yard_since_inside = true;
-                }
-                m_has_in_yard_state = true;
-                m_tortoise_in_yard = nextYard;
-                hudChanged = true;
             }
             if (idLower == shellValidEnt) {
                 m_shell_valid = sensorValue.state.value();
@@ -572,6 +514,33 @@ void Sensors::process(SensorValue sensorValue) {
         if (sensorValue.sensor_type == SensorTypes::SensorType::TextValue && idLower == thermalCamEnt) {
             m_thermal_camera_in_use = sensorValue.text_value.value_or(QString());
             hudChanged = true;
+        }
+        if (sensorValue.sensor_type == SensorTypes::SensorType::TextValue &&
+            idLower == QStringLiteral("sensor.tortoise_location")) {
+            const QString loc = sensorValue.text_value.value_or(QString()).trimmed();
+            if (!loc.isEmpty()) {
+                const bool isHouse = (loc.compare(QStringLiteral("House"), Qt::CaseInsensitive) == 0);
+                const bool isOutside = (loc.compare(QStringLiteral("Out of house"), Qt::CaseInsensitive) == 0 ||
+                                        loc.compare(QStringLiteral("Outside walls"), Qt::CaseInsensitive) == 0);
+                if (isHouse || isOutside) {
+                    const QString bucket = isHouse ? QStringLiteral("house") : QStringLiteral("outside");
+                    if (m_last_location_bucket.isEmpty()) {
+                        if (m_activity_log.isEmpty()) {
+                            appendActivityEvent(isHouse ? QStringLiteral("Hanging out inside")
+                                                        : QStringLiteral("Went for a walk"),
+                                                isHouse ? QStringLiteral("house") : QStringLiteral("yard"));
+                        }
+                    } else if (bucket != m_last_location_bucket) {
+                        appendActivityEvent(isHouse ? QStringLiteral("Came back inside")
+                                                    : QStringLiteral("Went for a walk"),
+                                            isHouse ? QStringLiteral("house") : QStringLiteral("yard"));
+                    }
+                    m_last_location_bucket = bucket;
+                    m_tortoise_in_house = isHouse;
+                    m_tortoise_in_yard = isOutside;
+                    hudChanged = true;
+                }
+            }
         }
         if (sensorValue.sensor_type == SensorTypes::SensorType::Weather && idLower == weatherEnt) {
             if (sensorValue.weather_condition.has_value()) {

@@ -320,13 +320,8 @@ private:
     bool m_fan_explicit = false;
     QString m_weather_condition;
     bool m_tortoise_in_house = false;
-    bool m_has_in_house_state = false;
-    qint64 m_in_house_off_since_ms = 0;
-    bool m_seen_in_yard_since_inside = false;
     bool m_tortoise_in_yard = false;
-    bool m_has_in_yard_state = false;
-    qint64 m_in_yard_off_since_ms = 0;
-    bool m_seen_in_house_since_yard = false;
+    QString m_last_location_bucket;
     bool m_tortoise_awake = false;
     bool m_has_awake_state = false;
     QString m_awake_logged_date;
