@@ -133,6 +133,8 @@
     sceneDraft: null,        // { pip, banner, hud }
     sceneDirty: false,
     sceneApplying: false,
+    bnStyleMenuOpen: false,
+    lastLiveDraftSig: '',
     toast: null,
     toastTimer: null,
   };
@@ -522,6 +524,19 @@
     return `<div class="style-mini-wrap"><div class="style-mini-canvas bn-compact bn-size-normal">${card}</div></div>`;
   }
 
+  function scaleStyleThumbs(rootEl) {
+    const scope = rootEl || document;
+    scope.querySelectorAll('.style-mini-wrap').forEach(wrap => {
+      const cv = wrap.querySelector('.style-mini-canvas');
+      if (!cv) return;
+      const w = wrap.clientWidth || 300;
+      const sc = Math.min(0.78, Math.max(0.42, (w - 16) / 545));
+      cv.style.transform = `translateY(-50%) scale(${sc})`;
+      const cardH = cv.scrollHeight || 110;
+      wrap.style.height = `${Math.max(66, Math.min(108, Math.round(cardH * sc + 16)))}px`;
+    });
+  }
+
   const BN_ICON_KICKERS = {
     hibiscus: 'HIBISCUS TREAT',
     clover: 'GRAZING TIME',
@@ -708,7 +723,9 @@
     if (force || !state.sceneDraft || state.sceneDraftCam !== camKey) {
       state.sceneDraftCam = camKey;
       state.sceneDraft = buildSceneDraftFromLive(cam);
+      state.lastLiveDraftSig = JSON.stringify(state.sceneDraft);
       state.sceneDirty = false;
+      state.bnStyleMenuOpen = false;
       state.rawFrameSrc = '';
       state.rawPipSrc = '';
     }
@@ -727,11 +744,15 @@
       return;
     }
     if (!state.sceneDirty) {
+      const nextDraft = buildSceneDraftFromLive(cam);
+      const sig = JSON.stringify(nextDraft);
+      const changed = sig !== state.lastLiveDraftSig;
+      state.sceneDraft = nextDraft;
+      state.lastLiveDraftSig = sig;
       const ae = document.activeElement;
       const typingInInspector = ae && ae.closest && ae.closest('#sceneInspector') &&
         (ae.tagName === 'INPUT' || ae.tagName === 'SELECT' || ae.tagName === 'TEXTAREA');
-      state.sceneDraft = buildSceneDraftFromLive(cam);
-      if (!typingInInspector) {
+      if (changed && !typingInInspector && !state.bnStyleMenuOpen) {
         renderSceneInspector();
       } else {
         updateInspectorDots();
@@ -1126,24 +1147,16 @@
           <div class="insp-label">Style</div>
           <div class="style-dd" id="bnStyleDd">
             <button type="button" class="style-dd-trigger" id="btnBnStyleDd" aria-haspopup="listbox" aria-expanded="false">
-              ${renderStyleMiniThumb(b.style, b.icon, b.kicker, b.headline)}
-              <div class="style-dd-meta">
-                <div class="style-dd-name">${esc(curStyleMeta.name)}</div>
-                <div class="style-dd-desc">${esc(curStyleMeta.desc)}</div>
+              <div class="style-dd-head">
+                <div class="style-dd-meta">
+                  <span class="style-dd-name">${esc(curStyleMeta.name)}</span>
+                  <span class="style-dd-desc">${esc(curStyleMeta.desc)}</span>
+                </div>
+                <span class="style-dd-chev">▾</span>
               </div>
-              <span class="style-dd-chev">▾</span>
+              ${renderStyleMiniThumb(b.style, b.icon, b.kicker, b.headline)}
             </button>
-            <div class="style-dd-menu" id="bnStyleMenu" role="listbox" style="display:none;">
-              ${BN_STYLES.map(s => `
-                <button type="button" class="style-dd-opt${b.style === s.id ? ' active' : ''}" data-bn-style="${s.id}" role="option">
-                  ${renderStyleMiniThumb(s.id, b.icon, isDefaultKicker(b.kicker) ? '' : b.kicker, b.headline)}
-                  <div class="style-dd-meta">
-                    <div class="style-dd-name">${esc(s.name)}</div>
-                    <div class="style-dd-desc">${esc(s.desc)}</div>
-                  </div>
-                </button>
-              `).join('')}
-            </div>
+            <div class="style-dd-menu" id="bnStyleMenu" role="listbox" style="display:none;"></div>
           </div>
         </div>
 
@@ -1215,9 +1228,14 @@
       const ddBtn = document.getElementById('btnBnStyleDd');
       const ddMenu = document.getElementById('bnStyleMenu');
       const closeStyleDd = () => {
+        state.bnStyleMenuOpen = false;
         if (ddMenu) ddMenu.style.display = 'none';
         if (ddBtn) ddBtn.setAttribute('aria-expanded', 'false');
       };
+      if (state._styleDdDocClick) {
+        document.removeEventListener('click', state._styleDdDocClick);
+        state._styleDdDocClick = null;
+      }
       const wireStyleOpts = () => {
         if (!ddMenu) return;
         ddMenu.querySelectorAll('[data-bn-style]').forEach(btn => {
@@ -1242,30 +1260,42 @@
       if (ddBtn && ddMenu) {
         ddBtn.onclick = (e) => {
           e.stopPropagation();
-          const open = ddMenu.style.display === 'none';
+          const open = !state.bnStyleMenuOpen;
+          state.bnStyleMenuOpen = open;
           if (open) {
             ddMenu.innerHTML = BN_STYLES.map(s => `
               <button type="button" class="style-dd-opt${b.style === s.id ? ' active' : ''}" data-bn-style="${s.id}" role="option">
-                ${renderStyleMiniThumb(s.id, b.icon, isDefaultKicker(b.kicker) ? '' : b.kicker, b.headline)}
-                <div class="style-dd-meta">
-                  <div class="style-dd-name">${esc(s.name)}</div>
-                  <div class="style-dd-desc">${esc(s.desc)}</div>
+                <div class="style-dd-head">
+                  <div class="style-dd-meta">
+                    <span class="style-dd-name">${esc(s.name)}</span>
+                    <span class="style-dd-desc">${esc(s.desc)}</span>
+                  </div>
+                  ${b.style === s.id ? '<span class="style-dd-check">Selected</span>' : ''}
                 </div>
+                ${renderStyleMiniThumb(s.id, b.icon, isDefaultKicker(b.kicker) ? '' : b.kicker, b.headline)}
               </button>
             `).join('');
             wireStyleOpts();
+            ddMenu.style.display = 'flex';
+            ddBtn.setAttribute('aria-expanded', 'true');
+            requestAnimationFrame(() => scaleStyleThumbs(ddMenu));
+          } else {
+            closeStyleDd();
           }
-          ddMenu.style.display = open ? 'flex' : 'none';
-          ddBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
         };
-        const onDocClick = (e) => {
+        state._styleDdDocClick = (e) => {
           const wrap = document.getElementById('bnStyleDd');
-          if (!wrap) { document.removeEventListener('click', onDocClick); return; }
+          if (!wrap) {
+            document.removeEventListener('click', state._styleDdDocClick);
+            state._styleDdDocClick = null;
+            state.bnStyleMenuOpen = false;
+            return;
+          }
           if (!wrap.contains(e.target)) closeStyleDd();
         };
-        document.addEventListener('click', onDocClick);
+        document.addEventListener('click', state._styleDdDocClick);
       }
-      wireStyleOpts();
+      requestAnimationFrame(() => scaleStyleThumbs(body));
       body.querySelectorAll('[data-bn-icon]').forEach(btn => {
         btn.onclick = () => {
           b.icon = btn.dataset.bnIcon;
@@ -3182,7 +3212,10 @@
     window.addEventListener(ev, () => setHidden(false), true);
   }
   window.addEventListener('resize', () => {
-    if (state.tab === 'cameras' && state.sceneMode === 'edit') renderSceneStage();
+    if (state.tab === 'cameras') {
+      if (state.sceneMode === 'edit') renderSceneStage();
+      scaleStyleThumbs(document.getElementById('sceneInspector'));
+    }
   });
 
   renderMain();
