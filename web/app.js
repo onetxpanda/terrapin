@@ -388,6 +388,9 @@
               <button type="button" class="insp-tab${state.sceneTool === 'pip' ? ' active' : ''}" data-scene-tool="pip">
                 <span class="insp-dot" id="dotToolPip"></span>PiP
               </button>
+              <button type="button" class="insp-tab${state.sceneTool === 'activity' ? ' active' : ''}" data-scene-tool="activity">
+                <span class="insp-dot" id="dotToolActivity"></span>Activity
+              </button>
               <button type="button" class="insp-tab${state.sceneTool === 'widgets' ? ' active' : ''}" data-scene-tool="widgets">
                 <span class="insp-dot" id="dotToolWidgets"></span>Widgets
               </button>
@@ -848,12 +851,14 @@
     if (!d) return;
     const dotB = document.getElementById('dotToolBanner');
     const dotP = document.getElementById('dotToolPip');
+    const dotA = document.getElementById('dotToolActivity');
     const dotW = document.getElementById('dotToolWidgets');
     const dotH = document.getElementById('dotToolHud');
     const w = d.widgets || {};
-    const anyWidgetOn = !!(w.bubble?.enabled || w.ticker?.enabled || w.bio?.enabled || w.activity?.enabled || w.countdown?.enabled || w.watermark?.enabled);
+    const anyWidgetOn = !!(w.bubble?.enabled || w.ticker?.enabled || w.bio?.enabled || w.countdown?.enabled || w.watermark?.enabled);
     if (dotB) dotB.classList.toggle('on', !!d.banner.enabled);
     if (dotP) dotP.classList.toggle('on', !!(d.pip.enabled && d.pip.sourceStream));
+    if (dotA) dotA.classList.toggle('on', !!w.activity?.enabled);
     if (dotW) dotW.classList.toggle('on', anyWidgetOn);
     if (dotH) dotH.classList.toggle('on', !!d.hud.showEnvironmentalOverlay);
   }
@@ -1498,6 +1503,11 @@
       return;
     }
 
+    if (state.sceneTool === 'activity') {
+      renderActivityInspector(body, d);
+      return;
+    }
+
     if (state.sceneTool === 'widgets') {
       renderWidgetsInspector(body, d);
       return;
@@ -1534,6 +1544,172 @@
         commitHudLive();
       };
     });
+  }
+
+  function activityDotColor(kind) {
+    if (kind === 'house') return '#34D399';
+    if (kind === 'yard') return '#A3E635';
+    if (kind === 'uv') return '#FBBF24';
+    if (kind === 'nap') return '#C084FC';
+    if (kind === 'night') return '#818CF8';
+    if (kind === 'day') return '#38BDF8';
+    return '#94A3B8';
+  }
+
+  function renderActivityLogPanelHtml(actCfg) {
+    const events = state.live?.activityLog || [];
+    const status = String(state.live?.activityStatus || '').trim();
+    const maxItems = Math.max(1, Math.min(6, Number(actCfg?.maxItems || 4)));
+    const widgetOn = !!actCfg?.enabled;
+
+    const eligibleIdx = [];
+    for (let i = 0; i < events.length; i++) {
+      if (events[i] && events[i].display !== false) eligibleIdx.push(i);
+    }
+    const shownSet = new Set(eligibleIdx.slice(-maxItems));
+    const shownCount = shownSet.size;
+
+    const rowsHtml = events.length === 0
+      ? `<div class="act-log-empty">${esc(status || "No activity events logged yet today")}</div>`
+      : events.map((ev, idx) => {
+          const isDispFlag = ev.display !== false;
+          const isShown = shownSet.has(idx);
+          const cls = isShown ? 'is-shown' : (!isDispFlag ? 'is-hidden' : 'is-aged');
+          const badge = isShown
+            ? `<span class="act-ev-badge ${widgetOn ? 'on-air' : 'shown'}" title="${widgetOn ? 'Currently displayed in the overlay widget' : 'Will display when Activity Log overlay is turned on'}">${widgetOn ? 'On Air' : 'Display'}</span>`
+            : (!isDispFlag
+                ? '<span class="act-ev-badge hidden" title="display: false — skipped by the overlay widget">Hidden</span>'
+                : `<span class="act-ev-badge aged" title="Older than the ${maxItems}-row widget cap">Older</span>`);
+          const dot = activityDotColor(ev.kind || 'info');
+          return `
+            <div class="act-ev-row ${cls}">
+              <span class="act-ev-dot" style="background:${dot};"></span>
+              <span class="act-ev-time">${esc(ev.time || '')}</span>
+              <span class="act-ev-text" title="${esc(ev.text || '')}">${esc(ev.text || '')}</span>
+              ${badge}
+            </div>
+          `;
+        }).join('');
+
+    return `
+      <div class="act-log-head">
+        <span class="insp-label" style="margin:0;">Today's Events</span>
+        <div class="act-log-meta">
+          ${status ? `<span class="act-status-pill">${esc(status)}</span>` : ''}
+          <span>${shownCount} shown · ${events.length} total</span>
+        </div>
+      </div>
+      <div class="act-log-list">${rowsHtml}</div>
+    `;
+  }
+
+  function updateActivityLogPanelDom() {
+    const panel = document.getElementById('actLogPanel');
+    if (!panel) return;
+    const w = state.sceneDraft?.widgets || {};
+    panel.innerHTML = renderActivityLogPanelHtml(w.activity || {});
+  }
+
+  function renderActivityInspector(body, d) {
+    const w = d.widgets || (d.widgets = defaultWidgetsDraft());
+    const act = w.activity || (w.activity = defaultWidgetsDraft().activity);
+    const occ = getDraftOccupiedZones('activity');
+    const corners6 = [
+      { id: 'top-left', lbl: 'TL' },
+      { id: 'top-right', lbl: 'TR' },
+      { id: 'mid-left', lbl: 'ML' },
+      { id: 'mid-right', lbl: 'MR' },
+      { id: 'bottom-left', lbl: 'BL' },
+      { id: 'bottom-right', lbl: 'BR' },
+    ];
+
+    body.innerHTML = `
+      <div class="insp-row-between">
+        <label class="toggle-row" style="margin:0;flex:1;">
+          <span style="font-size:14px;font-weight:600;">Show Activity Log</span>
+          <span class="toggle"><input type="checkbox" id="chkSceneActOn" ${act.enabled ? 'checked' : ''}><span class="toggle-slider"></span></span>
+        </label>
+        <span class="insp-pos-tag">${esc(prettyZoneName(act.corner))}</span>
+      </div>
+
+      <div class="insp-section">
+        <div class="insp-label">Position</div>
+        <div class="zone-grid-2">
+          ${corners6.map(c => {
+            const isAct = act.corner === c.id;
+            const blocked = !isAct && occ[c.id];
+            if (blocked) {
+              return `<button type="button" class="zone-btn occupied" disabled title="Occupied by ${esc(blocked.name)}">${c.lbl}<span class="zone-occ-tag">${esc(blocked.tag)}</span></button>`;
+            }
+            return `<button type="button" class="zone-btn${isAct ? ' active' : ''}" data-act-corner="${c.id}" title="${esc(prettyZoneName(c.id))}">${c.lbl}</button>`;
+          }).join('')}
+        </div>
+      </div>
+
+      <div class="insp-section">
+        <div class="insp-label">Visible Rows</div>
+        <div class="chip-strip">
+          ${[3, 4, 5, 6].map(n => `<button type="button" class="chip-btn${Number(act.maxItems) === n ? ' active' : ''}" data-act-max="${n}">${n} rows</button>`).join('')}
+        </div>
+      </div>
+
+      <label class="toggle-row insp-toggle-item" style="margin-top:2px;">
+        <span>
+          <span style="font-size:12px;font-weight:600;display:block;">Show Header</span>
+          <span style="font-size:11px;color:var(--muted);">Hide "TODAY'S ACTIVITY" title to fit more rows</span>
+        </span>
+        <span class="toggle"><input type="checkbox" id="chkActHeader" ${act.showHeader !== false ? 'checked' : ''}><span class="toggle-slider"></span></span>
+      </label>
+
+      <div class="insp-section" id="actLogPanel" style="margin-top:4px;">
+        ${renderActivityLogPanelHtml(act)}
+      </div>
+    `;
+
+    const chkOn = document.getElementById('chkSceneActOn');
+    if (chkOn) {
+      chkOn.onchange = () => {
+        const wantOn = chkOn.checked;
+        if (wantOn) {
+          const curOcc = getDraftOccupiedZones('activity');
+          if (curOcc[act.corner]) {
+            const free = firstFreeFrom(curOcc, ['bottom-left', 'mid-left', 'mid-right', 'bottom-right', 'top-right', 'top-left']);
+            if (!free) {
+              chkOn.checked = false;
+              act.enabled = false;
+              showToast('No free position available — move or disable another overlay first', false);
+              return;
+            }
+            act.corner = free;
+          }
+        }
+        act.enabled = wantOn;
+        commitWidgetLive('activity');
+        renderSceneInspector();
+      };
+    }
+    body.querySelectorAll('[data-act-corner]').forEach(btn => {
+      btn.onclick = () => {
+        if (btn.disabled) return;
+        act.corner = btn.dataset.actCorner;
+        commitWidgetLive('activity');
+        renderSceneInspector();
+      };
+    });
+    body.querySelectorAll('[data-act-max]').forEach(btn => {
+      btn.onclick = () => {
+        act.maxItems = parseInt(btn.dataset.actMax, 10) || 4;
+        commitWidgetLive('activity');
+        renderSceneInspector();
+      };
+    });
+    const chkHdr = document.getElementById('chkActHeader');
+    if (chkHdr) {
+      chkHdr.onchange = () => {
+        act.showHeader = chkHdr.checked;
+        commitWidgetLive('activity');
+      };
+    }
   }
 
   function renderWidgetsInspector(body, d) {
@@ -1594,7 +1770,6 @@
     const bioSlides = (w.bio.slides && w.bio.slides.length) ? w.bio.slides : [{ kicker: 'MEET THE TORTOISE', title: 'Pickle the Sulcata', body: '' }];
     if (state.bioSlideEditIdx >= bioSlides.length) state.bioSlideEditIdx = Math.max(0, bioSlides.length - 1);
     const curSlide = bioSlides[state.bioSlideEditIdx];
-    const actCount = (state.live?.activityLog || []).length;
 
     const widgetMeta = [
       {
@@ -1686,32 +1861,6 @@
               <textarea id="inWBioBody" rows="3" maxlength="220" class="w-textarea" placeholder="Short description…">${esc(curSlide.body || '')}</textarea>
             </div>
           </div>
-        `,
-      },
-      {
-        id: 'activity',
-        title: "Today's Activity Log",
-        sub: `${actCount} event${actCount === 1 ? '' : 's'} today · ${prettyZoneName(w.activity.corner)}`,
-        enabled: !!w.activity.enabled,
-        content: () => `
-          <div class="insp-section">
-            <div class="insp-label">Position</div>
-            ${renderCornerChips('activity', 'data-w-act-corner', w.activity.corner)}
-          </div>
-          <div class="insp-section">
-            <div class="insp-label">Visible Rows</div>
-            <div class="chip-strip">
-              ${[3, 4, 5].map(n => `<button type="button" class="chip-btn${Number(w.activity.maxItems) === n ? ' active' : ''}" data-w-act-max="${n}">${n} rows</button>`).join('')}
-            </div>
-          </div>
-          <label class="toggle-row insp-toggle-item" style="margin-top:2px;">
-            <span>
-              <span style="font-size:12px;font-weight:600;display:block;">Show Header</span>
-              <span style="font-size:11px;color:var(--muted);">Hide "TODAY'S ACTIVITY" title to fit more rows</span>
-            </span>
-            <span class="toggle"><input type="checkbox" id="chkWActHeader" ${w.activity.showHeader !== false ? 'checked' : ''}><span class="toggle-slider"></span></span>
-          </label>
-          <div class="insp-hint">Automatically tracks Pickle waking up, going for walks, naps, and bedtime from Home Assistant (resets at midnight).</div>
         `,
       },
       {
@@ -1909,15 +2058,6 @@
       if (inK) inK.oninput = () => { curSlide.kicker = inK.value; scheduleDebouncedSave('widget:bio', () => commitWidgetLive('bio'), 500); };
       if (inT) inT.oninput = () => { curSlide.title = inT.value; scheduleDebouncedSave('widget:bio', () => commitWidgetLive('bio'), 500); };
       if (inBd) inBd.oninput = () => { curSlide.body = inBd.value; scheduleDebouncedSave('widget:bio', () => commitWidgetLive('bio'), 550); };
-    } else if (exp === 'activity') {
-      body.querySelectorAll('[data-w-act-corner]').forEach(btn => {
-        btn.onclick = () => { if (btn.disabled) return; w.activity.corner = btn.dataset.wActCorner; commitWidgetLive('activity'); renderSceneInspector(); };
-      });
-      body.querySelectorAll('[data-w-act-max]').forEach(btn => {
-        btn.onclick = () => { w.activity.maxItems = parseInt(btn.dataset.wActMax, 10) || 4; commitWidgetLive('activity'); renderSceneInspector(); };
-      });
-      const chkHdr = document.getElementById('chkWActHeader');
-      if (chkHdr) chkHdr.onchange = () => { w.activity.showHeader = chkHdr.checked; commitWidgetLive('activity'); };
     } else if (exp === 'countdown') {
       const inL = document.getElementById('inWCdLabel');
       const inTm = document.getElementById('inWCdTime');
@@ -3451,6 +3591,7 @@
           state.live.rtmpStatus = d.rtmpStatus;
           state.live.rtmpSending = d.rtmpSending;
           state.live.activityLog = d.activityLog;
+          state.live.activityStatus = d.activityStatus;
         } else {
           state.live = d;
         }
@@ -3458,6 +3599,7 @@
         if (state.tab === 'cameras') {
           updateCameraListDom();
           updatePreviewOverlayDom();
+          if (state.sceneTool === 'activity') updateActivityLogPanelDom();
         }
         return;
       }
@@ -3470,6 +3612,7 @@
         updateCameraListDom();
         syncSceneFromLive(pollGen);
         updatePreviewOverlayDom();
+        if (state.sceneTool === 'activity') updateActivityLogPanelDom();
       } else if (state.tab === 'settings' && state.settingsSub === 'diagnostics') {
         const ta = document.getElementById('inImportJson');
         const editingImport = ta && (document.activeElement === ta || ta.value.trim().length > 0);

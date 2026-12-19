@@ -1587,7 +1587,7 @@ input[type="password"] { font-family: monospace; }
 }
 .insp-tabs {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   border-bottom: 1px solid var(--border);
   background: var(--surface2);
   border-radius: 12px 12px 0 0;
@@ -1597,8 +1597,8 @@ input[type="password"] { font-family: monospace; }
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
-  padding: 11px 4px;
+  gap: 4px;
+  padding: 11px 2px;
   border: none;
   border-bottom: 2px solid transparent;
   background: transparent;
@@ -1996,6 +1996,129 @@ input[type="password"] { font-family: monospace; }
 .w-slide-actions {
   display: flex;
   gap: 4px;
+}
+
+/* ── Dedicated Activity Log Tab & Today's Events List ───────────────────── */
+.act-log-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.act-log-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.act-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(148,163,184,.14);
+  border: 1px solid rgba(148,163,184,.25);
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 600;
+}
+.act-log-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 290px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+.act-ev-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  border-left: 3px solid transparent;
+  background: rgba(15,23,42,.38);
+  font-size: 12.5px;
+  line-height: 1.25;
+}
+.act-ev-row.is-shown {
+  background: rgba(52,211,153,.11);
+  border-color: rgba(52,211,153,.32);
+  border-left-color: #34d399;
+}
+.act-ev-row.is-hidden {
+  opacity: 0.52;
+  background: rgba(15,23,42,.22);
+}
+.act-ev-row.is-aged {
+  opacity: 0.76;
+}
+.act-ev-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.act-ev-time {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  font-size: 11.5px;
+  font-weight: 600;
+  min-width: 60px;
+  flex-shrink: 0;
+}
+.act-ev-text {
+  flex: 1;
+  min-width: 0;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.act-ev-row.is-shown .act-ev-text {
+  color: #ffffff;
+  font-weight: 600;
+}
+.act-ev-badge {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  padding: 2px 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+.act-ev-badge.on-air {
+  background: rgba(52,211,153,.22);
+  color: #6ee7b7;
+  border: 1px solid rgba(52,211,153,.45);
+}
+.act-ev-badge.shown {
+  background: rgba(56,189,248,.16);
+  color: #7dd3fc;
+  border: 1px solid rgba(56,189,248,.35);
+}
+.act-ev-badge.hidden {
+  background: rgba(148,163,184,.12);
+  color: #94a3b8;
+  border: 1px solid rgba(148,163,184,.2);
+}
+.act-ev-badge.aged {
+  background: rgba(148,163,184,.14);
+  color: #cbd5e1;
+  border: 1px solid rgba(148,163,184,.22);
+}
+.act-log-empty {
+  padding: 12px 10px;
+  border-radius: 8px;
+  border: 1px dashed var(--border);
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
 }
 
 /* ── HA Dashboard Embed Mode (ha-rtsp-switcher) ─────────────────────────── */

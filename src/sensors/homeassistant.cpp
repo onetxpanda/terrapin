@@ -625,6 +625,9 @@ void HomeAssistant::handleNewStateData(QString entity_id, QVariantMap state, boo
                 const QString text = em.value(QStringLiteral("text")).toString().trimmed();
                 if (text.isEmpty()) continue;
                 const QString kind = em.value(QStringLiteral("kind")).toString().trimmed();
+                const bool display = em.contains(QStringLiteral("display"))
+                    ? em.value(QStringLiteral("display")).toBool()
+                    : true;
                 const QString tsStr = em.value(QStringLiteral("ts")).toString().trimmed();
                 QDateTime dt = QDateTime::fromString(tsStr, Qt::ISODateWithMs);
                 if (!dt.isValid()) {
@@ -641,6 +644,7 @@ void HomeAssistant::handleNewStateData(QString entity_id, QVariantMap state, boo
                 item.insert(QStringLiteral("time"), timeLabel);
                 item.insert(QStringLiteral("text"), text);
                 item.insert(QStringLiteral("kind"), kind.isEmpty() ? QStringLiteral("info") : kind);
+                item.insert(QStringLiteral("display"), display);
                 item.insert(QStringLiteral("tsMs"), tsMs);
                 parsed.append(item);
             }

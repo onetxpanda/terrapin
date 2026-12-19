@@ -18,7 +18,14 @@ Item {
     readonly property real naturalHeight: Math.max(showHeader ? 120 : 72, col.implicitHeight + 36)
 
     readonly property var displayItems: {
-        var list = items || []
+        var raw = items || []
+        var list = []
+        for (var i = 0; i < raw.length; ++i) {
+            var ev = raw[i]
+            if (!ev) continue
+            if (ev.display === false) continue
+            list.push(ev)
+        }
         var cap = Math.max(1, Math.min(6, maxItems))
         if (isMid && customMidH > 0) {
             var chromeH = showHeader ? 96 : 36
