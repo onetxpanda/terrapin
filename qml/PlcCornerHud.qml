@@ -79,6 +79,7 @@ Item {
         if (c === "sunny" || c === "clear") return "\uE472"        // sun
         if (c === "clear-night") return "\uE58E"                   // moon-stars
         if (c === "partlycloudy") return "\uE540"                  // cloud-sun
+        if (c === "partlycloudy-night") return "\uE53E"            // cloud-moon
         if (c === "cloudy") return "\uE1AA"                        // cloud
         if (c === "rainy" || c === "pouring") return "\uE1B4"      // cloud-rain
         if (c === "lightning" || c === "lightning-rainy") return "\uE1B2" // cloud-lightning
@@ -93,6 +94,7 @@ Item {
         if (c === "sunny" || c === "clear") return "#FDE047"
         if (c === "clear-night") return "#A5B4FC"
         if (c === "partlycloudy") return "#FCD34D"
+        if (c === "partlycloudy-night") return "#A5B4FC"
         if (c === "rainy" || c === "pouring") return "#60A5FA"
         if (c === "lightning" || c === "lightning-rainy") return "#FDE047"
         if (c === "snowy" || c === "snowy-rainy" || c === "hail") return "#E0F2FE"

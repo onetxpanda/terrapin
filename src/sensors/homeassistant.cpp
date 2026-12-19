@@ -336,7 +336,7 @@ static QString formatWeatherCondition(const QString &raw) {
     if (s.isEmpty() || s == "unknown" || s == "unavailable") return QString();
     if (s == "sunny") return QStringLiteral("Sunny");
     if (s == "clear-night" || s == "clear") return QStringLiteral("Clear");
-    if (s == "partlycloudy") return QStringLiteral("Partly Cloudy");
+    if (s == "partlycloudy" || s == "partlycloudy-night") return QStringLiteral("Partly Cloudy");
     if (s == "cloudy") return QStringLiteral("Cloudy");
     if (s == "rainy") return QStringLiteral("Rainy");
     if (s == "pouring") return QStringLiteral("Pouring");
@@ -370,10 +370,55 @@ void HomeAssistant::reapplyCachedStates() {
     }
 }
 
+bool HomeAssistant::isNightAt(const QDateTime &dtUtc) const {
+    if (!m_has_location || !dtUtc.isValid()) {
+        return false;
+    }
+    // NOAA / Meeus low-precision solar elevation (accurate to ~0.03 deg)
+    constexpr double kDegToRad = 3.14159265358979323846 / 180.0;
+    constexpr double kRadToDeg = 180.0 / 3.14159265358979323846;
+    const double jd = static_cast<double>(dtUtc.toMSecsSinceEpoch()) / 86400000.0 + 2440587.5;
+    const double n = jd - 2451545.0;
+    const double L = std::fmod(std::fmod(280.460 + 0.9856474 * n, 360.0) + 360.0, 360.0);
+    const double g = std::fmod(std::fmod(357.528 + 0.9856003 * n, 360.0) + 360.0, 360.0) * kDegToRad;
+    const double lam = (L + 1.915 * std::sin(g) + 0.020 * std::sin(2.0 * g)) * kDegToRad;
+    const double eps = (23.439 - 0.0000004 * n) * kDegToRad;
+    const double dec = std::asin(std::sin(eps) * std::sin(lam));
+    const double ra = std::atan2(std::cos(eps) * std::sin(lam), std::cos(lam));
+    const double gmst = std::fmod(std::fmod(280.46061837 + 360.98564736629 * n, 360.0) + 360.0, 360.0);
+    const double ha = std::fmod(std::fmod(gmst + m_longitude, 360.0) + 360.0, 360.0) * kDegToRad - ra;
+    const double lat = m_latitude * kDegToRad;
+    const double sinAlt = std::clamp(std::sin(lat) * std::sin(dec) + std::cos(lat) * std::cos(dec) * std::cos(ha), -1.0, 1.0);
+    const double elevDeg = std::asin(sinAlt) * kRadToDeg;
+    return elevDeg < -0.833;
+}
+
+QString HomeAssistant::adjustWeatherConditionForSun(const QString &cond, const QDateTime &dtUtc) const {
+    const QString c = cond.trimmed().toLower();
+    if (!m_has_location || !dtUtc.isValid() || c.isEmpty()) {
+        return c;
+    }
+    if (isNightAt(dtUtc)) {
+        if (c == QStringLiteral("partlycloudy")) return QStringLiteral("partlycloudy-night");
+        if (c == QStringLiteral("sunny") || c == QStringLiteral("clear")) return QStringLiteral("clear-night");
+    } else {
+        if (c == QStringLiteral("clear-night")) return QStringLiteral("sunny");
+        if (c == QStringLiteral("partlycloudy-night")) return QStringLiteral("partlycloudy");
+    }
+    return c;
+}
+
 void HomeAssistant::requestWeatherForecast() {
     if (m_ha_connection_state != HAConnectionState::Connected || !m_websocket) {
         return;
     }
+
+    // Re-evaluate NOW weather icon day/night phase on each 15-min tick so sunset/sunrise transitions cleanly
+    const QString configuredWeather = haEntityOrDefault(m_settings, HAWeatherEntityKey, "weather.home");
+    if (m_has_location && m_stateCache.contains(configuredWeather)) {
+        handleNewStateData(configuredWeather, m_stateCache.value(configuredWeather), true);
+    }
+
     if (m_hourlyWeatherEntities.isEmpty()) {
         return;
     }
@@ -440,7 +485,8 @@ void HomeAssistant::handleWeatherForecastResponse(const QVariantMap &resultObj) 
             if (diffSec < minSec || diffSec > maxSec) continue;
             const qint64 dist = std::llabs(diffSec - targetSec);
             if (dist < bestDist) {
-                const QString cond = item.value(QStringLiteral("condition")).toString().trimmed().toLower();
+                const QString cond = adjustWeatherConditionForSun(
+                    item.value(QStringLiteral("condition")).toString(), dt);
                 if (cond.isEmpty()) continue;
                 bestDist = dist;
                 outCond = cond;
@@ -552,6 +598,16 @@ void HomeAssistant::handleNewStateData(QString entity_id, QVariantMap state, boo
     }
 
     const QVariantMap attributes = state.value("attributes").toMap();
+    if (entity_id == QStringLiteral("zone.home")) {
+        bool okLat = false, okLon = false;
+        const double lat = attributes.value(QStringLiteral("latitude")).toDouble(&okLat);
+        const double lon = attributes.value(QStringLiteral("longitude")).toDouble(&okLon);
+        if (okLat && okLon && std::isfinite(lat) && std::isfinite(lon)) {
+            m_latitude = lat;
+            m_longitude = lon;
+            m_has_location = true;
+        }
+    }
     if (entity_id.startsWith(QStringLiteral("weather."))) {
         const int supportedFeatures = attributes.value("supported_features").toInt();
         if ((supportedFeatures & 2) != 0) {
@@ -622,10 +678,11 @@ void HomeAssistant::handleNewStateData(QString entity_id, QVariantMap state, boo
         if ((supportedFeatures & 2) != 0) {
             m_hourlyWeatherEntities.insert(entity_id);
         }
-        QString cond = formatWeatherCondition(stateStr);
+        const QString rawCond = adjustWeatherConditionForSun(stateStr, QDateTime::currentDateTimeUtc());
+        QString cond = formatWeatherCondition(rawCond);
         if (!cond.isEmpty()) {
             sensorValue.weather_condition = cond;
-            sensorValue.weather_condition_raw = stateStr.trimmed().toLower();
+            sensorValue.weather_condition_raw = rawCond;
         }
         bool ok = false;
         double t = attributes.value("temperature").toDouble(&ok);

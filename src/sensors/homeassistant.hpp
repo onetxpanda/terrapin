@@ -85,6 +85,8 @@ private:
     void rebuildWatchedEntities();
     void requestAllStates(bool initialSync);
     void handleWeatherForecastResponse(const QVariantMap &resultObj);
+    bool isNightAt(const QDateTime &dtUtc) const;
+    QString adjustWeatherConditionForSun(const QString &cond, const QDateTime &dtUtc) const;
     
     void reconnect();
 
@@ -97,6 +99,9 @@ private:
 
     long long m_last_ha_request = 0;
     bool m_initial_states_loaded = false;
+    bool m_has_location = false;
+    double m_latitude = 0.0;
+    double m_longitude = 0.0;
     QString m_forecast_entity;
     QSet<QString> m_hourlyWeatherEntities;
     QSet<QString> m_watchedEntities;
