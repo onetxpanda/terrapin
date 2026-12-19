@@ -126,6 +126,7 @@
     bioSlideEditIdx: 0,
     sceneDraftCam: '',
     sceneDraft: null,        // { pip, banner, hud, widgets }
+    mutationGen: 0,
     liveSaving: 0,
     liveSaveTimers: {},
     bnStyleMenuOpen: false,
@@ -744,8 +745,11 @@
     return state.liveSaving > 0 || Object.keys(state.liveSaveTimers || {}).length > 0;
   }
 
-  function syncSceneFromLive() {
+  function syncSceneFromLive(pollGen) {
     if (EMBED) return;
+    if (typeof pollGen === 'number' && pollGen !== state.mutationGen) {
+      return;
+    }
     const cam = activeCameraInfo();
     const camKey = cam?.name || '';
     if (!state.sceneDraft || state.sceneDraftCam !== camKey) {
@@ -762,16 +766,25 @@
     const nextDraft = buildSceneDraftFromLive(cam);
     const sig = JSON.stringify(nextDraft);
     const changed = sig !== state.lastLiveDraftSig;
+    if (!changed) {
+      updateInspectorDots();
+      updateLiveStatusBar();
+      return;
+    }
+    const ae = document.activeElement;
+    const isTextControl = ae && ae.closest && ae.closest('#sceneInspector') && (
+      ae.tagName === 'TEXTAREA' ||
+      ae.tagName === 'SELECT' ||
+      (ae.tagName === 'INPUT' && ae.type !== 'checkbox' && ae.type !== 'radio' && ae.type !== 'button')
+    );
+    if (isTextControl || state.bnStyleMenuOpen) {
+      updateInspectorDots();
+      updateLiveStatusBar();
+      return;
+    }
     state.sceneDraft = nextDraft;
     state.lastLiveDraftSig = sig;
-    const ae = document.activeElement;
-    const typingInInspector = ae && ae.closest && ae.closest('#sceneInspector') &&
-      (ae.tagName === 'INPUT' || ae.tagName === 'SELECT' || ae.tagName === 'TEXTAREA');
-    if (changed && !typingInInspector && !state.bnStyleMenuOpen) {
-      renderSceneInspector();
-    } else {
-      updateInspectorDots();
-    }
+    renderSceneInspector();
     updateLiveStatusBar();
   }
 
@@ -840,6 +853,7 @@
   }
 
   function scheduleDebouncedSave(key, fn, delayMs = 450) {
+    state.mutationGen++;
     if (state.liveSaveTimers[key]) {
       clearTimeout(state.liveSaveTimers[key]);
     }
@@ -857,6 +871,7 @@
   }
 
   async function runLiveSave(fn) {
+    state.mutationGen++;
     state.liveSaving++;
     updateInspectorDots();
     updateLiveStatusBar();
@@ -866,9 +881,9 @@
         state.lastLiveDraftSig = JSON.stringify(state.sceneDraft);
       }
       scheduleFreshScreenGrabs();
-      loadState();
     } catch (e) {
       showToast(e.message || 'Update failed', false);
+      state.mutationGen++;
       await loadState();
       ensureSceneDraft(true);
       renderSceneInspector();
@@ -882,12 +897,18 @@
   function commitHudLive() {
     const d = state.sceneDraft;
     if (!d) return;
+    const payload = Object.assign({}, d.hud);
     runLiveSave(async () => {
-      await apiJson('/api/settings', {
+      const res = await apiJson('/api/settings', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ overlays: d.hud }),
+        body: JSON.stringify({ overlays: payload }),
       });
+      if (state.live && res && res.overlays) {
+        state.live.showEnvironmentalOverlay = !!res.overlays.showEnvironmentalOverlay;
+        state.live.avoidTortoiseOverlays = !!res.overlays.avoidTortoiseOverlays;
+        state.live.hud = Object.assign({}, state.live.hud || {}, res.overlays);
+      }
     });
   }
 
@@ -898,19 +919,29 @@
     const camKey = cam?.name || state.sceneDraftCam;
     if (!camKey) return;
     cancelDebouncedSave('pip');
+    const payload = {
+      cameraKey: camKey,
+      enabled: !!d.pip.enabled,
+      sourceStream: d.pip.sourceStream || '',
+      corner: d.pip.corner || 'top-right',
+      sizePercent: d.pip.sizePercent || 24,
+      label: d.pip.label || '',
+    };
     runLiveSave(async () => {
-      await apiJson('/api/pip', {
+      const res = await apiJson('/api/pip', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          cameraKey: camKey,
-          enabled: !!d.pip.enabled,
-          sourceStream: d.pip.sourceStream || '',
-          corner: d.pip.corner || 'top-right',
-          sizePercent: d.pip.sizePercent || 24,
-          label: d.pip.label || '',
-        }),
+        body: JSON.stringify(payload),
       });
+      const liveCam = (state.live?.cameras || []).find(c => c.name === camKey);
+      if (liveCam && res) {
+        liveCam.pipEnabled = !!(res.enabled && res.sourceStream);
+        liveCam.pipSource = res.sourceStream || '';
+        liveCam.pipCorner = res.corner || 'top-right';
+        liveCam.pipSizePercent = Number(res.sizePercent || 24);
+        liveCam.pipLabel = res.label || '';
+        liveCam.pipSummary = res.summary || '';
+      }
     });
   }
 
@@ -955,7 +986,7 @@
     if (!d || !d.widgets || !d.widgets[sectionKey]) return;
     cancelDebouncedSave(`widget:${sectionKey}`);
     const patch = {};
-    patch[sectionKey] = d.widgets[sectionKey];
+    patch[sectionKey] = JSON.parse(JSON.stringify(d.widgets[sectionKey]));
     runLiveSave(async () => {
       const res = await apiJson('/api/channel-overlays', {
         method: 'POST',
@@ -1115,7 +1146,9 @@
           const curOcc = getDraftOccupiedZones('banner');
           if (curOcc[b.position]) b.position = firstFreeCorner(curOcc, 'bottom-right');
           if (!(b.headline || '').trim()) {
-            showToast('Type a headline to show the banner live', false);
+            b.enabled = false;
+            e.target.checked = false;
+            showToast('Enter a headline first, then turn Show Banner on', false);
             const inH = document.getElementById('inSceneBnHeadline');
             if (inH) inH.focus();
             updateInspectorDots();
@@ -1366,6 +1399,19 @@
       document.getElementById('chkScenePipOn').onchange = (e) => {
         p.enabled = e.target.checked;
         if (p.enabled) {
+          if (!p.sourceStream) {
+            const thermal = streams.find(s => /thermal/i.test(s.name || ''));
+            const other = streams.find(s => s.name !== (cam?.streamName || cam?.name));
+            const pick = thermal || other || streams[0];
+            if (pick && pick.name) {
+              p.sourceStream = pick.name;
+            } else {
+              p.enabled = false;
+              e.target.checked = false;
+              showToast('Pick a second camera source or enter an RTSP URL first', false);
+              return;
+            }
+          }
           const curOcc = getDraftOccupiedZones('pip');
           if (curOcc[p.corner]) p.corner = firstFreeCorner(curOcc, 'bottom-left');
         }
@@ -3279,8 +3325,38 @@
 
   // ── Data Loaders ───────────────────────────────────────────────────────────
   async function loadState() {
+    const pollGen = state.mutationGen;
     try {
       const d = await apiJson('/api/state');
+      if (pollGen !== state.mutationGen || hasPendingLiveSave()) {
+        // A user mutation happened while /api/state was in flight; ignore stale overlay fields
+        if (state.live) {
+          state.live.cameras = (d.cameras || []).map(c => {
+            const cur = (state.live.cameras || []).find(x => x.name === c.name);
+            return cur ? Object.assign({}, c, {
+              pipEnabled: cur.pipEnabled,
+              pipSource: cur.pipSource,
+              pipCorner: cur.pipCorner,
+              pipSizePercent: cur.pipSizePercent,
+              pipLabel: cur.pipLabel,
+              pipSummary: cur.pipSummary,
+            }) : c;
+          });
+          state.live.activeIndex = d.activeIndex;
+          state.live.rtmpEnabled = d.rtmpEnabled;
+          state.live.rtmpStatus = d.rtmpStatus;
+          state.live.rtmpSending = d.rtmpSending;
+          state.live.activityLog = d.activityLog;
+        } else {
+          state.live = d;
+        }
+        renderYtStrip();
+        if (state.tab === 'cameras') {
+          updateCameraListDom();
+          updatePreviewOverlayDom();
+        }
+        return;
+      }
       state.live = d;
       if (state.pendingCamIndex !== null && d.activeIndex === state.pendingCamIndex) {
         state.pendingCamIndex = null;
@@ -3288,7 +3364,7 @@
       renderYtStrip();
       if (state.tab === 'cameras') {
         updateCameraListDom();
-        syncSceneFromLive();
+        syncSceneFromLive(pollGen);
         updatePreviewOverlayDom();
       } else if (state.tab === 'settings' && state.settingsSub === 'diagnostics') {
         const ta = document.getElementById('inImportJson');
