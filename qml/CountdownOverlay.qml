@@ -11,6 +11,10 @@ Item {
     property string targetTime: "16:30"    // 24h "HH:MM"
     property int bottomOffset: 0
     property real customMidY: -1
+    property real customMidH: -1
+
+    readonly property bool isMid: position === "mid-left" || position === "mid-right"
+    readonly property real naturalHeight: Math.max(60, row.implicitHeight + 20)
 
     property string countdownText: "--:--:--"
 
@@ -50,8 +54,8 @@ Item {
     readonly property real parentW: parent ? parent.width : 1920
     readonly property real parentH: parent ? parent.height : 1080
 
-    width: pill.implicitWidth
-    height: pill.implicitHeight
+    width: isMid ? 545 : pill.implicitWidth
+    height: (isMid && customMidH > 0) ? Math.round(customMidH) : pill.implicitHeight
 
     x: {
         if (position === "mid-left" || position === "bottom-left") return edgeMargin
@@ -72,6 +76,7 @@ Item {
     Behavior on opacity { NumberAnimation { duration: 260; easing.type: Easing.OutCubic } }
     Behavior on x { NumberAnimation { duration: 300; easing.type: Easing.OutCubic } }
     Behavior on y { NumberAnimation { duration: 300; easing.type: Easing.OutCubic } }
+    Behavior on height { NumberAnimation { duration: 300; easing.type: Easing.OutCubic } }
 
     // Soft drop shadow
     Rectangle {
@@ -86,9 +91,9 @@ Item {
         id: pill
         implicitWidth: row.implicitWidth + 36
         implicitHeight: Math.max(60, row.implicitHeight + 20)
-        width: implicitWidth
-        height: implicitHeight
-        radius: Math.round(height * 0.5)
+        width: cdRoot.width
+        height: cdRoot.height
+        radius: cdRoot.isMid ? 25 : Math.round(height * 0.5)
         color: "#C80B0F17"
         border.color: "#26FFFFFF"
         border.width: 2

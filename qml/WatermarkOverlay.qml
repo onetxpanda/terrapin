@@ -14,6 +14,10 @@ Item {
     property string thermostatPreset: ""
     property int bottomOffset: 0
     property real customMidY: -1
+    property real customMidH: -1
+
+    readonly property bool isMid: corner === "mid-left" || corner === "mid-right"
+    readonly property real naturalHeight: col.implicitHeight + 8
 
     readonly property bool alignRight: corner === "top-right" || corner === "mid-right" || corner === "bottom-right"
     readonly property string autoStatusLabel: {
@@ -41,7 +45,10 @@ Item {
     x: alignRight ? Math.round(parentW - width - edgeMargin) : edgeMargin
     y: {
         if (corner === "top-left" || corner === "top-right") return edgeMargin
-        if (corner === "mid-left" || corner === "mid-right") {
+        if (isMid) {
+            if (customMidY >= 0 && customMidH > 0) {
+                return Math.round(customMidY + (customMidH - height) * 0.5)
+            }
             return customMidY >= 0 ? Math.round(customMidY) : Math.round((parentH - bottomOffset - height) * 0.5)
         }
         return Math.round(parentH - height - edgeMargin - bottomOffset)

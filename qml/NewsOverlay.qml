@@ -15,6 +15,10 @@ Item {
     property bool hasTopRightPip: false
     property int bottomOffset: 0
     property real customMidY: -1
+    property real customMidH: -1
+
+    readonly property bool isMid: placement === "mid-left" || placement === "mid-right"
+    readonly property real naturalHeight: targetHeight
 
     readonly property real sizeFactor: newsSize === "small" ? 0.80 : (newsSize === "large" ? 1.22 : 1.0)
     // Standardized card widths (1920x1080 logical canvas); Medium matches PlcCornerHud (545px).
@@ -72,7 +76,7 @@ Item {
     }
 
     width: Math.round(targetWidth)
-    height: Math.round(targetHeight)
+    height: (isMid && customMidH > 0) ? Math.round(customMidH) : Math.round(targetHeight)
 
     x: {
         if (placement === "bottom-full" || placement === "top-full" ||
@@ -103,6 +107,7 @@ Item {
     Behavior on x { NumberAnimation { duration: 300; easing.type: Easing.OutCubic } }
     Behavior on y { NumberAnimation { duration: 300; easing.type: Easing.OutCubic } }
     Behavior on width { NumberAnimation { duration: 300; easing.type: Easing.OutCubic } }
+    Behavior on height { NumberAnimation { duration: 300; easing.type: Easing.OutCubic } }
 
     // ── STYLE 1: BREAKING NEWS (Crimson Broadcast Glass) ─────────────────────
     Item {
@@ -123,13 +128,14 @@ Item {
             width: parent.width
             implicitWidth: Math.max(breakingHeadRow.implicitWidth + 48, breakingBodyCol.implicitWidth + 58)
             implicitHeight: breakingCol.implicitHeight
-            height: implicitHeight
-            radius: 22
+            height: (newsRoot.isMid && newsRoot.customMidH > 0) ? parent.height : implicitHeight
+            radius: 25
             color: "#D60B0F17"
+            clip: true
 
             ColumnLayout {
                 id: breakingCol
-                width: parent.width
+                anchors.fill: parent
                 spacing: 0
 
                 Rectangle {
@@ -195,6 +201,7 @@ Item {
 
                 Item {
                     Layout.fillWidth: true
+                    Layout.fillHeight: true
                     implicitHeight: breakingBodyCol.implicitHeight + newsRoot.sz(newsRoot.isTopCompact ? 22 : 34)
                     Layout.preferredHeight: implicitHeight
 
@@ -248,7 +255,7 @@ Item {
 
             Rectangle {
                 anchors.fill: parent
-                radius: 22
+                radius: 25
                 color: "transparent"
                 border.color: "#24FFFFFF"
                 border.width: 2
@@ -276,11 +283,12 @@ Item {
             width: parent.width
             implicitWidth: glassRow.implicitWidth + 52
             implicitHeight: Math.max(glassRow.implicitHeight + newsRoot.sz(newsRoot.isTopCompact ? 26 : 36), newsRoot.sz(newsRoot.isTopCompact ? 76 : 96))
-            height: implicitHeight
-            radius: 22
+            height: (newsRoot.isMid && newsRoot.customMidH > 0) ? parent.height : implicitHeight
+            radius: 25
             color: "#C70B0F17"
             border.color: "#22FFFFFF"
             border.width: 2
+            clip: true
 
             RowLayout {
                 id: glassRow
@@ -360,13 +368,14 @@ Item {
             width: parent.width
             implicitWidth: Math.max(alertHeadRow.implicitWidth + 48, alertBodyCol.implicitWidth + 48)
             implicitHeight: alertCol.implicitHeight
-            height: implicitHeight
-            radius: 22
+            height: (newsRoot.isMid && newsRoot.customMidH > 0) ? parent.height : implicitHeight
+            radius: 25
             color: "#D60B0F17"
+            clip: true
 
             ColumnLayout {
                 id: alertCol
-                width: parent.width
+                anchors.fill: parent
                 spacing: 0
 
                 Rectangle {
@@ -428,6 +437,7 @@ Item {
 
                 Item {
                     Layout.fillWidth: true
+                    Layout.fillHeight: true
                     implicitHeight: alertBodyCol.implicitHeight + newsRoot.sz(newsRoot.isTopCompact ? 22 : 34)
                     Layout.preferredHeight: implicitHeight
 
@@ -467,7 +477,7 @@ Item {
 
             Rectangle {
                 anchors.fill: parent
-                radius: 22
+                radius: 25
                 color: "transparent"
                 border.color: "#6BF59E0B"
                 border.width: 2
@@ -481,6 +491,7 @@ Item {
         id: classicWrap
         visible: newsRoot.newsStyle === "classic"
         width: parent.width
+        height: (newsRoot.isMid && newsRoot.customMidH > 0) ? parent.height : implicitHeight
         spacing: 0
 
         // Red kicker tab flush above the left edge
@@ -516,6 +527,7 @@ Item {
         // Main light-slate chyron bar
         Item {
             Layout.fillWidth: true
+            Layout.fillHeight: true
             implicitWidth: classicRow.implicitWidth
             implicitHeight: Math.max(classicTextCol.implicitHeight + newsRoot.sz(newsRoot.isTopCompact ? 22 : 28), newsRoot.sz(newsRoot.isTopCompact ? 62 : 78))
             Layout.preferredHeight: implicitHeight
@@ -610,11 +622,12 @@ Item {
             width: parent.width
             implicitWidth: occasionRow.implicitWidth + 52
             implicitHeight: Math.max(occasionRow.implicitHeight + newsRoot.sz(newsRoot.isTopCompact ? 24 : 34), newsRoot.sz(newsRoot.isTopCompact ? 80 : 108))
-            height: implicitHeight
-            radius: 22
+            height: (newsRoot.isMid && newsRoot.customMidH > 0) ? parent.height : implicitHeight
+            radius: 25
             color: "#C70B0F17"
             border.color: "#22FFFFFF"
             border.width: 2
+            clip: true
 
             RowLayout {
                 id: occasionRow

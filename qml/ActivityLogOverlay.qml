@@ -10,10 +10,19 @@ Item {
     property var items: []
     property int bottomOffset: 0
     property real customMidY: -1
+    property real customMidH: -1
+
+    readonly property bool isMid: corner === "mid-left" || corner === "mid-right"
+    readonly property real naturalHeight: Math.max(120, col.implicitHeight + 36)
 
     readonly property var displayItems: {
         var list = items || []
-        var cap = Math.max(2, Math.min(6, maxItems))
+        var cap = Math.max(1, Math.min(6, maxItems))
+        if (isMid && customMidH > 0) {
+            var availRowsH = Math.max(24, Math.round(customMidH) - 82)
+            var maxFit = Math.max(1, Math.floor((availRowsH + 10) / 30))
+            cap = Math.min(cap, maxFit)
+        }
         if (list.length <= cap) return list
         return list.slice(list.length - cap)
     }
@@ -32,14 +41,14 @@ Item {
     readonly property real parentH: parent ? parent.height : 1080
 
     width: 545
-    height: card.implicitHeight
+    height: (isMid && customMidH > 0) ? Math.round(customMidH) : Math.round(naturalHeight)
 
     x: (corner === "top-left" || corner === "mid-left" || corner === "bottom-left")
         ? edgeMargin
         : Math.round(parentW - width - edgeMargin)
     y: {
         if (corner === "top-left" || corner === "top-right") return edgeMargin
-        if (corner === "mid-left" || corner === "mid-right") {
+        if (isMid) {
             return customMidY >= 0 ? Math.round(customMidY) : Math.round((parentH - bottomOffset - height) * 0.5)
         }
         return Math.round(parentH - height - edgeMargin - bottomOffset)
@@ -51,6 +60,7 @@ Item {
     Behavior on opacity { NumberAnimation { duration: 280; easing.type: Easing.OutCubic } }
     Behavior on x { NumberAnimation { duration: 300; easing.type: Easing.OutCubic } }
     Behavior on y { NumberAnimation { duration: 300; easing.type: Easing.OutCubic } }
+    Behavior on height { NumberAnimation { duration: 300; easing.type: Easing.OutCubic } }
 
     // Soft drop shadow
     Rectangle {
@@ -64,21 +74,21 @@ Item {
     Rectangle {
         id: card
         width: parent.width
-        implicitHeight: col.implicitHeight + 34
-        height: implicitHeight
+        height: actRoot.height
         radius: 25
         color: "#C20B0F17"
         border.color: "#22FFFFFF"
         border.width: 2
+        clip: true
 
         ColumnLayout {
             id: col
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.top: parent.top
-            anchors.leftMargin: 20
-            anchors.rightMargin: 20
-            anchors.topMargin: 16
+            anchors.leftMargin: 22
+            anchors.rightMargin: 22
+            anchors.topMargin: 18
             spacing: 10
 
             RowLayout {
@@ -124,7 +134,7 @@ Item {
                     required property var modelData
                     required property int index
                     Layout.fillWidth: true
-                    spacing: 10
+                    spacing: 12
 
                     Rectangle {
                         width: 9
@@ -139,7 +149,7 @@ Item {
                         color: "#94A3B8"
                         font.pixelSize: 16
                         font.weight: Font.Medium
-                        Layout.preferredWidth: 84
+                        Layout.preferredWidth: 86
                         Layout.alignment: Qt.AlignVCenter
                     }
 
@@ -147,7 +157,7 @@ Item {
                         Layout.fillWidth: true
                         text: String(modelData.text || "")
                         color: index === (actRoot.displayItems.length - 1) ? "#FFFFFF" : "#CBD5E1"
-                        font.pixelSize: 17
+                        font.pixelSize: 18
                         font.weight: index === (actRoot.displayItems.length - 1) ? Font.DemiBold : Font.Normal
                         elide: Text.ElideRight
                         Layout.alignment: Qt.AlignVCenter

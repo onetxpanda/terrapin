@@ -119,11 +119,11 @@ ApplicationWindow {
         return Math.sqrt(dx * dx + dy * dy)
     }
 
-    function computeMidSideY(side, itemKey, overrideHeight) {
+    function computeMidSideSlot(side, itemKey, overrideHeight) {
         var ph = 1080
         var edge = 32
         var gap = 32
-        var botOff = (typeof tickerOverlay !== "undefined" && tickerOverlay && tickerOverlay.shouldShow) ? 52 : 0
+        var botOff = (typeof tickerOverlay !== "undefined" && tickerOverlay && tickerOverlay.shouldShow) ? 46 : 0
         var isLeft = (side === "left")
         var topZone = isLeft ? "top-left" : "top-right"
         var midZone = isLeft ? "mid-left" : "mid-right"
@@ -147,20 +147,20 @@ ApplicationWindow {
                 minBottomTop = Math.min(minBottomTop, ph - botOff - edge - h)
             }
         }
-        function considerItem(key, isOn, zone, h) {
-            var effH = (key === itemKey && overrideHeight > 0) ? overrideHeight : h
-            if (effH <= 0) return
+        function considerItem(key, isOn, zone, natH, actualH) {
+            var effNatH = (key === itemKey && overrideHeight > 0) ? overrideHeight : natH
+            var effActH = actualH > 0 ? actualH : effNatH
             if (key === itemKey) {
-                midList.push({ key: key, h: effH })
+                if (effNatH > 0) midList.push({ key: key, h: effNatH })
                 return
             }
             if (!isOn) return
             if (zone === topZone || zone === "top-full") {
-                considerTop(effH)
+                considerTop(effActH)
             } else if (zone === botZone || zone === "bottom-full") {
-                considerBottom(effH)
-            } else if (zone === midZone) {
-                midList.push({ key: key, h: effH })
+                considerBottom(effActH)
+            } else if (zone === midZone && effNatH > 0) {
+                midList.push({ key: key, h: effNatH })
             }
         }
 
@@ -172,79 +172,95 @@ ApplicationWindow {
             considerTop(warningPill.height)
         }
 
-        // All movable overlays in consistent vertical stack order
+        // All movable overlays in consistent vertical rail order
         if (typeof pipOverlay !== "undefined" && pipOverlay) {
-            considerItem("pip", pipOverlay.shouldShow, pipOverlay.corner, pipOverlay.height)
+            considerItem("pip", pipOverlay.shouldShow, pipOverlay.corner, pipOverlay.naturalHeight, pipOverlay.height)
         }
         if (typeof newsOverlay !== "undefined" && newsOverlay) {
-            considerItem("news", newsOverlay.active, newsOverlay.placement, newsOverlay.height)
+            considerItem("news", newsOverlay.active, newsOverlay.placement, newsOverlay.naturalHeight, newsOverlay.height)
         }
         if (typeof bioCardOverlay !== "undefined" && bioCardOverlay) {
-            considerItem("bio", bioCardOverlay.shouldShow, bioCardOverlay.corner, bioCardOverlay.height)
+            considerItem("bio", bioCardOverlay.shouldShow, bioCardOverlay.corner, bioCardOverlay.naturalHeight, bioCardOverlay.height)
         }
         if (typeof activityLogOverlay !== "undefined" && activityLogOverlay) {
-            considerItem("activity", activityLogOverlay.active, activityLogOverlay.corner, activityLogOverlay.height)
+            considerItem("activity", activityLogOverlay.active, activityLogOverlay.corner, activityLogOverlay.naturalHeight, activityLogOverlay.height)
         }
         if (typeof countdownOverlay !== "undefined" && countdownOverlay) {
-            considerItem("countdown", countdownOverlay.active, countdownOverlay.position, countdownOverlay.height)
+            considerItem("countdown", countdownOverlay.active, countdownOverlay.position, countdownOverlay.naturalHeight, countdownOverlay.height)
         }
         if (typeof watermarkOverlay !== "undefined" && watermarkOverlay) {
-            considerItem("watermark", watermarkOverlay.active, watermarkOverlay.corner, watermarkOverlay.height)
-        }
-
-        var midTotalH = 0
-        for (var i = 0; i < midList.length; ++i) {
-            midTotalH += midList[i].h
-            if (i > 0) midTotalH += gap
+            considerItem("watermark", watermarkOverlay.active, watermarkOverlay.corner, watermarkOverlay.naturalHeight, watermarkOverlay.height)
         }
 
         var topBound = hasTop ? (maxTopBottom + gap) : edge
         var botBound = hasBottom ? (minBottomTop - gap) : (ph - botOff - edge)
-        var startY = edge
+        var availSpan = Math.max(60, botBound - topBound)
+        var n = midList.length
+        if (n === 0) return { y: Math.round(topBound), h: -1 }
 
+        // Case 1: Sandwiched between top & bottom items -> fill the exact grid cell(s)
+        // so the gap above and below is ALWAYS exactly 32px (never collapses, never overflows).
+        if (hasTop && hasBottom) {
+            var totalGaps = gap * (n - 1)
+            var baseH = Math.max(60, Math.floor((availSpan - totalGaps) / n))
+            var curGridY = topBound
+            for (var g = 0; g < n; ++g) {
+                var cellH = (g === n - 1) ? Math.max(60, botBound - curGridY) : baseH
+                if (midList[g].key === itemKey) {
+                    return { y: Math.round(curGridY), h: Math.round(cellH) }
+                }
+                curGridY += cellH + gap
+            }
+            return { y: Math.round(topBound), h: Math.round(availSpan) }
+        }
+
+        // Cases 2-4: Open on top, bottom, or both -> stack with exact 32px gap, clamping to bounds
+        var midTotalH = 0
+        for (var i = 0; i < n; ++i) {
+            midTotalH += midList[i].h
+            if (i > 0) midTotalH += gap
+        }
+        var clamped = midTotalH > availSpan
+        var startY = topBound
         if (hasTop && !hasBottom) {
-            startY = Math.min(topBound, Math.max(edge, botBound - midTotalH))
+            startY = topBound
         } else if (!hasTop && hasBottom) {
-            startY = Math.max(topBound, botBound - midTotalH)
-        } else if (hasTop && hasBottom) {
-            var avail = botBound - topBound
-            if (avail >= midTotalH) {
-                startY = topBound + (avail - midTotalH) * 0.5
-            } else {
-                var rawCenterY = maxTopBottom + ((minBottomTop - maxTopBottom) - midTotalH) * 0.5
-                startY = Math.max(edge, Math.min(ph - botOff - edge - midTotalH, rawCenterY))
-            }
+            startY = clamped ? topBound : (botBound - midTotalH)
         } else {
-            startY = topBound + ((botBound - topBound) - midTotalH) * 0.5
+            startY = clamped ? topBound : (topBound + (availSpan - midTotalH) * 0.5)
         }
 
-        var curY = Math.round(startY)
-        for (var j = 0; j < midList.length; ++j) {
+        var curY = startY
+        for (var j = 0; j < n; ++j) {
+            var itemH = clamped ? Math.max(60, Math.floor((availSpan - gap * (n - 1)) / n)) : midList[j].h
             if (midList[j].key === itemKey) {
-                return curY
+                return { y: Math.round(curY), h: clamped ? Math.round(itemH) : -1 }
             }
-            curY += Math.round(midList[j].h) + gap
+            curY += itemH + gap
         }
-        return Math.round(startY)
+        return { y: Math.round(startY), h: -1 }
     }
 
     function pipRectForZone(zone) {
         var pw = 1920
         var ph = 1080
         var edge = 32
-        var w = (typeof pipOverlay !== "undefined" && pipOverlay) ? Math.max(200, pipOverlay.width) : 460
-        var h = (typeof pipOverlay !== "undefined" && pipOverlay) ? Math.max(150, pipOverlay.height) : 320
+        var w = (typeof pipOverlay !== "undefined" && pipOverlay) ? Math.max(200, pipOverlay.width) : 545
+        var h = (typeof pipOverlay !== "undefined" && pipOverlay) ? Math.max(150, pipOverlay.naturalHeight) : 320
         var rx = pw - w - edge
         if (zone === "top-left" || zone === "mid-left" || zone === "bottom-left") rx = edge
         else if (zone === "top-center" || zone === "bottom-center") rx = Math.round((pw - w) * 0.5)
         var ry = edge
-        var botOff = (typeof tickerOverlay !== "undefined" && tickerOverlay && tickerOverlay.shouldShow) ? 52 : 0
+        var rh = h
+        var botOff = (typeof tickerOverlay !== "undefined" && tickerOverlay && tickerOverlay.shouldShow) ? 46 : 0
         if (zone === "mid-left" || zone === "mid-right") {
-            ry = computeMidSideY(zone === "mid-left" ? "left" : "right", "pip", h)
+            var slot = computeMidSideSlot(zone === "mid-left" ? "left" : "right", "pip", h)
+            ry = slot.y
+            if (slot.h > 0) rh = slot.h
         } else if (zone === "bottom-left" || zone === "bottom-center" || zone === "bottom-right") {
             ry = ph - h - edge - botOff
         }
-        return { x: rx, y: ry, w: w, h: h }
+        return { x: rx, y: ry, w: w, h: rh }
     }
 
     function newsRectForZone(zone, hasTopRightPip) {
@@ -264,7 +280,7 @@ ApplicationWindow {
         } else {
             w = Math.min(maxFull, stdW)
         }
-        var h = (typeof newsOverlay !== "undefined" && newsOverlay) ? Math.max(90, newsOverlay.height) : Math.round(135 * sf)
+        var h = (typeof newsOverlay !== "undefined" && newsOverlay) ? Math.max(90, newsOverlay.naturalHeight) : Math.round(135 * sf)
         var rx = Math.round((pw - w) * 0.5)
         if (zone === "bottom-full" || zone === "top-full" || zone === "top-left" || zone === "mid-left" || zone === "bottom-left") {
             rx = edge
@@ -275,14 +291,17 @@ ApplicationWindow {
             var availTop2 = Math.max(w, pw - 605 - rightPad2)
             rx = Math.round(605 + (availTop2 - w) * 0.5)
         }
-        var botOff = (typeof tickerOverlay !== "undefined" && tickerOverlay && tickerOverlay.shouldShow) ? 52 : 0
+        var botOff = (typeof tickerOverlay !== "undefined" && tickerOverlay && tickerOverlay.shouldShow) ? 46 : 0
         var ry = ph - h - edge - botOff
+        var rh = h
         if (zone === "top-full" || zone === "top-left" || zone === "top-center" || zone === "top-right") {
             ry = edge
         } else if (zone === "mid-left" || zone === "mid-right") {
-            ry = computeMidSideY(zone === "mid-left" ? "left" : "right", "news", h)
+            var slot = computeMidSideSlot(zone === "mid-left" ? "left" : "right", "news", h)
+            ry = slot.y
+            if (slot.h > 0) rh = slot.h
         }
-        return { x: rx, y: ry, w: w, h: h }
+        return { x: rx, y: ry, w: w, h: rh }
     }
 
     function tortoiseRectPadded(pad) {
@@ -1167,7 +1186,7 @@ ApplicationWindow {
                 cyPct: sensors.houseBoxCy
                 videoWidth: 1920
                 videoHeight: 1080
-                bottomOffset: tickerOverlay.shouldShow ? 52 : 0
+                bottomOffset: tickerOverlay.shouldShow ? 46 : 0
             }
 
             NewsOverlay {
@@ -1183,10 +1202,12 @@ ApplicationWindow {
                 subline: window.breakingNewsSubline
                 placement: window.avoidTortoiseOverlays ? window.resolvedNewsPlacement : window.activeBreakingNewsPosition
                 hasTopRightPip: pipOverlay.shouldShow && pipOverlay.corner === "top-right"
-                bottomOffset: tickerOverlay.shouldShow ? 52 : 0
-                customMidY: (placement === "mid-left" || placement === "mid-right")
-                    ? window.computeMidSideY(placement === "mid-left" ? "left" : "right", "news")
-                    : -1
+                bottomOffset: tickerOverlay.shouldShow ? 46 : 0
+                readonly property var midSlot: (placement === "mid-left" || placement === "mid-right")
+                    ? window.computeMidSideSlot(placement === "mid-left" ? "left" : "right", "news")
+                    : ({ y: -1, h: -1 })
+                customMidY: midSlot.y
+                customMidH: midSlot.h
             }
 
             PipOverlay {
@@ -1197,10 +1218,12 @@ ApplicationWindow {
                 corner: window.avoidTortoiseOverlays ? window.resolvedPipCorner : window.preferredPipCorner
                 sizePercent: (window.activePipConfig && window.activePipConfig.sizePercent) ? window.activePipConfig.sizePercent : 24
                 label: (window.activePipConfig && window.activePipConfig.label) ? window.activePipConfig.label : ""
-                bottomOffset: tickerOverlay.shouldShow ? 52 : 0
-                customMidY: (corner === "mid-left" || corner === "mid-right")
-                    ? window.computeMidSideY(corner === "mid-left" ? "left" : "right", "pip")
-                    : -1
+                bottomOffset: tickerOverlay.shouldShow ? 46 : 0
+                readonly property var midSlot: (corner === "mid-left" || corner === "mid-right")
+                    ? window.computeMidSideSlot(corner === "mid-left" ? "left" : "right", "pip")
+                    : ({ y: -1, h: -1 })
+                customMidY: midSlot.y
+                customMidH: midSlot.h
             }
 
             BioCardOverlay {
@@ -1215,10 +1238,12 @@ ApplicationWindow {
                     ? Number(window.channelOverlays.bio.showSeconds) : 20
                 slides: (window.channelOverlays && window.channelOverlays.bio && window.channelOverlays.bio.slides)
                     ? window.channelOverlays.bio.slides : []
-                bottomOffset: tickerOverlay.shouldShow ? 52 : 0
-                customMidY: (corner === "mid-left" || corner === "mid-right")
-                    ? window.computeMidSideY(corner === "mid-left" ? "left" : "right", "bio")
-                    : -1
+                bottomOffset: tickerOverlay.shouldShow ? 46 : 0
+                readonly property var midSlot: (corner === "mid-left" || corner === "mid-right")
+                    ? window.computeMidSideSlot(corner === "mid-left" ? "left" : "right", "bio")
+                    : ({ y: -1, h: -1 })
+                customMidY: midSlot.y
+                customMidH: midSlot.h
             }
 
             ActivityLogOverlay {
@@ -1230,10 +1255,12 @@ ApplicationWindow {
                 maxItems: (window.channelOverlays && window.channelOverlays.activity && window.channelOverlays.activity.maxItems !== undefined)
                     ? Number(window.channelOverlays.activity.maxItems) : 4
                 items: sensors.activityLog
-                bottomOffset: tickerOverlay.shouldShow ? 52 : 0
-                customMidY: (corner === "mid-left" || corner === "mid-right")
-                    ? window.computeMidSideY(corner === "mid-left" ? "left" : "right", "activity")
-                    : -1
+                bottomOffset: tickerOverlay.shouldShow ? 46 : 0
+                readonly property var midSlot: (corner === "mid-left" || corner === "mid-right")
+                    ? window.computeMidSideSlot(corner === "mid-left" ? "left" : "right", "activity")
+                    : ({ y: -1, h: -1 })
+                customMidY: midSlot.y
+                customMidH: midSlot.h
             }
 
             CountdownOverlay {
@@ -1248,10 +1275,12 @@ ApplicationWindow {
                     ? String(window.channelOverlays.countdown.label) : "Next Feeding"
                 targetTime: (window.channelOverlays && window.channelOverlays.countdown && window.channelOverlays.countdown.targetTime)
                     ? String(window.channelOverlays.countdown.targetTime) : "16:30"
-                bottomOffset: tickerOverlay.shouldShow ? 52 : 0
-                customMidY: (position === "mid-left" || position === "mid-right")
-                    ? window.computeMidSideY(position === "mid-left" ? "left" : "right", "countdown")
-                    : -1
+                bottomOffset: tickerOverlay.shouldShow ? 46 : 0
+                readonly property var midSlot: (position === "mid-left" || position === "mid-right")
+                    ? window.computeMidSideSlot(position === "mid-left" ? "left" : "right", "countdown")
+                    : ({ y: -1, h: -1 })
+                customMidY: midSlot.y
+                customMidH: midSlot.h
             }
 
             WatermarkOverlay {
@@ -1269,10 +1298,12 @@ ApplicationWindow {
                 tortoiseInYard: sensors.tortoiseInYard
                 uvOn: sensors.uvOn
                 thermostatPreset: sensors.thermostatPreset
-                bottomOffset: tickerOverlay.shouldShow ? 52 : 0
-                customMidY: (corner === "mid-left" || corner === "mid-right")
-                    ? window.computeMidSideY(corner === "mid-left" ? "left" : "right", "watermark")
-                    : -1
+                bottomOffset: tickerOverlay.shouldShow ? 46 : 0
+                readonly property var midSlot: (corner === "mid-left" || corner === "mid-right")
+                    ? window.computeMidSideSlot(corner === "mid-left" ? "left" : "right", "watermark")
+                    : ({ y: -1, h: -1 })
+                customMidY: midSlot.y
+                customMidH: midSlot.h
             }
 
             TickerOverlay {

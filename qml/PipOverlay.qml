@@ -11,6 +11,10 @@ Item {
     property string label: ""
     property int bottomOffset: 0
     property real customMidY: -1
+    property real customMidH: -1
+
+    readonly property bool isMid: corner === "mid-left" || corner === "mid-right"
+    readonly property real naturalHeight: card.implicitHeight
 
     readonly property bool shouldShow: active && streamName.length > 0
     visible: shouldShow
@@ -55,7 +59,7 @@ Item {
          : Math.round(parentW * (clampedSize / 100.0))))
     readonly property int videoBoxWidth: Math.max(64, width - (cardPad * 2))
     readonly property int videoBoxHeight: Math.round(videoBoxWidth / streamAspect)
-    height: card.implicitHeight
+    height: (isMid && customMidH > 0) ? Math.round(customMidH) : card.implicitHeight
 
     x: {
         if (corner === "top-left" || corner === "mid-left" || corner === "bottom-left") return edgeMargin
@@ -72,6 +76,7 @@ Item {
 
     Behavior on x { NumberAnimation { duration: 300; easing.type: Easing.OutCubic } }
     Behavior on y { NumberAnimation { duration: 300; easing.type: Easing.OutCubic } }
+    Behavior on height { NumberAnimation { duration: 300; easing.type: Easing.OutCubic } }
 
     // Soft drop shadow matching PlcCornerHud
     Rectangle {
@@ -87,17 +92,19 @@ Item {
         id: card
         width: parent.width
         implicitHeight: cardCol.implicitHeight + (pipRoot.cardPad * 2)
-        height: implicitHeight
+        height: pipRoot.height
         radius: 25
         color: "#C20B0F17"
         border.color: "#22FFFFFF"
         border.width: 2
+        clip: true
 
         ColumnLayout {
             id: cardCol
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.top: parent.top
+            anchors.bottom: (pipRoot.isMid && pipRoot.customMidH > 0) ? parent.bottom : undefined
             anchors.margins: pipRoot.cardPad
             spacing: 0
 
@@ -139,9 +146,10 @@ Item {
             Item {
                 id: videoViewport
                 Layout.fillWidth: true
+                Layout.fillHeight: pipRoot.isMid && pipRoot.customMidH > 0
                 implicitWidth: pipRoot.videoBoxWidth
                 implicitHeight: pipRoot.videoBoxHeight
-                Layout.preferredHeight: pipRoot.videoBoxHeight
+                Layout.preferredHeight: (pipRoot.isMid && pipRoot.customMidH > 0) ? -1 : pipRoot.videoBoxHeight
 
                 RemoteStreamView {
                     id: pipStream

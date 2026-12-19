@@ -11,11 +11,15 @@ Item {
     property var slides: []
     property int bottomOffset: 0
     property real customMidY: -1
+    property real customMidH: -1
 
     property int slideIndex: 0
     property bool cycleShowing: true
     property real cycleProgress: 0.0
     property int tickElapsedSec: 0
+
+    readonly property bool isMid: corner === "mid-left" || corner === "mid-right"
+    readonly property real naturalHeight: Math.max(130, col.implicitHeight + 42)
 
     readonly property var validSlides: {
         var arr = slides || []
@@ -92,14 +96,14 @@ Item {
     readonly property real parentH: parent ? parent.height : 1080
 
     width: 545
-    height: card.implicitHeight
+    height: (isMid && customMidH > 0) ? Math.round(customMidH) : Math.round(naturalHeight)
 
     x: (corner === "top-left" || corner === "mid-left" || corner === "bottom-left")
         ? edgeMargin
         : Math.round(parentW - width - edgeMargin)
     y: {
         if (corner === "top-left" || corner === "top-right") return edgeMargin
-        if (corner === "mid-left" || corner === "mid-right") {
+        if (isMid) {
             return customMidY >= 0 ? Math.round(customMidY) : Math.round((parentH - bottomOffset - height) * 0.5)
         }
         return Math.round(parentH - height - edgeMargin - bottomOffset)
@@ -111,6 +115,7 @@ Item {
     Behavior on opacity { NumberAnimation { duration: 320; easing.type: Easing.OutCubic } }
     Behavior on x { NumberAnimation { duration: 300; easing.type: Easing.OutCubic } }
     Behavior on y { NumberAnimation { duration: 300; easing.type: Easing.OutCubic } }
+    Behavior on height { NumberAnimation { duration: 300; easing.type: Easing.OutCubic } }
 
     // Soft drop shadow matching PlcCornerHud
     Rectangle {
@@ -124,8 +129,7 @@ Item {
     Rectangle {
         id: card
         width: parent.width
-        implicitHeight: col.implicitHeight + 40
-        height: implicitHeight
+        height: bioRoot.height
         radius: 25
         color: "#C20B0F17"
         border.color: "#22FFFFFF"
@@ -137,9 +141,11 @@ Item {
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.top: parent.top
+            anchors.bottom: (bioRoot.isMid && bioRoot.customMidH > 0) ? parent.bottom : undefined
             anchors.leftMargin: 22
             anchors.rightMargin: 22
             anchors.topMargin: 18
+            anchors.bottomMargin: 18
             spacing: 8
 
             RowLayout {
@@ -163,7 +169,6 @@ Item {
                     elide: Text.ElideRight
                 }
 
-                // Slide indicator dots
                 Row {
                     visible: bioRoot.validSlides.length > 1
                     spacing: 6
@@ -189,17 +194,21 @@ Item {
                 font.pixelSize: 25
                 font.weight: Font.Bold
                 wrapMode: Text.WordWrap
+                maximumLineCount: 2
+                elide: Text.ElideRight
                 lineHeight: 1.15
             }
 
             Text {
                 Layout.fillWidth: true
+                Layout.fillHeight: bioRoot.isMid && bioRoot.customMidH > 0
                 visible: String(bioRoot.currentSlide.body || "").length > 0
                 text: String(bioRoot.currentSlide.body || "")
                 color: "#CBD5E1"
                 font.pixelSize: 18
                 font.weight: Font.Normal
                 wrapMode: Text.WordWrap
+                elide: Text.ElideRight
                 lineHeight: 1.32
             }
         }
