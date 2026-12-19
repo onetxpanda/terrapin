@@ -1158,7 +1158,14 @@ input[type="password"] { font-family: monospace; }
 .bn-prev-card-occasion .hl { font-size: calc(36px * var(--bn-s, 1)); font-weight: 700; color: #fff; line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bn-prev-card-occasion .sl { font-size: calc(21px * var(--bn-s, 1)); color: #cbd5e1; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-/* Compact scaling for top-center / mid-left / mid-right */
+/* Compact scaling for standardized card placements (all non-full-width zones) */
+.bn-compact .hl, .bn-compact .sl {
+  white-space: normal !important;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
 .bn-compact .hl { font-size: calc(26px * var(--bn-s, 1)) !important; }
 .bn-compact .sl { font-size: calc(17px * var(--bn-s, 1)) !important; }
 .bn-compact .kbar, .bn-compact .kpill { font-size: calc(15px * var(--bn-s, 1)) !important; }

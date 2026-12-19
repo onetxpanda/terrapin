@@ -134,21 +134,17 @@ ApplicationWindow {
         var ph = 1080
         var edge = 32
         var sf = breakingNewsSize === "small" ? 0.80 : (breakingNewsSize === "large" ? 1.22 : 1.0)
+        var stdW = breakingNewsSize === "small" ? 420 : (breakingNewsSize === "large" ? 760 : 545)
         var maxFull = pw - edge * 2
-        var natW = (typeof newsOverlay !== "undefined" && newsOverlay) ? Math.max(520, newsOverlay.naturalWidth) : 820
         var w = maxFull
         if (zone === "bottom-full" || zone === "top-full") {
             w = maxFull
         } else if (zone === "top-center") {
-            w = Math.max(420, pw - 605 - (hasTopRightPip ? 521 : edge))
-        } else if (zone === "mid-left" || zone === "mid-right") {
-            w = Math.min(maxFull, Math.min(Math.round(820 * sf), Math.max(Math.round(520 * sf), natW)))
-        } else if (zone === "bottom-center") {
-            w = Math.min(maxFull, Math.min(Math.round(1280 * sf), Math.max(Math.round(740 * sf), natW)))
-        } else if (zone === "top-right") {
-            w = Math.min(maxFull, Math.min(Math.round(960 * sf), Math.max(Math.round(600 * sf), natW)))
+            var rightPad = hasTopRightPip ? 605 : edge
+            var availTop = Math.max(360, pw - 605 - rightPad)
+            w = Math.min(stdW, availTop)
         } else {
-            w = Math.min(maxFull, Math.min(Math.round(1020 * sf), Math.max(Math.round(660 * sf), natW)))
+            w = Math.min(maxFull, stdW)
         }
         var h = (typeof newsOverlay !== "undefined" && newsOverlay) ? Math.max(90, newsOverlay.height) : Math.round(135 * sf)
         var rx = Math.round((pw - w) * 0.5)
@@ -157,7 +153,9 @@ ApplicationWindow {
         } else if (zone === "top-right" || zone === "mid-right" || zone === "bottom-right") {
             rx = pw - w - edge
         } else if (zone === "top-center") {
-            rx = 605
+            var rightPad2 = hasTopRightPip ? 605 : edge
+            var availTop2 = Math.max(w, pw - 605 - rightPad2)
+            rx = Math.round(605 + (availTop2 - w) * 0.5)
         }
         var ry = ph - h - edge
         if (zone === "top-full" || zone === "top-left" || zone === "top-center" || zone === "top-right") {
@@ -251,9 +249,12 @@ ApplicationWindow {
             }
         }
 
-        // 2. Resolve Newscast zone (also avoids resolved PiP rect when PiP is visible)
+        // 2. Resolve Newscast zone (auto-move only relocates to an empty corner, never middle spots)
         var newsActive = window.breakingNewsEnabled && window.breakingNewsHeadline.length > 0
-        var effPipRect = pipActive ? pipRectForZone(resolvedPipCorner) : null
+        var effPipRaw = pipActive ? pipRectForZone(resolvedPipCorner) : null
+        var effPipRect = effPipRaw
+            ? { x: effPipRaw.x - 16, y: effPipRaw.y - 16, w: effPipRaw.w + 32, h: effPipRaw.h + 32 }
+            : null
         var effTopRightPip = pipActive && resolvedPipCorner === "top-right"
 
         if (!window.breakingNewsAvoidTortoise || !newsActive) {
@@ -271,7 +272,7 @@ ApplicationWindow {
                 }
             }
         } else {
-            var newsZones = ["bottom-full", "bottom-right", "bottom-left", "bottom-center", "top-right", "top-center", "mid-right", "mid-left", "top-full", "top-left"]
+            var newsZones = ["bottom-right", "bottom-left", "top-right", "top-left"]
             var prefNR = newsRectForZone(prefNews, effTopRightPip)
             var curNZ = resolvedNewsPlacement || prefNews
             var curNR = newsRectForZone(curNZ, effTopRightPip)
@@ -289,21 +290,22 @@ ApplicationWindow {
                 }
             } else {
                 newsReturnClearSinceMs = 0
-                var curNBlocked = rectOverlapArea(curNR, tRect) > 0 || (curNZ === prefNews && rectOverlapArea(prefNR, tRect) > 0)
+                var curIsCorner = newsZones.indexOf(curNZ) >= 0
+                var curNBlocked = !curIsCorner
+                    || rectOverlapArea(curNR, tRect) > 0
+                    || (curNZ === prefNews && rectOverlapArea(prefNR, tRect) > 0)
+                    || (curNZ !== prefNews && (rectOverlapArea(curNR, effPipRect) > 0 || rectOverlapArea(curNR, hudRect) > 0))
                 if (curNBlocked || immediate) {
-                    var isFullPref = (prefNews === "bottom-full" || prefNews === "top-full")
-                    var bestNZ = prefNews
+                    var bestNZ = newsZones[0]
                     var bestNScore = 1e18
                     for (var j = 0; j < newsZones.length; j++) {
                         var nz = newsZones[j]
                         var nr = newsRectForZone(nz, effTopRightPip)
-                        var isFullCand = (nz === "bottom-full" || nz === "top-full")
                         var nScore = rectOverlapArea(nr, tRect) * 100.0
-                                   + rectOverlapArea(nr, hudRect) * 20.0
-                                   + rectOverlapArea(nr, effPipRect) * 15.0
+                                   + rectOverlapArea(nr, hudRect) * 25.0
+                                   + rectOverlapArea(nr, effPipRect) * 25.0
                                    + rectCenterDist(nr, prefNR) * 0.05
                                    + (nz === prefNews ? -15 : 0)
-                                   + (isFullPref && isFullCand ? -8 : 0)
                         if (nScore < bestNScore) {
                             bestNScore = nScore
                             bestNZ = nz

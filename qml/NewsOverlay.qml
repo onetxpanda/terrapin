@@ -15,9 +15,11 @@ Item {
     property bool hasTopRightPip: false
 
     readonly property real sizeFactor: newsSize === "small" ? 0.80 : (newsSize === "large" ? 1.22 : 1.0)
+    // Standardized card widths (1920x1080 logical canvas); Medium matches PlcCornerHud (545px).
+    readonly property int standardCardWidth: newsSize === "small" ? 420 : (newsSize === "large" ? 760 : 545)
     function sz(px) { return Math.max(10, Math.round(px * sizeFactor)) }
 
-    readonly property bool isTopCompact: placement === "top-center" || placement === "mid-left" || placement === "mid-right" || width < 820
+    readonly property bool isTopCompact: placement !== "top-full" && placement !== "bottom-full"
     readonly property string resolvedKicker: {
         var k = (kicker || "").trim()
         if (k.length > 0) return k.toUpperCase()
@@ -52,20 +54,11 @@ Item {
             return maxFull
         }
         if (placement === "top-center") {
-            var rightPad = hasTopRightPip ? 521 : edgeMargin
-            return Math.max(420, parentW - 605 - rightPad)
+            var rightPad = hasTopRightPip ? 605 : edgeMargin
+            var availTop = Math.max(360, parentW - 605 - rightPad)
+            return Math.min(standardCardWidth, availTop)
         }
-        if (placement === "mid-left" || placement === "mid-right") {
-            return Math.min(maxFull, Math.min(Math.round(820 * sizeFactor), Math.max(Math.round(520 * sizeFactor), naturalWidth)))
-        }
-        if (placement === "bottom-center") {
-            return Math.min(maxFull, Math.min(Math.round(1280 * sizeFactor), Math.max(Math.round(740 * sizeFactor), naturalWidth)))
-        }
-        if (placement === "top-right") {
-            return Math.min(maxFull, Math.min(Math.round(960 * sizeFactor), Math.max(Math.round(600 * sizeFactor), naturalWidth)))
-        }
-        // top-left / bottom-left / bottom-right
-        return Math.min(maxFull, Math.min(Math.round(1020 * sizeFactor), Math.max(Math.round(660 * sizeFactor), naturalWidth)))
+        return Math.min(maxFull, standardCardWidth)
     }
 
     readonly property real targetHeight: {
@@ -88,7 +81,9 @@ Item {
             return Math.round(parentW - width - edgeMargin)
         }
         if (placement === "top-center") {
-            return 605
+            var rightPad = hasTopRightPip ? 605 : edgeMargin
+            var availTop = Math.max(width, parentW - 605 - rightPad)
+            return Math.round(605 + (availTop - width) * 0.5)
         }
         return Math.round((parentW - width) * 0.5)
     }
@@ -229,6 +224,8 @@ Item {
                             font.pixelSize: newsRoot.sz(newsRoot.isTopCompact ? 28 : 40)
                             font.weight: Font.ExtraBold
                             font.letterSpacing: -0.4
+                            wrapMode: Text.WordWrap
+                            maximumLineCount: 2
                             elide: Text.ElideRight
                         }
 
@@ -239,6 +236,8 @@ Item {
                             color: "#CBD5E1"
                             font.pixelSize: newsRoot.sz(newsRoot.isTopCompact ? 18 : 22)
                             font.weight: Font.Medium
+                            wrapMode: Text.WordWrap
+                            maximumLineCount: 2
                             elide: Text.ElideRight
                         }
                     }
@@ -320,6 +319,8 @@ Item {
                         color: "#FFFFFF"
                         font.pixelSize: newsRoot.sz(newsRoot.isTopCompact ? 27 : 36)
                         font.weight: Font.Bold
+                        wrapMode: Text.WordWrap
+                        maximumLineCount: 2
                         elide: Text.ElideRight
                     }
 
@@ -329,6 +330,8 @@ Item {
                         text: newsRoot.subline
                         color: "#CBD5E1"
                         font.pixelSize: newsRoot.sz(newsRoot.isTopCompact ? 17 : 21)
+                        wrapMode: Text.WordWrap
+                        maximumLineCount: 2
                         elide: Text.ElideRight
                     }
                 }
@@ -441,6 +444,8 @@ Item {
                             color: "#FFFFFF"
                             font.pixelSize: newsRoot.sz(newsRoot.isTopCompact ? 27 : 38)
                             font.weight: Font.ExtraBold
+                            wrapMode: Text.WordWrap
+                            maximumLineCount: 2
                             elide: Text.ElideRight
                         }
 
@@ -450,6 +455,8 @@ Item {
                             text: newsRoot.subline
                             color: "#CBD5E1"
                             font.pixelSize: newsRoot.sz(newsRoot.isTopCompact ? 18 : 22)
+                            wrapMode: Text.WordWrap
+                            maximumLineCount: 2
                             elide: Text.ElideRight
                         }
                     }
@@ -559,6 +566,8 @@ Item {
                                 color: "#0F172A"
                                 font.pixelSize: newsRoot.sz(newsRoot.isTopCompact ? 28 : 40)
                                 font.weight: Font.Black
+                                wrapMode: Text.WordWrap
+                                maximumLineCount: 2
                                 elide: Text.ElideRight
                             }
 
@@ -569,6 +578,8 @@ Item {
                                 color: "#475569"
                                 font.pixelSize: newsRoot.sz(newsRoot.isTopCompact ? 17 : 21)
                                 font.weight: Font.DemiBold
+                                wrapMode: Text.WordWrap
+                                maximumLineCount: 2
                                 elide: Text.ElideRight
                             }
                         }
@@ -652,6 +663,8 @@ Item {
                         color: "#FFFFFF"
                         font.pixelSize: newsRoot.sz(newsRoot.isTopCompact ? 26 : 36)
                         font.weight: Font.Bold
+                        wrapMode: Text.WordWrap
+                        maximumLineCount: 2
                         elide: Text.ElideRight
                     }
 
@@ -661,6 +674,8 @@ Item {
                         text: newsRoot.subline
                         color: "#CBD5E1"
                         font.pixelSize: newsRoot.sz(newsRoot.isTopCompact ? 17 : 21)
+                        wrapMode: Text.WordWrap
+                        maximumLineCount: 2
                         elide: Text.ElideRight
                     }
                 }

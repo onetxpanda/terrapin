@@ -434,7 +434,7 @@
               <label class="toggle-row" style="margin:0;padding:8px 10px;border-radius:9px;background:var(--surface2);border:1px solid var(--border);">
                 <span>
                   <span style="font-size:12px;font-weight:600;display:block;">Auto-move away from tortoise</span>
-                  <span style="font-size:11px;color:var(--muted);">Shifts to a clear zone if Pickle is underneath</span>
+                  <span style="font-size:11px;color:var(--muted);">Shifts to an empty corner if Pickle is underneath</span>
                 </span>
                 <span class="toggle"><input type="checkbox" id="chkBnAvoid"><span class="toggle-slider"></span></span>
               </label>
@@ -643,10 +643,10 @@
 
     const cam = activeCameraInfo();
     const hasTopRightPip = !!(cam && cam.pipEnabled && (!cam.pipCorner || cam.pipCorner === 'top-right'));
-    const sf = size === 'small' ? 0.80 : (size === 'large' ? 1.22 : 1.0);
     const edge = 32;
     const maxFull = 1920 - edge * 2;
-    const clampW = (v) => Math.min(maxFull, Math.round(v * sf));
+    // Standardized card widths (1920x1080 logical canvas); Medium matches Info Card (545px).
+    const stdW = size === 'small' ? 420 : (size === 'large' ? 760 : 545);
 
     let anchorStyle = '';
     if (pos === 'top-full') {
@@ -654,26 +654,29 @@
     } else if (pos === 'bottom-full') {
       anchorStyle = `left:${edge}px;right:${edge}px;bottom:${edge}px;`;
     } else if (pos === 'top-left') {
-      anchorStyle = `left:${edge}px;top:${edge}px;min-width:${clampW(660)}px;max-width:${clampW(1020)}px;`;
+      anchorStyle = `left:${edge}px;top:${edge}px;width:${stdW}px;`;
     } else if (pos === 'top-center') {
-      const topCenterW = Math.max(420, 1920 - 605 - (hasTopRightPip ? 521 : edge));
-      anchorStyle = `left:605px;top:${edge}px;width:${topCenterW}px;`;
+      const rightPad = hasTopRightPip ? 605 : edge;
+      const availTop = Math.max(360, 1920 - 605 - rightPad);
+      const topCenterW = Math.min(stdW, availTop);
+      const leftPos = Math.round(605 + (Math.max(topCenterW, availTop) - topCenterW) * 0.5);
+      anchorStyle = `left:${leftPos}px;top:${edge}px;width:${topCenterW}px;`;
     } else if (pos === 'top-right') {
-      anchorStyle = `right:${edge}px;top:${edge}px;min-width:${clampW(600)}px;max-width:${clampW(960)}px;`;
+      anchorStyle = `right:${edge}px;top:${edge}px;width:${stdW}px;`;
     } else if (pos === 'mid-left') {
-      anchorStyle = `left:${edge}px;top:50%;transform:translateY(-50%);min-width:${clampW(520)}px;max-width:${clampW(820)}px;`;
+      anchorStyle = `left:${edge}px;top:50%;transform:translateY(-50%);width:${stdW}px;`;
     } else if (pos === 'mid-right') {
-      anchorStyle = `right:${edge}px;top:50%;transform:translateY(-50%);min-width:${clampW(520)}px;max-width:${clampW(820)}px;`;
+      anchorStyle = `right:${edge}px;top:50%;transform:translateY(-50%);width:${stdW}px;`;
     } else if (pos === 'bottom-left') {
-      anchorStyle = `left:${edge}px;bottom:${edge}px;min-width:${clampW(660)}px;max-width:${clampW(1020)}px;`;
+      anchorStyle = `left:${edge}px;bottom:${edge}px;width:${stdW}px;`;
     } else if (pos === 'bottom-center') {
-      anchorStyle = `left:50%;bottom:${edge}px;transform:translateX(-50%);min-width:${clampW(740)}px;max-width:${clampW(1280)}px;`;
+      anchorStyle = `left:50%;bottom:${edge}px;transform:translateX(-50%);width:${stdW}px;`;
     } else {
       // bottom-right
-      anchorStyle = `right:${edge}px;bottom:${edge}px;min-width:${clampW(660)}px;max-width:${clampW(1020)}px;`;
+      anchorStyle = `right:${edge}px;bottom:${edge}px;width:${stdW}px;`;
     }
 
-    const isCompact = (pos === 'top-center' || pos === 'mid-left' || pos === 'mid-right');
+    const isCompact = (pos !== 'top-full' && pos !== 'bottom-full');
     const cls = `bn-prev-anchor bn-size-${size}${isCompact ? ' bn-compact' : ''}`;
 
     let inner = '';
