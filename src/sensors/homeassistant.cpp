@@ -176,7 +176,7 @@ void HomeAssistant::setCameraOptions(QStringList options, QString activeCamera) 
 }
 
 void HomeAssistant::syncCameraOptionsLocked() {
-    if (m_ha_connection_state != HAConnectionState::Connected || m_cameraOptions.isEmpty()) {
+    if (!m_initial_states_loaded || m_ha_connection_state != HAConnectionState::Connected || m_cameraOptions.isEmpty()) {
         return;
     }
     QString entityId = cameraSelectEntity();
@@ -184,21 +184,41 @@ void HomeAssistant::syncCameraOptionsLocked() {
         return;
     }
 
-    QVariantMap serviceData;
-    serviceData.insert("options", m_cameraOptions);
-    QVariantMap target;
-    target.insert("entity_id", entityId);
+    const QVariantMap cached = m_stateCache.value(entityId);
+    const QString haState = cached.value(QStringLiteral("state")).toString().trimmed();
+    const QStringList haOptions = cached.value(QStringLiteral("attributes")).toMap().value(QStringLiteral("options")).toStringList();
 
-    QVariantMap cmd;
-    cmd.insert("id", m_last_ha_request);
-    cmd.insert("type", "call_service");
-    cmd.insert("domain", "input_select");
-    cmd.insert("service", "set_options");
-    cmd.insert("service_data", serviceData);
-    cmd.insert("target", target);
-    sendCommand(cmd);
+    const bool optionsChanged = (haOptions != m_cameraOptions);
+    if (optionsChanged) {
+        QVariantMap serviceData;
+        serviceData.insert("options", m_cameraOptions);
+        QVariantMap target;
+        target.insert("entity_id", entityId);
 
-    if (!m_activeCamera.isEmpty() && m_cameraOptions.contains(m_activeCamera)) {
+        QVariantMap cmd;
+        cmd.insert("id", m_last_ha_request);
+        cmd.insert("type", "call_service");
+        cmd.insert("domain", "input_select");
+        cmd.insert("service", "set_options");
+        cmd.insert("service_data", serviceData);
+        cmd.insert("target", target);
+        sendCommand(cmd);
+    }
+
+    // Home Assistant's input_select state is authoritative on startup/reconnect:
+    // adopt HA's current camera instead of overwriting it with Terrapin's boot default.
+    const bool haStateValid = !haState.isEmpty()
+        && haState != QStringLiteral("unknown")
+        && haState != QStringLiteral("unavailable")
+        && m_cameraOptions.contains(haState, Qt::CaseInsensitive);
+
+    if (haStateValid) {
+        m_activeCamera = haState;
+        if (optionsChanged) {
+            selectCameraOption(haState);
+        }
+        Q_EMIT cameraSelectRequested(haState);
+    } else if (!m_activeCamera.isEmpty() && m_cameraOptions.contains(m_activeCamera)) {
         selectCameraOption(m_activeCamera);
     }
 }
@@ -758,6 +778,7 @@ void HomeAssistant::onWSConnected() {
 
 void HomeAssistant::onWSClosed() {    
     m_ha_connection_state = HAConnectionState::Disconnected;
+    m_initial_states_loaded = false;
     
     //qDebug(homeassistant) << "HA disconnected";
 
@@ -830,7 +851,7 @@ void HomeAssistant::onWSTextMessageReceived(QString message) {
                 sendCommand(get_states);
 
                 m_ha_connection_state = HAConnectionState::Connected;
-                syncCameraOptionsLocked();
+                m_initial_states_loaded = false;
                 return;
             }
             else if (resp_type == "auth_invalid") {
@@ -879,6 +900,8 @@ void HomeAssistant::onWSTextMessageReceived(QString message) {
                             qInfo(homeassistant) << "Loaded" << m_entities.size() << "Home Assistant entities";
                             Q_EMIT entitiesChanged(m_entities);
                         }
+                        m_initial_states_loaded = true;
+                        syncCameraOptionsLocked();
                         requestWeatherForecast();
                         break;
                     }

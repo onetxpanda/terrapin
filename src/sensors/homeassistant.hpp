@@ -92,6 +92,7 @@ private:
 
     long long m_last_ha_request = 0;
     long long m_forecast_request_id = -1;
+    bool m_initial_states_loaded = false;
     QString m_forecast_entity;
     QSet<QString> m_hourlyWeatherEntities;
 
