@@ -163,7 +163,7 @@ Item {
                     Layout.fillWidth: true
                     text: String(bioRoot.currentSlide.kicker || "SULCATA FACT").toUpperCase()
                     color: "#6EE7B7"
-                    font.pixelSize: 22
+                    font.pixelSize: 24
                     font.weight: Font.Bold
                     font.letterSpacing: 1.2
                     elide: Text.ElideRight
@@ -189,7 +189,7 @@ Item {
                     visible: bioRoot.validSlides.length > 10
                     text: ((bioRoot.slideIndex % Math.max(1, bioRoot.validSlides.length)) + 1) + " / " + bioRoot.validSlides.length
                     color: "#94A3B8"
-                    font.pixelSize: 18
+                    font.pixelSize: 19
                     font.weight: Font.DemiBold
                 }
             }
@@ -199,7 +199,7 @@ Item {
                 visible: String(bioRoot.currentSlide.title || "").length > 0
                 text: String(bioRoot.currentSlide.title || "")
                 color: "#FFFFFF"
-                font.pixelSize: 30
+                font.pixelSize: 32
                 font.weight: Font.Bold
                 wrapMode: Text.WordWrap
                 maximumLineCount: 2
@@ -213,11 +213,11 @@ Item {
                 visible: String(bioRoot.currentSlide.body || "").length > 0
                 text: String(bioRoot.currentSlide.body || "")
                 color: "#CBD5E1"
-                font.pixelSize: 25
+                font.pixelSize: 28
                 font.weight: Font.Normal
                 wrapMode: Text.WordWrap
                 elide: Text.ElideRight
-                lineHeight: 1.25
+                lineHeight: 1.22
             }
         }
 

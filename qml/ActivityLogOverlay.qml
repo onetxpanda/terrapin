@@ -21,9 +21,9 @@ Item {
         var list = items || []
         var cap = Math.max(1, Math.min(6, maxItems))
         if (isMid && customMidH > 0) {
-            var chromeH = showHeader ? 92 : 36
-            var availRowsH = Math.max(34, Math.round(customMidH) - chromeH)
-            var maxFit = Math.max(1, Math.floor((availRowsH + 10) / 42))
+            var chromeH = showHeader ? 96 : 36
+            var availRowsH = Math.max(38, Math.round(customMidH) - chromeH)
+            var maxFit = Math.max(1, Math.floor((availRowsH + 10) / 46))
             cap = Math.min(cap, maxFit)
         }
         if (list.length <= cap) return list
@@ -113,7 +113,7 @@ Item {
                     Layout.fillWidth: true
                     text: "TODAY'S ACTIVITY"
                     color: "#94A3B8"
-                    font.pixelSize: 22
+                    font.pixelSize: 24
                     font.weight: Font.Bold
                     font.letterSpacing: 1.2
                 }
@@ -142,7 +142,7 @@ Item {
                     Layout.fillWidth: true
                     text: actRoot.statusText.length > 0 ? actRoot.statusText : "Hanging out inside"
                     color: "#E2E8F0"
-                    font.pixelSize: 26
+                    font.pixelSize: 28
                     font.weight: Font.Medium
                     elide: Text.ElideRight
                     Layout.alignment: Qt.AlignVCenter
@@ -168,9 +168,9 @@ Item {
                     Text {
                         text: String(modelData.time || "")
                         color: "#94A3B8"
-                        font.pixelSize: 23
+                        font.pixelSize: 25
                         font.weight: Font.Medium
-                        Layout.preferredWidth: 124
+                        Layout.preferredWidth: 136
                         Layout.alignment: Qt.AlignVCenter
                     }
 
@@ -178,7 +178,7 @@ Item {
                         Layout.fillWidth: true
                         text: String(modelData.text || "")
                         color: index === (actRoot.displayItems.length - 1) ? "#FFFFFF" : "#CBD5E1"
-                        font.pixelSize: 26
+                        font.pixelSize: 28
                         font.weight: index === (actRoot.displayItems.length - 1) ? Font.DemiBold : Font.Normal
                         elide: Text.ElideRight
                         Layout.alignment: Qt.AlignVCenter
