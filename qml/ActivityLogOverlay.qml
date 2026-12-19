@@ -8,6 +8,7 @@ Item {
     property string corner: "bottom-left" // top-left | top-right | mid-left | mid-right | bottom-left | bottom-right
     property int maxItems: 4
     property var items: []
+    property string statusText: ""
     property int bottomOffset: 0
     property real customMidY: -1
     property real customMidH: -1
@@ -33,6 +34,14 @@ Item {
         if (kind === "uv") return "#FBBF24"
         if (kind === "night") return "#818CF8"
         if (kind === "day") return "#38BDF8"
+        return "#94A3B8"
+    }
+
+    function statusDotColor(st) {
+        var s = String(st || "").toLowerCase()
+        if (s.indexOf("sleep") >= 0 || s.indexOf("bed") >= 0) return "#818CF8"
+        if (s.indexOf("yard") >= 0 || s.indexOf("out") >= 0) return "#A3E635"
+        if (s.indexOf("inside") >= 0 || s.indexOf("house") >= 0) return "#34D399"
         return "#94A3B8"
     }
 
@@ -119,13 +128,28 @@ Item {
                 color: "#1AFFFFFF"
             }
 
-            Text {
+            RowLayout {
                 visible: actRoot.displayItems.length === 0
                 Layout.fillWidth: true
-                text: "Tracking habitat activity..."
-                color: "#94A3B8"
-                font.pixelSize: 17
-                font.italic: true
+                spacing: 12
+
+                Rectangle {
+                    width: 9
+                    height: 9
+                    radius: 4.5
+                    color: actRoot.statusDotColor(actRoot.statusText)
+                    Layout.alignment: Qt.AlignVCenter
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    text: actRoot.statusText.length > 0 ? actRoot.statusText : "Hanging out inside"
+                    color: "#E2E8F0"
+                    font.pixelSize: 18
+                    font.weight: Font.Medium
+                    elide: Text.ElideRight
+                    Layout.alignment: Qt.AlignVCenter
+                }
             }
 
             Repeater {

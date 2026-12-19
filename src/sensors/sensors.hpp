@@ -127,8 +127,10 @@ public:
     Q_PROPERTY(bool tortoiseInHouse MEMBER m_tortoise_in_house NOTIFY hudTelemetryChanged)
     Q_PROPERTY(bool tortoiseInYard MEMBER m_tortoise_in_yard NOTIFY hudTelemetryChanged)
     Q_PROPERTY(QVariantList activityLog READ activityLog NOTIFY activityLogChanged)
+    Q_PROPERTY(QString activityStatus READ activityStatus NOTIFY activityLogChanged)
 
     QVariantList activityLog() const { return m_activity_log; }
+    QString activityStatus() const { return m_activity_status; }
 
 private Q_SLOTS:
     void process(SensorValue sensorValue);
@@ -197,12 +199,6 @@ private:
     void stateCheck();
     bool isHaActive() const;
     QString configuredEntity(const char *key, const char *defaultEntity) const;
-    void loadActivityLog();
-    void saveActivityLog();
-    void ensureActivityLogToday();
-    void appendActivityEvent(const QString &text, const QString &kind, const QDateTime &atTime = QDateTime());
-    void upsertActivityEvent(const QString &text, const QString &kind, const QDateTime &atTime = QDateTime());
-    void removeActivityEventByText(const QString &text);
 
     QElapsedTimer m_elapsedTimer;
 
@@ -323,14 +319,8 @@ private:
     QString m_weather_condition;
     bool m_tortoise_in_house = false;
     bool m_tortoise_in_yard = false;
-    QString m_last_location_bucket;
-    bool m_tortoise_awake = false;
-    bool m_has_awake_state = false;
-    QString m_awake_logged_date;
-    bool m_tortoise_asleep = false;
-    bool m_has_asleep_state = false;
-    QString m_activity_date;
     QVariantList m_activity_log;
+    QString m_activity_status;
 };
 
 #endif // SENSORS_H

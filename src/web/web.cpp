@@ -855,6 +855,7 @@ void Web::refreshStateCache() {
             actArr.append(QJsonObject::fromVariantMap(av.toMap()));
         }
         root.insert("activityLog", actArr);
+        root.insert("activityStatus", m_sensors->activityStatus());
     }
     root.insert("hud", hud);
 

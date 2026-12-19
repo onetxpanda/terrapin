@@ -344,19 +344,7 @@ void HomeAssistant::handleNewStateData(QString entity_id, QVariantMap state, boo
                                          "binary_sensor.tortoise_shell_valid"),
                                      Qt::CaseInsensitive) == 0) {
             // Fail-safe for thermal shell validity only: hide shell temp if sensor goes unavailable.
-            // Other binary_sensors (in_house, in_yard, awake, asleep) ignore unavailable/unknown blips.
             sensorValue.state = false;
-        }
-        if (entity_id.compare(QStringLiteral("binary_sensor.tortoise_awake"), Qt::CaseInsensitive) == 0) {
-            const QString wokeAt = attributes.value(QStringLiteral("woke_at")).toString().trimmed();
-            if (!wokeAt.isEmpty()) {
-                sensorValue.text_value = wokeAt;
-            }
-        } else if (entity_id.compare(QStringLiteral("binary_sensor.tortoise_asleep"), Qt::CaseInsensitive) == 0) {
-            const QString asleepAt = attributes.value(QStringLiteral("asleep_at")).toString().trimmed();
-            if (!asleepAt.isEmpty()) {
-                sensorValue.text_value = asleepAt;
-            }
         }
     } else if (entity_id.compare(haEntityOrDefault(m_settings, HAHouseBoxEntityKey,
                                      "sensor.tortoise_house_box"),
@@ -486,6 +474,40 @@ void HomeAssistant::handleNewStateData(QString entity_id, QVariantMap state, boo
             trimmed.compare(QStringLiteral("unavailable"), Qt::CaseInsensitive) != 0) {
             sensorValue.sensor_type = SensorTypes::SensorType::TextValue;
             sensorValue.text_value = trimmed;
+        }
+    } else if (entity_id.compare(QStringLiteral("sensor.tortoise_activity"), Qt::CaseInsensitive) == 0) {
+        const QString trimmed = stateStr.trimmed();
+        if (trimmed.compare(QStringLiteral("unknown"), Qt::CaseInsensitive) != 0 &&
+            trimmed.compare(QStringLiteral("unavailable"), Qt::CaseInsensitive) != 0) {
+            sensorValue.sensor_type = SensorTypes::SensorType::ActivityLog;
+            sensorValue.activity_status = attributes.value(QStringLiteral("status")).toString().trimmed();
+            QVariantList parsed;
+            const QVariantList rawEvents = attributes.value(QStringLiteral("events")).toList();
+            for (const QVariant &ev : rawEvents) {
+                const QVariantMap em = ev.toMap();
+                const QString text = em.value(QStringLiteral("text")).toString().trimmed();
+                if (text.isEmpty()) continue;
+                const QString kind = em.value(QStringLiteral("kind")).toString().trimmed();
+                const QString tsStr = em.value(QStringLiteral("ts")).toString().trimmed();
+                QDateTime dt = QDateTime::fromString(tsStr, Qt::ISODateWithMs);
+                if (!dt.isValid()) {
+                    dt = QDateTime::fromString(tsStr, Qt::ISODate);
+                }
+                QString timeLabel;
+                qint64 tsMs = 0;
+                if (dt.isValid()) {
+                    const QDateTime localDt = dt.toLocalTime();
+                    timeLabel = localDt.toString(QStringLiteral("h:mm AP"));
+                    tsMs = localDt.toMSecsSinceEpoch();
+                }
+                QVariantMap item;
+                item.insert(QStringLiteral("time"), timeLabel);
+                item.insert(QStringLiteral("text"), text);
+                item.insert(QStringLiteral("kind"), kind.isEmpty() ? QStringLiteral("info") : kind);
+                item.insert(QStringLiteral("tsMs"), tsMs);
+                parsed.append(item);
+            }
+            sensorValue.activity_events = parsed;
         }
     } else if (attributes.contains("device_class")) {
         auto device_class = attributes.value("device_class").toString();

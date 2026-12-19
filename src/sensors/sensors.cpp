@@ -101,153 +101,10 @@ void Sensors::run() {
 
     m_boot_time = QDateTime::currentDateTime();
     m_elapsedTimer.start();
-    loadActivityLog();
-}
-
-void Sensors::loadActivityLog() {
-    const QString today = QDate::currentDate().toString(Qt::ISODate);
-    m_activity_date = today;
-    m_activity_log.clear();
-    m_awake_logged_date = m_settings.value(QStringLiteral("activityLog/awakeLoggedDate")).toString();
-
-    const int schemaVer = m_settings.value(QStringLiteral("activityLog/schemaVersion"), 0).toInt();
-    const QString storedDate = m_settings.value(QStringLiteral("activityLog/date")).toString();
-    if (schemaVer >= 2 && storedDate == today) {
-        const QByteArray raw = m_settings.value(QStringLiteral("activityLog/items")).toByteArray();
-        const QJsonDocument doc = QJsonDocument::fromJson(raw);
-        if (doc.isArray()) {
-            for (const QJsonValue &v : doc.array()) {
-                if (!v.isObject()) continue;
-                const QJsonObject o = v.toObject();
-                const QString text = o.value(QStringLiteral("text")).toString().trimmed();
-                if (text.isEmpty()) continue;
-                QVariantMap item;
-                item.insert(QStringLiteral("time"), o.value(QStringLiteral("time")).toString());
-                item.insert(QStringLiteral("text"), text);
-                item.insert(QStringLiteral("kind"), o.value(QStringLiteral("kind")).toString(QStringLiteral("info")));
-                item.insert(QStringLiteral("tsMs"), static_cast<qint64>(o.value(QStringLiteral("tsMs")).toDouble(0)));
-                m_activity_log.append(item);
-            }
-        }
-    } else if (schemaVer < 2) {
-        // Clear legacy v1 log entries (thermostat/UV/duplicate blips) once on upgrade
-        m_awake_logged_date.clear();
-        saveActivityLog();
-    }
-    Q_EMIT activityLogChanged();
-}
-
-void Sensors::saveActivityLog() {
-    QJsonArray arr;
-    for (const QVariant &v : m_activity_log) {
-        const QVariantMap m = v.toMap();
-        QJsonObject o;
-        o.insert(QStringLiteral("time"), m.value(QStringLiteral("time")).toString());
-        o.insert(QStringLiteral("text"), m.value(QStringLiteral("text")).toString());
-        o.insert(QStringLiteral("kind"), m.value(QStringLiteral("kind")).toString());
-        o.insert(QStringLiteral("tsMs"), static_cast<qint64>(m.value(QStringLiteral("tsMs")).toLongLong()));
-        arr.append(o);
-    }
-    m_settings.setValue(QStringLiteral("activityLog/schemaVersion"), 2);
-    m_settings.setValue(QStringLiteral("activityLog/date"), m_activity_date);
-    m_settings.setValue(QStringLiteral("activityLog/awakeLoggedDate"), m_awake_logged_date);
-    m_settings.setValue(QStringLiteral("activityLog/items"),
-                        QJsonDocument(arr).toJson(QJsonDocument::Compact));
-    m_settings.sync();
-}
-
-void Sensors::ensureActivityLogToday() {
-    const QString today = QDate::currentDate().toString(Qt::ISODate);
-    if (m_activity_date != today) {
-        m_activity_date = today;
-        m_activity_log.clear();
-        m_awake_logged_date.clear();
-        saveActivityLog();
-        Q_EMIT activityLogChanged();
-    }
-}
-
-static QDateTime parseHaIsoTimestamp(const QString &raw) {
-    const QString s = raw.trimmed();
-    if (s.isEmpty()) return QDateTime();
-    QDateTime dt = QDateTime::fromString(s, Qt::ISODateWithMs);
-    if (!dt.isValid()) {
-        dt = QDateTime::fromString(s, Qt::ISODate);
-    }
-    if (dt.isValid()) {
-        return dt.toLocalTime();
-    }
-    return QDateTime();
-}
-
-void Sensors::appendActivityEvent(const QString &text, const QString &kind, const QDateTime &atTime) {
-    const QString clean = text.trimmed();
-    if (clean.isEmpty()) {
-        return;
-    }
-    ensureActivityLogToday();
-    const QDateTime eventDt = (atTime.isValid() && atTime.toLocalTime().date() == QDate::currentDate())
-        ? atTime.toLocalTime()
-        : QDateTime::currentDateTime();
-    const qint64 tsMs = eventDt.toMSecsSinceEpoch();
-    if (!m_activity_log.isEmpty()) {
-        const QVariantMap last = m_activity_log.last().toMap();
-        const QString lastText = last.value(QStringLiteral("text")).toString();
-        const qint64 lastTs = last.value(QStringLiteral("tsMs")).toLongLong();
-        // Suppress identical back-to-back events within 5 minutes (300000 ms)
-        if (lastText == clean && std::abs(tsMs - lastTs) < 300000) {
-            return;
-        }
-    }
-    QVariantMap item;
-    item.insert(QStringLiteral("time"), eventDt.toString(QStringLiteral("h:mm AP")));
-    item.insert(QStringLiteral("text"), clean);
-    item.insert(QStringLiteral("kind"), kind.isEmpty() ? QStringLiteral("info") : kind);
-    item.insert(QStringLiteral("tsMs"), tsMs);
-    m_activity_log.append(item);
-    std::stable_sort(m_activity_log.begin(), m_activity_log.end(), [](const QVariant &a, const QVariant &b) {
-        return a.toMap().value(QStringLiteral("tsMs")).toLongLong() <
-               b.toMap().value(QStringLiteral("tsMs")).toLongLong();
-    });
-    while (m_activity_log.size() > 24) {
-        m_activity_log.removeFirst();
-    }
-    saveActivityLog();
-    Q_EMIT activityLogChanged();
-}
-
-void Sensors::upsertActivityEvent(const QString &text, const QString &kind, const QDateTime &atTime) {
-    const QString clean = text.trimmed();
-    if (clean.isEmpty()) return;
-    ensureActivityLogToday();
-    for (int i = m_activity_log.size() - 1; i >= 0; --i) {
-        if (m_activity_log[i].toMap().value(QStringLiteral("text")).toString() == clean) {
-            m_activity_log.removeAt(i);
-        }
-    }
-    appendActivityEvent(clean, kind, atTime);
-}
-
-void Sensors::removeActivityEventByText(const QString &text) {
-    const QString clean = text.trimmed();
-    if (clean.isEmpty()) return;
-    ensureActivityLogToday();
-    bool removed = false;
-    for (int i = m_activity_log.size() - 1; i >= 0; --i) {
-        if (m_activity_log[i].toMap().value(QStringLiteral("text")).toString() == clean) {
-            m_activity_log.removeAt(i);
-            removed = true;
-        }
-    }
-    if (removed) {
-        saveActivityLog();
-        Q_EMIT activityLogChanged();
-    }
 }
 
 void Sensors::stateCheck() {
     QDateTime _date = QDateTime::currentDateTime();
-    ensureActivityLogToday();
 
     // todo: this should be a setting rather than a constant, it depends heavily on where the sensor
     // value is coming from and the type of connection involved (local/remote networking, zigbee/zwave/thread)
@@ -501,31 +358,6 @@ void Sensors::process(SensorValue sensorValue) {
                 m_uv_on = sensorValue.state.value();
                 hudChanged = true;
             }
-            if (idLower == QStringLiteral("binary_sensor.tortoise_awake")) {
-                const bool nextAwake = sensorValue.state.value();
-                const QDateTime wokeDt = parseHaIsoTimestamp(sensorValue.text_value.value_or(QString()));
-                if (nextAwake && (!m_has_awake_state ? wokeDt.isValid() : !m_tortoise_awake)) {
-                    ensureActivityLogToday();
-                    if (m_awake_logged_date != m_activity_date) {
-                        m_awake_logged_date = m_activity_date;
-                        appendActivityEvent(QStringLiteral("Woke up"), QStringLiteral("day"), wokeDt);
-                    }
-                }
-                m_has_awake_state = true;
-                m_tortoise_awake = nextAwake;
-            }
-            if (idLower == QStringLiteral("binary_sensor.tortoise_asleep")) {
-                const bool nextAsleep = sensorValue.state.value();
-                const QDateTime asleepDt = parseHaIsoTimestamp(sensorValue.text_value.value_or(QString()));
-                if (nextAsleep && (!m_has_asleep_state ? asleepDt.isValid() : !m_tortoise_asleep)) {
-                    upsertActivityEvent(QStringLiteral("Went to bed"), QStringLiteral("night"), asleepDt);
-                } else if (m_has_asleep_state && !nextAsleep && m_tortoise_asleep) {
-                    // False-alarm nap: he got back up, so remove the tentative bedtime entry
-                    removeActivityEventByText(QStringLiteral("Went to bed"));
-                }
-                m_has_asleep_state = true;
-                m_tortoise_asleep = nextAsleep;
-            }
             if (idLower == shellValidEnt) {
                 m_shell_valid = sensorValue.state.value();
                 m_has_shell_temp = m_shell_valid && m_has_shell_temp_value && std::isfinite(m_shell_temp);
@@ -585,24 +417,17 @@ void Sensors::process(SensorValue sensorValue) {
                 const bool isOutside = (loc.compare(QStringLiteral("Out of house"), Qt::CaseInsensitive) == 0 ||
                                         loc.compare(QStringLiteral("Outside walls"), Qt::CaseInsensitive) == 0);
                 if (isHouse || isOutside) {
-                    const QString bucket = isHouse ? QStringLiteral("house") : QStringLiteral("outside");
-                    if (m_last_location_bucket.isEmpty()) {
-                        if (m_activity_log.isEmpty()) {
-                            appendActivityEvent(isHouse ? QStringLiteral("Hanging out inside")
-                                                        : QStringLiteral("Went for a walk"),
-                                                isHouse ? QStringLiteral("house") : QStringLiteral("yard"));
-                        }
-                    } else if (bucket != m_last_location_bucket) {
-                        appendActivityEvent(isHouse ? QStringLiteral("Came back inside")
-                                                    : QStringLiteral("Went for a walk"),
-                                            isHouse ? QStringLiteral("house") : QStringLiteral("yard"));
-                    }
-                    m_last_location_bucket = bucket;
                     m_tortoise_in_house = isHouse;
                     m_tortoise_in_yard = isOutside;
                     hudChanged = true;
                 }
             }
+        }
+        if (sensorValue.sensor_type == SensorTypes::SensorType::ActivityLog &&
+            idLower == QStringLiteral("sensor.tortoise_activity")) {
+            m_activity_log = sensorValue.activity_events.value_or(QVariantList());
+            m_activity_status = sensorValue.activity_status.value_or(QString());
+            Q_EMIT activityLogChanged();
         }
         if (sensorValue.sensor_type == SensorTypes::SensorType::Weather && idLower == weatherEnt) {
             if (sensorValue.weather_condition.has_value()) {

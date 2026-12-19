@@ -1261,6 +1261,7 @@ ApplicationWindow {
                 maxItems: (window.channelOverlays && window.channelOverlays.activity && window.channelOverlays.activity.maxItems !== undefined)
                     ? Number(window.channelOverlays.activity.maxItems) : 4
                 items: sensors.activityLog
+                statusText: sensors.activityStatus
                 bottomOffset: tickerOverlay.shouldShow ? 46 : 0
                 readonly property var midSlot: (corner === "mid-left" || corner === "mid-right")
                     ? window.computeMidSideSlot(corner === "mid-left" ? "left" : "right", "activity")
