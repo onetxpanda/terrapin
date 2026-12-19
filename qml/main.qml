@@ -222,13 +222,15 @@ ApplicationWindow {
         }
 
         var curIsCorner = corners.indexOf(effectiveCur) >= 0
-        var curBlocked = !curIsCorner
+        var curBlocked = (effectiveCur !== prefZone && !curIsCorner)
             || rectOverlapArea(curR, tRect) > 0
-            || (effectiveCur === prefZone && rectOverlapArea(prefR, tRect) > 0)
             || (effectiveCur !== prefZone && obstacleOverlap(curR) > 0)
 
         if (!curBlocked && !immediate) {
             return { zone: effectiveCur, returnClearSinceMs: 0 }
+        }
+        if (effectiveCur === prefZone && rectOverlapArea(prefR, tRect) === 0) {
+            return { zone: prefZone, returnClearSinceMs: 0 }
         }
 
         var bestZ = corners[0]
@@ -262,18 +264,22 @@ ApplicationWindow {
         var tRect = hasBox ? tortoiseRectPadded(24) : null
         var tHyst = hasBox ? tortoiseRectPadded(64) : null
 
-        // 1. Resolve PiP corner (avoids tortoise + HUD)
+        // 1. Resolve PiP corner (avoids tortoise + HUD + active banner's preferred/current spot)
         var pipActive = !!(activePipConfig && activePipConfig.enabled && activePipConfig.sourceStream)
+        var newsActive = window.breakingNewsEnabled && window.breakingNewsHeadline.length > 0
+        var newsHintRaw = newsActive ? newsRectForZone(prefNews, prefPip === "top-right") : null
+        var newsHintRect = newsHintRaw
+            ? { x: newsHintRaw.x - 16, y: newsHintRaw.y - 16, w: newsHintRaw.w + 32, h: newsHintRaw.h + 32 }
+            : null
         var pipRes = resolveCornerAvoidance(
             resolvedPipCorner, pipReturnClearSinceMs, prefPip, pipActive,
             function(z) { return pipRectForZone(z) },
-            [hudRect], tRect, tHyst, hasBox, immediate, now, dwellMs
+            [hudRect, newsHintRect], tRect, tHyst, hasBox, immediate, now, dwellMs
         )
         resolvedPipCorner = pipRes.zone
         pipReturnClearSinceMs = pipRes.returnClearSinceMs
 
         // 2. Resolve Breaking News corner (avoids tortoise + HUD + resolved PiP)
-        var newsActive = window.breakingNewsEnabled && window.breakingNewsHeadline.length > 0
         var effPipRaw = pipActive ? pipRectForZone(resolvedPipCorner) : null
         var effPipRect = effPipRaw
             ? { x: effPipRaw.x - 16, y: effPipRaw.y - 16, w: effPipRaw.w + 32, h: effPipRaw.h + 32 }
@@ -294,6 +300,11 @@ ApplicationWindow {
     onActiveBreakingNewsPositionChanged: resolveAvoidanceZones(true)
     onBreakingNewsSizeChanged: resolveAvoidanceZones(true)
     onActiveCameraKeyChanged: resolveAvoidanceZones(true)
+
+    Connections {
+        target: settings
+        function onShowEnvironmentalOverlayChanged() { window.resolveAvoidanceZones(true) }
+    }
 
     Connections {
         target: sensors

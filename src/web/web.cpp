@@ -171,6 +171,42 @@ static QString sanitizeBnSize(const QString &s) {
     return QStringLiteral("normal");
 }
 
+static bool overlayZonesConflict(const QString &a, const QString &b) {
+    if (a.isEmpty() || b.isEmpty()) {
+        return false;
+    }
+    if (a == b) {
+        return true;
+    }
+    auto isTopRow = [](const QString &z) {
+        return z == QStringLiteral("top-left") || z == QStringLiteral("top-center") || z == QStringLiteral("top-right");
+    };
+    auto isBottomRow = [](const QString &z) {
+        return z == QStringLiteral("bottom-left") || z == QStringLiteral("bottom-center") || z == QStringLiteral("bottom-right");
+    };
+    if ((a == QStringLiteral("top-full") && isTopRow(b)) || (b == QStringLiteral("top-full") && isTopRow(a))) {
+        return true;
+    }
+    if ((a == QStringLiteral("bottom-full") && isBottomRow(b)) || (b == QStringLiteral("bottom-full") && isBottomRow(a))) {
+        return true;
+    }
+    return false;
+}
+
+static QString prettyZoneLabel(const QString &z) {
+    if (z == QStringLiteral("top-left")) return QStringLiteral("Top-Left");
+    if (z == QStringLiteral("top-center")) return QStringLiteral("Top-Center");
+    if (z == QStringLiteral("top-right")) return QStringLiteral("Top-Right");
+    if (z == QStringLiteral("mid-left")) return QStringLiteral("Mid-Left");
+    if (z == QStringLiteral("mid-right")) return QStringLiteral("Mid-Right");
+    if (z == QStringLiteral("bottom-left")) return QStringLiteral("Bottom-Left");
+    if (z == QStringLiteral("bottom-center")) return QStringLiteral("Bottom-Center");
+    if (z == QStringLiteral("bottom-right")) return QStringLiteral("Bottom-Right");
+    if (z == QStringLiteral("top-full")) return QStringLiteral("Top Full-Width");
+    if (z == QStringLiteral("bottom-full")) return QStringLiteral("Bottom Full-Width");
+    return z;
+}
+
 void Web::loadBreakingNews() {
     QSettings qs;
     m_bnEnabled = qs.value(QStringLiteral("breakingNews/enabled"), false).toBool();
@@ -427,6 +463,7 @@ void Web::refreshStateCache() {
         QMetaObject::invokeMethod(m_window, "getActiveCameraFps", Qt::DirectConnection, Q_RETURN_ARG(QVariant, camFpsVar));
     }
     root.insert("cameraFps", camFpsVar.toDouble());
+    root.insert("showEnvironmentalOverlay", m_appSettings ? m_appSettings->property("showEnvironmentalOverlay").toBool() : true);
     root.insert("avoidTortoiseOverlays", m_appSettings ? m_appSettings->property("avoidTortoiseOverlays").toBool() : false);
     root.insert("breakingNews", buildBreakingNewsJson());
 
@@ -1290,8 +1327,33 @@ void Web::serve() {
             return;
         }
         QJsonObject out;
+        QString conflictErr;
         if (!runOnUiThread([&]() {
             if (m_go2rtc) {
+                QVariantMap cur = m_go2rtc->pipConfigFor(camKey);
+                const bool wantEnabled = obj.contains("enabled") ? obj.value("enabled").toBool() : cur.value("enabled").toBool();
+                const QString wantSource = obj.contains("sourceStream")
+                    ? obj.value("sourceStream").toString().trimmed()
+                    : cur.value("sourceStream").toString().trimmed();
+                const QString wantCorner = obj.contains("corner")
+                    ? obj.value("corner").toString().trimmed()
+                    : cur.value("corner").toString().trimmed();
+                if (wantEnabled && !wantSource.isEmpty() && !wantCorner.isEmpty()) {
+                    const bool hudOn = !m_appSettings || m_appSettings->property("showEnvironmentalOverlay").toBool();
+                    if (hudOn && overlayZonesConflict(wantCorner, QStringLiteral("top-left"))) {
+                        conflictErr = QStringLiteral("%1 is occupied by Habitat HUD").arg(prettyZoneLabel(wantCorner));
+                        return;
+                    }
+                    if (m_bnEnabled) {
+                        const QString bnPos = m_bnCameraPositions.contains(camKey)
+                            ? m_bnCameraPositions.value(camKey).toString()
+                            : m_bnDefaultPosition;
+                        if (overlayZonesConflict(wantCorner, bnPos)) {
+                            conflictErr = QStringLiteral("%1 is occupied by Breaking News banner").arg(prettyZoneLabel(wantCorner));
+                            return;
+                        }
+                    }
+                }
                 m_go2rtc->setPipConfig(camKey, obj.toVariantMap());
                 out = QJsonObject::fromVariantMap(m_go2rtc->pipConfigFor(camKey));
                 out.insert("cameraKey", camKey);
@@ -1300,6 +1362,10 @@ void Web::serve() {
             requestGrab();
         })) {
             sendJson(res, QJsonObject{{"error", "UI thread timeout"}}, 503);
+            return;
+        }
+        if (!conflictErr.isEmpty()) {
+            sendJson(res, QJsonObject{{"error", conflictErr}}, 409);
             return;
         }
         sendJson(res, out);
@@ -1466,6 +1532,37 @@ void Web::serve() {
             if (obj.contains("subline")) {
                 m_bnSubline = obj.value("subline").toString().trimmed();
                 dirty = true;
+            }
+            const bool wantEnabledNow = obj.contains("enabled") ? obj.value("enabled").toBool() : m_bnEnabled;
+            if (wantEnabledNow) {
+                QString checkCam = obj.value("cameraKey").toString().trimmed();
+                if (checkCam.isEmpty() && m_window) {
+                    checkCam = m_window->property("activeCameraKey").toString().trimmed();
+                }
+                QString checkPos = m_bnDefaultPosition;
+                if (obj.contains("cameraKey") && obj.contains("position")) {
+                    checkPos = sanitizeBnPosition(obj.value("position").toString());
+                } else if (obj.contains("defaultPosition")) {
+                    checkPos = sanitizeBnPosition(obj.value("defaultPosition").toString());
+                } else if (!checkCam.isEmpty() && m_bnCameraPositions.contains(checkCam)) {
+                    checkPos = m_bnCameraPositions.value(checkCam).toString();
+                }
+                const bool hudOn = !m_appSettings || m_appSettings->property("showEnvironmentalOverlay").toBool();
+                if (hudOn && overlayZonesConflict(checkPos, QStringLiteral("top-left"))) {
+                    err = QStringLiteral("%1 is occupied by Habitat HUD").arg(prettyZoneLabel(checkPos));
+                    out = buildBreakingNewsJson();
+                    return;
+                }
+                if (m_go2rtc && !checkCam.isEmpty()) {
+                    QVariantMap pip = m_go2rtc->pipConfigFor(checkCam);
+                    const bool pipOn = pip.value("enabled").toBool() && !pip.value("sourceStream").toString().trimmed().isEmpty();
+                    const QString pipCorner = pip.value("corner").toString().trimmed();
+                    if (pipOn && overlayZonesConflict(checkPos, pipCorner)) {
+                        err = QStringLiteral("%1 is occupied by PiP overlay").arg(prettyZoneLabel(checkPos));
+                        out = buildBreakingNewsJson();
+                        return;
+                    }
+                }
             }
             if (obj.contains("defaultPosition")) {
                 m_bnDefaultPosition = sanitizeBnPosition(obj.value("defaultPosition").toString());

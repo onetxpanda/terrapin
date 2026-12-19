@@ -942,11 +942,37 @@ input[type="password"] { font-family: monospace; }
   text-align: center;
   transition: background .12s, border-color .12s, color .12s;
 }
-.zone-btn:hover { border-color: var(--border-strong); color: var(--text); }
+.zone-btn:hover:not(:disabled) { border-color: var(--border-strong); color: var(--text); }
 .zone-btn.active {
   background: var(--surface-active);
   border-color: var(--accent-strong);
   color: var(--accent);
+}
+.zone-btn.occupied {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  opacity: .48;
+  cursor: not-allowed;
+  background: repeating-linear-gradient(
+    -45deg,
+    rgba(148,163,184,.06),
+    rgba(148,163,184,.06) 4px,
+    rgba(15,23,42,.35) 4px,
+    rgba(15,23,42,.35) 8px
+  );
+  border-color: rgba(148,163,184,.16);
+  color: var(--muted);
+}
+.zone-occ-tag {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: .04em;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(148,163,184,.18);
+  color: var(--text);
 }
 .zone-center {
   border-radius: 7px;

@@ -568,17 +568,89 @@
     return bn?.defaultPosition || 'bottom-full';
   }
 
+  function overlayZonesConflict(a, b) {
+    if (!a || !b) return false;
+    if (a === b) return true;
+    const isTop = (z) => z === 'top-left' || z === 'top-center' || z === 'top-right';
+    const isBot = (z) => z === 'bottom-left' || z === 'bottom-center' || z === 'bottom-right';
+    if ((a === 'top-full' && isTop(b)) || (b === 'top-full' && isTop(a))) return true;
+    if ((a === 'bottom-full' && isBot(b)) || (b === 'bottom-full' && isBot(a))) return true;
+    return false;
+  }
+
+  function getOccupiedZones(camKey, exclude) {
+    const occ = {};
+    const markConflicts = (occupiedZone, tag, name) => {
+      const allZones = ['top-full', 'top-left', 'top-center', 'top-right', 'mid-left', 'mid-right', 'bottom-left', 'bottom-center', 'bottom-right', 'bottom-full'];
+      for (const z of allZones) {
+        if (overlayZonesConflict(z, occupiedZone) && !occ[z]) {
+          occ[z] = { tag, name };
+        }
+      }
+    };
+    const hudOn = state.live?.showEnvironmentalOverlay !== false;
+    if (hudOn) {
+      markConflicts('top-left', 'HUD', 'Habitat HUD');
+    }
+    if (exclude !== 'pip' && camKey) {
+      const cam = (state.live?.cameras || []).find(c => c.name === camKey);
+      if (cam && cam.pipEnabled && cam.pipCorner) {
+        markConflicts(cam.pipCorner, 'PiP', 'PiP overlay');
+      }
+    }
+    if (exclude !== 'news' && state.live?.breakingNews?.enabled) {
+      const bnPos = getSavedBnPos(camKey || '');
+      if (bnPos) {
+        markConflicts(bnPos, 'NEWS', 'Breaking News banner');
+      }
+    }
+    return occ;
+  }
+
+  function firstFreeCorner(occ, fallback) {
+    const prefs = ['bottom-right', 'bottom-left', 'top-right', 'top-left', 'bottom-center', 'top-center', 'mid-right', 'mid-left'];
+    for (const z of prefs) {
+      if (!occ[z]) return z;
+    }
+    return fallback || 'bottom-right';
+  }
+
+  function syncZonePickerButtons(selector, attr, selectedZone, occ) {
+    document.querySelectorAll(selector).forEach(btn => {
+      const z = btn.dataset[attr];
+      if (!btn.dataset.baseLabel) btn.dataset.baseLabel = btn.textContent.trim();
+      if (!btn.dataset.baseTitle) btn.dataset.baseTitle = btn.title || btn.dataset.baseLabel;
+      const blocker = occ[z];
+      const isOccupied = !!blocker;
+      btn.disabled = isOccupied;
+      btn.classList.toggle('occupied', isOccupied);
+      btn.classList.toggle('active', !isOccupied && z === selectedZone);
+      if (isOccupied) {
+        btn.title = `${btn.dataset.baseTitle} — Occupied by ${blocker.name}`;
+        btn.innerHTML = `<span>${esc(btn.dataset.baseLabel)}</span><span class="zone-occ-tag">${esc(blocker.tag)}</span>`;
+      } else {
+        btn.title = `${btn.dataset.baseTitle} — Free`;
+        btn.textContent = btn.dataset.baseLabel;
+      }
+    });
+  }
+
   function getActiveBnPos() {
     const cam = activeCameraInfo();
     const key = cam?.name || '__default__';
-    if (state.bnPosDraftByCam[key]) return state.bnPosDraftByCam[key];
-    return getSavedBnPos(cam?.name || '');
+    const occ = getOccupiedZones(cam?.name || '', 'news');
+    const chosen = state.bnPosDraftByCam[key] || getSavedBnPos(cam?.name || '');
+    if (occ[chosen]) {
+      return firstFreeCorner(occ, chosen);
+    }
+    return chosen;
   }
 
   function syncBnZoneButtons(pos) {
-    document.querySelectorAll('[data-bn-zone]').forEach(btn => {
-      btn.classList.toggle('active', btn.dataset.bnZone === pos);
-    });
+    const cam = activeCameraInfo();
+    const occ = getOccupiedZones(cam?.name || '', 'news');
+    const effPos = occ[pos] ? firstFreeCorner(occ, pos) : pos;
+    syncZonePickerButtons('[data-bn-zone]', 'bnZone', effPos, occ);
   }
 
   function syncBnSizeButtons(sz) {
@@ -824,6 +896,7 @@
     });
     document.querySelectorAll('[data-bn-zone]').forEach(btn => {
       btn.onclick = () => {
+        if (btn.disabled) return;
         const cam = activeCameraInfo();
         const key = cam?.name || '__default__';
         state.bnPosDraftByCam[key] = btn.dataset.bnZone;
@@ -1669,10 +1742,17 @@
       updatePipPreview();
     };
     document.getElementById('inPipLabel').oninput = updatePipPreview;
+    const pipOcc = getOccupiedZones(p.cameraKey, 'pip');
+    if (pipOcc[p.corner]) {
+      p.corner = firstFreeCorner(pipOcc, p.corner);
+    }
+    syncZonePickerButtons('[data-pip-zone]', 'pipZone', p.corner, pipOcc);
+
     document.querySelectorAll('[data-pip-zone]').forEach(btn => {
       btn.onclick = () => {
+        if (btn.disabled) return;
         p.corner = btn.dataset.pipZone;
-        document.querySelectorAll('[data-pip-zone]').forEach(b => b.classList.toggle('active', b === btn));
+        syncZonePickerButtons('[data-pip-zone]', 'pipZone', p.corner, getOccupiedZones(p.cameraKey, 'pip'));
         updatePipPreview();
       };
     });
