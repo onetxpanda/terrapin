@@ -128,9 +128,11 @@
 
     maskModal: null,         // { cameraKey, title, enabled, inverted, zones: [], selectedIdx: -1 }
     sceneMode: 'live',       // 'live' | 'edit'
-    sceneTool: 'banner',     // 'banner' | 'pip' | 'hud'
+    sceneTool: 'banner',     // 'banner' | 'pip' | 'widgets' | 'hud'
+    expandedWidget: 'bubble',
+    bioSlideEditIdx: 0,
     sceneDraftCam: '',
-    sceneDraft: null,        // { pip, banner, hud }
+    sceneDraft: null,        // { pip, banner, hud, widgets }
     sceneDirty: false,
     sceneApplying: false,
     bnStyleMenuOpen: false,
@@ -407,6 +409,9 @@
               <button type="button" class="insp-tab${state.sceneTool === 'pip' ? ' active' : ''}" data-scene-tool="pip">
                 <span class="insp-dot" id="dotToolPip"></span>PiP
               </button>
+              <button type="button" class="insp-tab${state.sceneTool === 'widgets' ? ' active' : ''}" data-scene-tool="widgets">
+                <span class="insp-dot" id="dotToolWidgets"></span>Widgets
+              </button>
               <button type="button" class="insp-tab${state.sceneTool === 'hud' ? ' active' : ''}" data-scene-tool="hud">
                 <span class="insp-dot" id="dotToolHud"></span>HUD
               </button>
@@ -655,6 +660,76 @@
     return map[z] || z || 'Bottom-Right';
   }
 
+  function defaultWidgetsDraft() {
+    return {
+      bubble: {
+        enabled: false,
+        mode: 'thought',
+        text: "Wonder if there's hibiscus today...",
+        presets: [
+          "Wonder if there's hibiscus today...",
+          'Just five more minutes of basking...',
+          'Is that fresh lettuce I hear?',
+          'Nap time is sacred.',
+          'Plotting my next yard adventure...',
+        ],
+      },
+      ticker: {
+        enabled: false,
+        badge: 'PICKLE LIVE',
+        speed: 'normal',
+        items: [
+          'Sulcata Tortoise · Hatched 2019 · Lives in Texas',
+          'Thermal cam tracks basking floor & shell temperature live',
+          'Camera switches automatically when Pickle roams outside',
+          'Say hi in chat! New viewers welcome',
+        ],
+      },
+      bio: {
+        enabled: false,
+        corner: 'bottom-right',
+        cadenceMinutes: 10,
+        showSeconds: 20,
+        slides: [
+          { kicker: 'MEET THE TORTOISE', title: 'Pickle the Sulcata', body: 'African Spurred Tortoise (Centrochelys sulcata). Lives in a heated & cooled smart house with a backyard roam.' },
+          { kicker: 'THERMAL CAMERA', title: 'Reading the Heat Map', body: 'Warm oranges & yellows show basking zones (~85–95°F). Cooler purples show shaded rest spots.' },
+          { kicker: 'SULCATA FACT', title: '3rd Largest Tortoise', body: 'Sulcatas can live 70+ years and graze mostly on grasses, weeds, cactus pads, and hibiscus flowers.' },
+        ],
+      },
+      activity: {
+        enabled: false,
+        corner: 'bottom-left',
+        maxItems: 4,
+      },
+      countdown: {
+        enabled: false,
+        position: 'top-center',
+        icon: 'lettuce',
+        label: 'Next Feeding',
+        targetTime: '16:30',
+      },
+      watermark: {
+        enabled: false,
+        corner: 'top-right',
+        title: 'PICKLE CAM',
+        subtitle: 'LIVE TORTOISE HABITAT',
+        showStatus: true,
+      },
+    };
+  }
+
+  function cloneWidgetsFromLive() {
+    const def = defaultWidgetsDraft();
+    const raw = state.live?.channelOverlays || {};
+    const out = JSON.parse(JSON.stringify(def));
+    for (const k of Object.keys(def)) {
+      if (raw[k] && typeof raw[k] === 'object') {
+        out[k] = Object.assign({}, out[k], JSON.parse(JSON.stringify(raw[k])));
+      }
+    }
+    return out;
+  }
+
   function buildSceneDraftFromLive(cam) {
     const bn = state.live?.breakingNews || {};
     const hud = state.live?.hud || {};
@@ -684,7 +759,7 @@
       showTortoiseBox: !!hud.showTortoiseBox,
       avoidTortoiseOverlays: hud.avoidTortoiseOverlays !== undefined ? !!hud.avoidTortoiseOverlays : !!state.live?.avoidTortoiseOverlays,
     };
-    return { pip, banner, hud: hudDraft };
+    return { pip, banner, hud: hudDraft, widgets: cloneWidgetsFromLive() };
   }
 
   function ensureSceneDraft(force) {
@@ -804,9 +879,13 @@
     if (!d) return;
     const dotB = document.getElementById('dotToolBanner');
     const dotP = document.getElementById('dotToolPip');
+    const dotW = document.getElementById('dotToolWidgets');
     const dotH = document.getElementById('dotToolHud');
+    const w = d.widgets || {};
+    const anyWidgetOn = !!(w.bubble?.enabled || w.ticker?.enabled || w.bio?.enabled || w.activity?.enabled || w.countdown?.enabled || w.watermark?.enabled);
     if (dotB) dotB.classList.toggle('on', !!d.banner.enabled);
     if (dotP) dotP.classList.toggle('on', !!(d.pip.enabled && d.pip.sourceStream));
+    if (dotW) dotW.classList.toggle('on', anyWidgetOn);
     if (dotH) dotH.classList.toggle('on', !!d.hud.showEnvironmentalOverlay);
   }
 
@@ -918,9 +997,10 @@
     `;
   }
 
-  function renderPipStageCard(pip) {
+  function renderPipStageCard(pip, botOff) {
     if (!pip.enabled || !pip.sourceStream) return '';
     const edge = 32;
+    const botEdge = edge + (botOff || 0);
     const w = Math.max(220, Math.min(1152, Math.round(1920 * (pip.sizePercent / 100))));
     const hdrH = pip.label ? 36 : 0;
     const info = (state.live?.allStreams || []).find(s => s.name === pip.sourceStream);
@@ -938,9 +1018,9 @@
     else if (zone === 'top-right') posStyle = `right:${edge}px;top:${edge}px;`;
     else if (zone === 'mid-left') posStyle = `left:${edge}px;top:50%;transform:translateY(-50%);`;
     else if (zone === 'mid-right') posStyle = `right:${edge}px;top:50%;transform:translateY(-50%);`;
-    else if (zone === 'bottom-left') posStyle = `left:${edge}px;bottom:${edge}px;`;
-    else if (zone === 'bottom-center') posStyle = `left:50%;bottom:${edge}px;transform:translateX(-50%);`;
-    else posStyle = `right:${edge}px;bottom:${edge}px;`;
+    else if (zone === 'bottom-left') posStyle = `left:${edge}px;bottom:${botEdge}px;`;
+    else if (zone === 'bottom-center') posStyle = `left:50%;bottom:${botEdge}px;transform:translateX(-50%);`;
+    else posStyle = `right:${edge}px;bottom:${botEdge}px;`;
 
     const sel = state.sceneTool === 'pip' ? ' is-selected' : '';
     const srcLabel = pip.label || pip.sourceStream.replace(/^rtsp:\/\/[^/]+\//i, '');
@@ -958,7 +1038,7 @@
     `;
   }
 
-  function renderBannerStageCard(banner, pip) {
+  function renderBannerStageCard(banner, pip, botOff) {
     if (!banner.enabled) return '';
     const style = banner.style || 'breaking';
     const icon = banner.icon || 'hibiscus';
@@ -970,11 +1050,12 @@
     const pos = banner.position || 'bottom-right';
     const hasTopRightPip = !!(pip.enabled && pip.sourceStream && pip.corner === 'top-right');
     const edge = 32;
+    const botEdge = edge + (botOff || 0);
     const stdW = size === 'small' ? 420 : (size === 'large' ? 760 : 545);
 
     let anchorStyle = '';
     if (pos === 'top-full') anchorStyle = `left:${edge}px;right:${edge}px;top:${edge}px;`;
-    else if (pos === 'bottom-full') anchorStyle = `left:${edge}px;right:${edge}px;bottom:${edge}px;`;
+    else if (pos === 'bottom-full') anchorStyle = `left:${edge}px;right:${edge}px;bottom:${botEdge}px;`;
     else if (pos === 'top-left') anchorStyle = `left:${edge}px;top:${edge}px;width:${stdW}px;`;
     else if (pos === 'top-center') {
       const rightPad = hasTopRightPip ? 605 : edge;
@@ -985,9 +1066,9 @@
     } else if (pos === 'top-right') anchorStyle = `right:${edge}px;top:${edge}px;width:${stdW}px;`;
     else if (pos === 'mid-left') anchorStyle = `left:${edge}px;top:50%;transform:translateY(-50%);width:${stdW}px;`;
     else if (pos === 'mid-right') anchorStyle = `right:${edge}px;top:50%;transform:translateY(-50%);width:${stdW}px;`;
-    else if (pos === 'bottom-left') anchorStyle = `left:${edge}px;bottom:${edge}px;width:${stdW}px;`;
-    else if (pos === 'bottom-center') anchorStyle = `left:50%;bottom:${edge}px;transform:translateX(-50%);width:${stdW}px;`;
-    else anchorStyle = `right:${edge}px;bottom:${edge}px;width:${stdW}px;`;
+    else if (pos === 'bottom-left') anchorStyle = `left:${edge}px;bottom:${botEdge}px;width:${stdW}px;`;
+    else if (pos === 'bottom-center') anchorStyle = `left:50%;bottom:${botEdge}px;transform:translateX(-50%);width:${stdW}px;`;
+    else anchorStyle = `right:${edge}px;bottom:${botEdge}px;width:${stdW}px;`;
 
     const isCompact = (pos !== 'top-full' && pos !== 'bottom-full');
     const sel = state.sceneTool === 'banner' ? ' is-selected' : '';
@@ -996,7 +1077,160 @@
     return `<div class="${cls}" data-select-tool="banner" style="${anchorStyle}" title="Click to edit Banner">${inner}</div>`;
   }
 
-  function renderStageDropTargets(d) {
+  function fmtCountdownPreview(targetTime) {
+    const parts = String(targetTime || '16:30').split(':');
+    let hh = parseInt(parts[0], 10);
+    let mm = parseInt(parts[1], 10);
+    if (isNaN(hh) || hh < 0 || hh > 23) hh = 16;
+    if (isNaN(mm) || mm < 0 || mm > 59) mm = 30;
+    const now = new Date();
+    let t = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hh, mm, 0, 0);
+    if (t.getTime() <= now.getTime()) t = new Date(t.getTime() + 86400000);
+    const diff = Math.max(0, Math.floor((t.getTime() - now.getTime()) / 1000));
+    const p2 = n => (n < 10 ? '0' + n : '' + n);
+    return `${p2(Math.floor(diff / 3600))}:${p2(Math.floor((diff % 3600) / 60))}:${p2(diff % 60)}`;
+  }
+
+  function renderWidgetsStageCards(widgets, botOff) {
+    if (!widgets) return '';
+    const edge = 32;
+    const botEdge = edge + (botOff || 0);
+    const hudLive = state.live?.hud || {};
+    const isSel = (id) => (state.sceneTool === 'widgets' && state.expandedWidget === id) ? ' is-selected' : '';
+    let html = '';
+
+    // 1. Thought / Speech Bubble tracked to Pickle
+    const bub = widgets.bubble;
+    if (bub && bub.enabled && (bub.text || '').trim()) {
+      const hasBox = !!hudLive.hasHouseBox;
+      const anchorX = hasBox ? Math.round((hudLive.houseBoxCx / 100) * 1920) : 1020;
+      const anchorY = hasBox ? Math.round(((hudLive.houseBoxY1 || hudLive.houseBoxCy) / 100) * 1080) : 490;
+      const bx = Math.max(60, Math.min(1920 - 460, anchorX - 90));
+      const by = Math.max(50, Math.min(1080 - 240 - botOff, anchorY - 190));
+      const isThought = bub.mode !== 'speech';
+      html += `
+        <div class="stage-overlay-card sw-bubble-wrap${isSel('bubble')}" data-select-widget="bubble" style="left:${bx}px;top:${by}px;" title="Click to edit Thought / Speech Bubble">
+          <div class="sw-bubble ${isThought ? 'is-thought' : 'is-speech'}">
+            <div class="sw-bubble-txt">${esc(bub.text)}</div>
+          </div>
+          ${isThought
+            ? '<div class="sw-pearls"><span class="p3"></span><span class="p2"></span><span class="p1"></span></div>'
+            : '<div class="sw-speech-tail"></div>'}
+        </div>
+      `;
+    }
+
+    // 2. Bio / Explainer Card
+    const bio = widgets.bio;
+    if (bio && bio.enabled && bio.slides && bio.slides.length) {
+      const idx = Math.min(state.bioSlideEditIdx || 0, bio.slides.length - 1);
+      const sl = bio.slides[Math.max(0, idx)] || bio.slides[0];
+      const c = bio.corner || 'bottom-right';
+      const pos = `${c.includes('left') ? `left:${edge}px;` : `right:${edge}px;`}${c.includes('top') ? `top:${edge}px;` : `bottom:${botEdge}px;`}`;
+      html += `
+        <div class="stage-overlay-card sw-bio-card${isSel('bio')}" data-select-widget="bio" style="${pos}" title="Click to edit Meet Pickle / Fact Card">
+          <div class="sw-bio-head">
+            <span class="sw-bio-dot"></span>
+            <span class="sw-bio-kicker">${esc((sl.kicker || 'DID YOU KNOW?').toUpperCase())}</span>
+            <span class="sw-bio-dots">${bio.slides.map((_, i) => `<i class="${i === idx ? 'on' : ''}"></i>`).join('')}</span>
+          </div>
+          <div class="sw-bio-title">${esc(sl.title || '')}</div>
+          <div class="sw-bio-body">${esc(sl.body || '')}</div>
+          <div class="sw-bio-prog"><span></span></div>
+        </div>
+      `;
+    }
+
+    // 3. Today's Activity Log
+    const act = widgets.activity;
+    if (act && act.enabled) {
+      const c = act.corner || 'bottom-left';
+      const pos = `${c.includes('left') ? `left:${edge}px;` : `right:${edge}px;`}${c.includes('top') ? `top:${edge}px;` : `bottom:${botEdge}px;`}`;
+      const liveItems = state.live?.activityLog || [];
+      const cap = Math.max(2, Math.min(6, Number(act.maxItems || 4)));
+      const showItems = liveItems.length
+        ? liveItems.slice(-cap)
+        : [
+            { time: '7:00 AM', text: 'UV basking lamp on', kind: 'uv' },
+            { time: '10:42 AM', text: 'Ventured into yard', kind: 'yard' },
+            { time: '1:18 PM', text: 'Returned to house', kind: 'house' },
+          ].slice(-cap);
+      const dotCol = (k) => ({ house: '#34D399', yard: '#A3E635', uv: '#FBBF24', night: '#818CF8', day: '#38BDF8' }[k] || '#94A3B8');
+      html += `
+        <div class="stage-overlay-card sw-act-card${isSel('activity')}" data-select-widget="activity" style="${pos}" title="Click to edit Activity Timeline">
+          <div class="sw-act-head"><span>TODAY'S ACTIVITY</span><i class="sw-bio-dot"></i></div>
+          <div class="sw-act-div"></div>
+          <div class="sw-act-list">
+            ${showItems.map((it, idx) => `
+              <div class="sw-act-row${idx === showItems.length - 1 ? ' latest' : ''}">
+                <span class="sw-act-bullet" style="background:${dotCol(it.kind)};"></span>
+                <span class="sw-act-time">${esc(it.time || '')}</span>
+                <span class="sw-act-txt">${esc(it.text || '')}</span>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    // 4. Next-Event Countdown Pill
+    const cd = widgets.countdown;
+    if (cd && cd.enabled) {
+      const p = cd.position || 'top-center';
+      let pos = '';
+      if (p === 'top-right') pos = `right:${edge}px;top:${edge}px;`;
+      else if (p === 'bottom-left') pos = `left:${edge}px;bottom:${botEdge}px;`;
+      else if (p === 'bottom-center') pos = `left:50%;bottom:${botEdge}px;transform:translateX(-50%);`;
+      else if (p === 'bottom-right') pos = `right:${edge}px;bottom:${botEdge}px;`;
+      else pos = `left:50%;top:${edge}px;transform:translateX(-50%);`;
+      const ic = OCCASION_ICONS[cd.icon] || OCCASION_ICONS.lettuce;
+      html += `
+        <div class="stage-overlay-card sw-cd-pill${isSel('countdown')}" data-select-widget="countdown" style="${pos}" title="Click to edit Event Countdown">
+          <div class="sw-cd-icon">${ic.svg}</div>
+          <div class="sw-cd-col">
+            <div class="sw-cd-lbl">${esc((cd.label || 'NEXT EVENT').toUpperCase())}</div>
+            <div class="sw-cd-val">${esc(fmtCountdownPreview(cd.targetTime))}</div>
+          </div>
+        </div>
+      `;
+    }
+
+    // 5. Boxless Documentary Watermark
+    const wm = widgets.watermark;
+    if (wm && wm.enabled) {
+      const c = wm.corner || 'top-right';
+      const right = c.includes('right');
+      const pos = `${right ? `right:36px;text-align:right;` : `left:36px;text-align:left;`}${c.includes('top') ? `top:36px;` : `bottom:${36 + (botOff || 0)}px;`}`;
+      const statusLbl = hudLive.tortoiseInYard ? 'OUTSIDE'
+        : (/night/i.test(hudLive.preset || '') ? 'NIGHT' : (hudLive.uvOn ? 'BASKING' : 'LIVE'));
+      const dotCol = statusLbl === 'OUTSIDE' ? '#A3E635' : (statusLbl === 'NIGHT' ? '#818CF8' : (statusLbl === 'BASKING' ? '#FBBF24' : '#34D399'));
+      html += `
+        <div class="stage-overlay-card sw-wm${isSel('watermark')}" data-select-widget="watermark" style="${pos}" title="Click to edit Channel Watermark">
+          <div class="sw-wm-row${right ? ' right' : ''}">
+            ${wm.showStatus ? `<span class="sw-wm-status"><i style="background:${dotCol};"></i>${statusLbl} ·</span>` : ''}
+            <span class="sw-wm-title">${esc((wm.title || 'PICKLE CAM').toUpperCase())}</span>
+          </div>
+          ${(wm.subtitle || '').trim() ? `<div class="sw-wm-sub">${esc(wm.subtitle.toUpperCase())}</div>` : ''}
+        </div>
+      `;
+    }
+
+    // 6. Slim Bottom Ticker
+    const tk = widgets.ticker;
+    if (tk && tk.enabled && tk.items && tk.items.length) {
+      const txt = tk.items.filter(s => String(s || '').trim()).join('   •   ');
+      html += `
+        <div class="stage-overlay-card sw-ticker${isSel('ticker')}" data-select-widget="ticker" title="Click to edit Bottom Ticker">
+          <div class="sw-ticker-badge"><i></i><span>${esc((tk.badge || 'PICKLE LIVE').toUpperCase())}</span></div>
+          <div class="sw-ticker-track"><span>${esc(txt)}</span></div>
+        </div>
+      `;
+    }
+
+    return html;
+  }
+
+  function renderStageDropTargets(d, botOff) {
     const tool = state.sceneTool;
     const canPlacePip = tool === 'pip' && d.pip.enabled && !!d.pip.sourceStream;
     const canPlaceBanner = tool === 'banner' && d.banner.enabled;
@@ -1005,14 +1239,15 @@
     const exclude = canPlacePip ? 'pip' : 'banner';
     const currentZone = canPlacePip ? d.pip.corner : d.banner.position;
     const occ = getDraftOccupiedZones(exclude);
+    const botEdge = 32 + (botOff || 0);
 
     const slots = [
       { id: 'top-left', label: 'Top-Left', style: 'left:32px;top:32px;' },
       { id: 'top-center', label: 'Top-Center', style: 'left:50%;top:32px;transform:translateX(-50%);' },
       { id: 'top-right', label: 'Top-Right', style: 'right:32px;top:32px;' },
-      { id: 'bottom-left', label: 'Bottom-Left', style: 'left:32px;bottom:32px;' },
-      { id: 'bottom-center', label: 'Bottom-Center', style: 'left:50%;bottom:32px;transform:translateX(-50%);' },
-      { id: 'bottom-right', label: 'Bottom-Right', style: 'right:32px;bottom:32px;' },
+      { id: 'bottom-left', label: 'Bottom-Left', style: `left:32px;bottom:${botEdge}px;` },
+      { id: 'bottom-center', label: 'Bottom-Center', style: `left:50%;bottom:${botEdge}px;transform:translateX(-50%);` },
+      { id: 'bottom-right', label: 'Bottom-Right', style: `right:32px;bottom:${botEdge}px;` },
     ];
     const targetVerb = canPlacePip ? 'Move PiP here' : 'Move Banner here';
 
@@ -1042,16 +1277,26 @@
     canvasEl.style.transform = `scale(${stageW / 1920})`;
 
     const d = state.sceneDraft;
+    const tickerOn = !!(d.widgets?.ticker?.enabled && (d.widgets.ticker.items || []).some(s => String(s || '').trim()));
+    const botOff = tickerOn ? 52 : 0;
     canvasEl.innerHTML =
-      renderStageDropTargets(d) +
+      renderStageDropTargets(d, botOff) +
       renderHudStageCard(d.hud) +
-      renderPipStageCard(d.pip) +
-      renderBannerStageCard(d.banner, d.pip);
+      renderPipStageCard(d.pip, botOff) +
+      renderBannerStageCard(d.banner, d.pip, botOff) +
+      renderWidgetsStageCards(d.widgets, botOff);
 
     canvasEl.querySelectorAll('[data-select-tool]').forEach(el => {
       el.onclick = (e) => {
         e.stopPropagation();
         selectSceneTool(el.dataset.selectTool, false);
+      };
+    });
+    canvasEl.querySelectorAll('[data-select-widget]').forEach(el => {
+      el.onclick = (e) => {
+        e.stopPropagation();
+        state.expandedWidget = el.dataset.selectWidget;
+        selectSceneTool('widgets', false);
       };
     });
     canvasEl.querySelectorAll('[data-drop-zone]').forEach(btn => {
@@ -1467,6 +1712,11 @@
       return;
     }
 
+    if (state.sceneTool === 'widgets') {
+      renderWidgetsInspector(body, d);
+      return;
+    }
+
     // HUD & Rules tab
     const h = d.hud;
     const rows = [
@@ -1495,6 +1745,351 @@
         markSceneDirty(false);
       };
     });
+  }
+
+  function renderWidgetsInspector(body, d) {
+    const w = d.widgets || (d.widgets = defaultWidgetsDraft());
+    const exp = state.expandedWidget || 'bubble';
+
+    const corners4 = [
+      { id: 'top-left', lbl: 'TL' },
+      { id: 'top-right', lbl: 'TR' },
+      { id: 'bottom-left', lbl: 'BL' },
+      { id: 'bottom-right', lbl: 'BR' },
+    ];
+    const cdPosList = [
+      { id: 'top-center', lbl: 'Top-C' },
+      { id: 'top-right', lbl: 'Top-R' },
+      { id: 'bottom-left', lbl: 'Bot-L' },
+      { id: 'bottom-center', lbl: 'Bot-C' },
+      { id: 'bottom-right', lbl: 'Bot-R' },
+    ];
+    const iconIds = ['hibiscus', 'clover', 'lettuce', 'cactus', 'tortoise', 'strawberry', 'sun', 'bath', 'moon'];
+
+    const renderCornerChips = (attr, cur) => `
+      <div class="chip-strip">
+        ${corners4.map(c => `<button type="button" class="chip-btn${cur === c.id ? ' active' : ''}" ${attr}="${c.id}">${c.lbl}</button>`).join('')}
+      </div>
+    `;
+
+    const bioSlides = (w.bio.slides && w.bio.slides.length) ? w.bio.slides : [{ kicker: 'MEET THE TORTOISE', title: 'Pickle the Sulcata', body: '' }];
+    if (state.bioSlideEditIdx >= bioSlides.length) state.bioSlideEditIdx = Math.max(0, bioSlides.length - 1);
+    const curSlide = bioSlides[state.bioSlideEditIdx];
+    const actCount = (state.live?.activityLog || []).length;
+
+    const widgetMeta = [
+      {
+        id: 'bubble',
+        title: 'Thought / Speech Bubble',
+        sub: w.bubble.mode === 'speech' ? 'Speech · tracks Pickle' : 'Thought cloud · tracks Pickle',
+        enabled: !!w.bubble.enabled,
+        content: () => `
+          <div class="insp-section">
+            <div class="insp-label">Style</div>
+            <div class="chip-strip">
+              <button type="button" class="chip-btn${w.bubble.mode !== 'speech' ? ' active' : ''}" data-w-bub-mode="thought">Thought Cloud</button>
+              <button type="button" class="chip-btn${w.bubble.mode === 'speech' ? ' active' : ''}" data-w-bub-mode="speech">Speech Bubble</button>
+            </div>
+          </div>
+          <div class="insp-section">
+            <div class="insp-label">Caption</div>
+            <input id="inWBubText" type="text" maxlength="140" value="${esc(w.bubble.text || '')}" placeholder="What's Pickle thinking?…" autocomplete="off">
+            <div class="w-preset-chips">
+              ${(w.bubble.presets || []).map((pr, idx) => `<button type="button" class="w-preset-chip" data-w-bub-preset="${idx}">${esc(pr)}</button>`).join('')}
+            </div>
+            <div class="insp-hint">Automatically tracks Pickle on the house camera and hides when out of view.</div>
+          </div>
+        `,
+      },
+      {
+        id: 'ticker',
+        title: 'Bottom Scrolling Ticker',
+        sub: `${(w.ticker.items || []).length} lines · ${w.ticker.speed || 'normal'}`,
+        enabled: !!w.ticker.enabled,
+        content: () => `
+          <div class="insp-section">
+            <div class="insp-label-row">
+              <span class="insp-label">Lead Badge</span>
+              <span class="insp-label">Speed</span>
+            </div>
+            <div class="w-inline-2">
+              <input id="inWTkBadge" type="text" maxlength="28" value="${esc(w.ticker.badge || 'PICKLE LIVE')}" placeholder="PICKLE LIVE" autocomplete="off">
+              <div class="chip-strip">
+                <button type="button" class="chip-btn${w.ticker.speed === 'slow' ? ' active' : ''}" data-w-tk-speed="slow">Slow</button>
+                <button type="button" class="chip-btn${w.ticker.speed === 'normal' ? ' active' : ''}" data-w-tk-speed="normal">Normal</button>
+                <button type="button" class="chip-btn${w.ticker.speed === 'fast' ? ' active' : ''}" data-w-tk-speed="fast">Fast</button>
+              </div>
+            </div>
+          </div>
+          <div class="insp-section">
+            <div class="insp-label">Ticker Messages (one per line)</div>
+            <textarea id="inWTkItems" rows="4" class="w-textarea" placeholder="One message per line…">${esc((w.ticker.items || []).join('\n'))}</textarea>
+            <div class="insp-hint">Bottom overlays automatically lift above the ticker when enabled.</div>
+          </div>
+        `,
+      },
+      {
+        id: 'bio',
+        title: 'Meet Pickle / Fact Card',
+        sub: `${w.bio.cadenceMinutes > 0 ? `Every ${w.bio.cadenceMinutes}m` : 'Always on'} · ${prettyZoneName(w.bio.corner)}`,
+        enabled: !!w.bio.enabled,
+        content: () => `
+          <div class="insp-section">
+            <div class="insp-label">Corner</div>
+            ${renderCornerChips('data-w-bio-corner', w.bio.corner)}
+          </div>
+          <div class="insp-section">
+            <div class="insp-label">Repeat Cadence</div>
+            <div class="chip-strip">
+              ${[0, 5, 10, 15].map(m => `<button type="button" class="chip-btn${Number(w.bio.cadenceMinutes) === m ? ' active' : ''}" data-w-bio-cad="${m}">${m === 0 ? 'Always' : `${m}m`}</button>`).join('')}
+            </div>
+          </div>
+          <div class="insp-section">
+            <div class="insp-label">Show Duration</div>
+            <div class="chip-strip">
+              ${[15, 20, 30].map(s => `<button type="button" class="chip-btn${Number(w.bio.showSeconds) === s ? ' active' : ''}" data-w-bio-dur="${s}">${s}s</button>`).join('')}
+            </div>
+          </div>
+          <div class="insp-section">
+            <div class="insp-label-row">
+              <span class="insp-label">Slides (${bioSlides.length})</span>
+              <div class="w-slide-actions">
+                ${bioSlides.length < 8 ? '<button type="button" class="btn btn-ghost btn-small" id="btnWBioAddSlide">+ Slide</button>' : ''}
+                ${bioSlides.length > 1 ? '<button type="button" class="btn btn-ghost btn-small" id="btnWBioDelSlide">×</button>' : ''}
+              </div>
+            </div>
+            <div class="chip-strip">
+              ${bioSlides.map((_, i) => `<button type="button" class="chip-btn${i === state.bioSlideEditIdx ? ' active' : ''}" data-w-bio-slide="${i}">#${i + 1}</button>`).join('')}
+            </div>
+            <div class="msg-stack" style="margin-top:4px;">
+              <input id="inWBioKicker" class="msg-in-kicker" type="text" maxlength="32" value="${esc(curSlide.kicker || '')}" placeholder="TAG / KICKER" autocomplete="off">
+              <input id="inWBioTitle" class="msg-in-headline" type="text" maxlength="60" value="${esc(curSlide.title || '')}" placeholder="Card title…" autocomplete="off">
+              <textarea id="inWBioBody" rows="3" maxlength="220" class="w-textarea" placeholder="Short description…">${esc(curSlide.body || '')}</textarea>
+            </div>
+          </div>
+        `,
+      },
+      {
+        id: 'activity',
+        title: "Today's Activity Log",
+        sub: `${actCount} event${actCount === 1 ? '' : 's'} today · ${prettyZoneName(w.activity.corner)}`,
+        enabled: !!w.activity.enabled,
+        content: () => `
+          <div class="insp-section">
+            <div class="insp-label">Corner</div>
+            ${renderCornerChips('data-w-act-corner', w.activity.corner)}
+          </div>
+          <div class="insp-section">
+            <div class="insp-label">Visible Rows</div>
+            <div class="chip-strip">
+              ${[3, 4, 5].map(n => `<button type="button" class="chip-btn${Number(w.activity.maxItems) === n ? ' active' : ''}" data-w-act-max="${n}">${n} rows</button>`).join('')}
+            </div>
+            <div class="insp-hint">Automatically records house/yard visits, UV lamp &amp; habitat mode changes from Home Assistant and resets at midnight.</div>
+          </div>
+        `,
+      },
+      {
+        id: 'countdown',
+        title: 'Next-Event Countdown',
+        sub: `${w.countdown.label || 'Next Event'} · ${w.countdown.targetTime || '16:30'}`,
+        enabled: !!w.countdown.enabled,
+        content: () => `
+          <div class="insp-section">
+            <div class="insp-label-row">
+              <span class="insp-label">Event Label</span>
+              <span class="insp-label">Daily Time</span>
+            </div>
+            <div class="w-inline-2">
+              <input id="inWCdLabel" type="text" maxlength="40" value="${esc(w.countdown.label || 'Next Feeding')}" placeholder="Next Feeding" autocomplete="off">
+              <input id="inWCdTime" type="time" value="${esc(w.countdown.targetTime || '16:30')}">
+            </div>
+          </div>
+          <div class="insp-section">
+            <div class="insp-label">Position</div>
+            <div class="chip-strip">
+              ${cdPosList.map(p => `<button type="button" class="chip-btn${w.countdown.position === p.id ? ' active' : ''}" data-w-cd-pos="${p.id}">${p.lbl}</button>`).join('')}
+            </div>
+          </div>
+          <div class="insp-section">
+            <div class="insp-label">Icon</div>
+            <div class="icon-picker-strip">
+              ${iconIds.map(id => {
+                const def = OCCASION_ICONS[id];
+                return `<button type="button" class="icon-pick-btn${w.countdown.icon === id ? ' active' : ''}" data-w-cd-icon="${id}" title="${id}" style="${w.countdown.icon === id ? `border-color:${def.color};background:${def.bg};` : ''}">${def.svg}</button>`;
+              }).join('')}
+            </div>
+          </div>
+        `,
+      },
+      {
+        id: 'watermark',
+        title: 'Channel Watermark',
+        sub: `${w.watermark.title || 'PICKLE CAM'} · ${prettyZoneName(w.watermark.corner)}`,
+        enabled: !!w.watermark.enabled,
+        content: () => `
+          <div class="insp-section">
+            <div class="insp-label">Typography (boxless)</div>
+            <div class="msg-stack">
+              <input id="inWWmTitle" class="msg-in-headline" type="text" maxlength="36" value="${esc(w.watermark.title || 'PICKLE CAM')}" placeholder="PICKLE CAM" autocomplete="off">
+              <input id="inWWmSub" class="msg-in-subline" type="text" maxlength="48" value="${esc(w.watermark.subtitle || '')}" placeholder="Optional subtitle…" autocomplete="off">
+            </div>
+          </div>
+          <div class="insp-section">
+            <div class="insp-label">Corner</div>
+            ${renderCornerChips('data-w-wm-corner', w.watermark.corner)}
+          </div>
+          <label class="toggle-row insp-toggle-item" style="margin-top:2px;">
+            <span>
+              <span style="font-size:12px;font-weight:600;display:block;">Live Habitat Status</span>
+              <span style="font-size:11px;color:var(--muted);">Shows dot + LIVE / BASKING / OUTSIDE / NIGHT</span>
+            </span>
+            <span class="toggle"><input type="checkbox" id="chkWWmStatus" ${w.watermark.showStatus ? 'checked' : ''}><span class="toggle-slider"></span></span>
+          </label>
+        `,
+      },
+    ];
+
+    body.innerHTML = `
+      <div class="w-acc-list">
+        ${widgetMeta.map(item => `
+          <div class="w-acc-item${exp === item.id ? ' open' : ''}${item.enabled ? ' is-on' : ''}">
+            <div class="w-acc-head" data-w-expand="${item.id}">
+              <span class="w-acc-chev">${exp === item.id ? '▾' : '▸'}</span>
+              <div class="w-acc-meta">
+                <span class="w-acc-title">${item.title}</span>
+                <span class="w-acc-sub">${esc(item.sub)}</span>
+              </div>
+              <label class="toggle" data-w-stop="1" title="Enable / disable ${item.title}">
+                <input type="checkbox" data-w-toggle="${item.id}" ${item.enabled ? 'checked' : ''}>
+                <span class="toggle-slider"></span>
+              </label>
+            </div>
+            ${exp === item.id ? `<div class="w-acc-body">${item.content()}</div>` : ''}
+          </div>
+        `).join('')}
+      </div>
+    `;
+
+    body.querySelectorAll('[data-w-stop]').forEach(el => {
+      el.onclick = (e) => e.stopPropagation();
+    });
+    body.querySelectorAll('[data-w-expand]').forEach(el => {
+      el.onclick = () => {
+        const id = el.dataset.wExpand;
+        state.expandedWidget = (state.expandedWidget === id) ? '' : id;
+        renderSceneInspector();
+        renderSceneStage();
+      };
+    });
+    body.querySelectorAll('[data-w-toggle]').forEach(inp => {
+      inp.onchange = (e) => {
+        e.stopPropagation();
+        const id = inp.dataset.wToggle;
+        if (w[id]) {
+          w[id].enabled = inp.checked;
+          if (inp.checked) state.expandedWidget = id;
+          markSceneDirty(true);
+        }
+      };
+    });
+
+    // Wire expanded widget controls
+    if (exp === 'bubble') {
+      body.querySelectorAll('[data-w-bub-mode]').forEach(btn => {
+        btn.onclick = () => { w.bubble.mode = btn.dataset.wBubMode; w.bubble.enabled = true; markSceneDirty(true); };
+      });
+      const inTxt = document.getElementById('inWBubText');
+      if (inTxt) {
+        inTxt.oninput = () => { w.bubble.text = inTxt.value; markSceneDirty(false); };
+      }
+      body.querySelectorAll('[data-w-bub-preset]').forEach(btn => {
+        btn.onclick = () => {
+          const pr = (w.bubble.presets || [])[parseInt(btn.dataset.wBubPreset, 10)];
+          if (pr) {
+            w.bubble.text = pr;
+            w.bubble.enabled = true;
+            markSceneDirty(true);
+          }
+        };
+      });
+    } else if (exp === 'ticker') {
+      const inB = document.getElementById('inWTkBadge');
+      if (inB) inB.oninput = () => { w.ticker.badge = inB.value; markSceneDirty(false); };
+      body.querySelectorAll('[data-w-tk-speed]').forEach(btn => {
+        btn.onclick = () => { w.ticker.speed = btn.dataset.wTkSpeed; markSceneDirty(true); };
+      });
+      const inI = document.getElementById('inWTkItems');
+      if (inI) {
+        inI.oninput = () => {
+          w.ticker.items = inI.value.split('\n').map(s => s.trim()).filter(Boolean);
+          markSceneDirty(false);
+        };
+      }
+    } else if (exp === 'bio') {
+      body.querySelectorAll('[data-w-bio-corner]').forEach(btn => {
+        btn.onclick = () => { w.bio.corner = btn.dataset.wBioCorner; markSceneDirty(true); };
+      });
+      body.querySelectorAll('[data-w-bio-cad]').forEach(btn => {
+        btn.onclick = () => { w.bio.cadenceMinutes = parseInt(btn.dataset.wBioCad, 10) || 0; markSceneDirty(true); };
+      });
+      body.querySelectorAll('[data-w-bio-dur]').forEach(btn => {
+        btn.onclick = () => { w.bio.showSeconds = parseInt(btn.dataset.wBioDur, 10) || 20; markSceneDirty(true); };
+      });
+      body.querySelectorAll('[data-w-bio-slide]').forEach(btn => {
+        btn.onclick = () => { state.bioSlideEditIdx = parseInt(btn.dataset.wBioSlide, 10) || 0; renderSceneInspector(); renderSceneStage(); };
+      });
+      const btnAdd = document.getElementById('btnWBioAddSlide');
+      if (btnAdd) {
+        btnAdd.onclick = () => {
+          w.bio.slides = bioSlides.concat([{ kicker: 'DID YOU KNOW?', title: 'New Fact', body: '' }]);
+          state.bioSlideEditIdx = w.bio.slides.length - 1;
+          markSceneDirty(true);
+        };
+      }
+      const btnDel = document.getElementById('btnWBioDelSlide');
+      if (btnDel) {
+        btnDel.onclick = () => {
+          if (bioSlides.length <= 1) return;
+          w.bio.slides = bioSlides.filter((_, i) => i !== state.bioSlideEditIdx);
+          state.bioSlideEditIdx = Math.max(0, state.bioSlideEditIdx - 1);
+          markSceneDirty(true);
+        };
+      }
+      const inK = document.getElementById('inWBioKicker');
+      const inT = document.getElementById('inWBioTitle');
+      const inBd = document.getElementById('inWBioBody');
+      if (inK) inK.oninput = () => { curSlide.kicker = inK.value; markSceneDirty(false); };
+      if (inT) inT.oninput = () => { curSlide.title = inT.value; markSceneDirty(false); };
+      if (inBd) inBd.oninput = () => { curSlide.body = inBd.value; markSceneDirty(false); };
+    } else if (exp === 'activity') {
+      body.querySelectorAll('[data-w-act-corner]').forEach(btn => {
+        btn.onclick = () => { w.activity.corner = btn.dataset.wActCorner; markSceneDirty(true); };
+      });
+      body.querySelectorAll('[data-w-act-max]').forEach(btn => {
+        btn.onclick = () => { w.activity.maxItems = parseInt(btn.dataset.wActMax, 10) || 4; markSceneDirty(true); };
+      });
+    } else if (exp === 'countdown') {
+      const inL = document.getElementById('inWCdLabel');
+      const inTm = document.getElementById('inWCdTime');
+      if (inL) inL.oninput = () => { w.countdown.label = inL.value; markSceneDirty(false); };
+      if (inTm) inTm.onchange = () => { w.countdown.targetTime = inTm.value || '16:30'; markSceneDirty(false); };
+      body.querySelectorAll('[data-w-cd-pos]').forEach(btn => {
+        btn.onclick = () => { w.countdown.position = btn.dataset.wCdPos; markSceneDirty(true); };
+      });
+      body.querySelectorAll('[data-w-cd-icon]').forEach(btn => {
+        btn.onclick = () => { w.countdown.icon = btn.dataset.wCdIcon; w.countdown.enabled = true; markSceneDirty(true); };
+      });
+    } else if (exp === 'watermark') {
+      const inT = document.getElementById('inWWmTitle');
+      const inS = document.getElementById('inWWmSub');
+      if (inT) inT.oninput = () => { w.watermark.title = inT.value; markSceneDirty(false); };
+      if (inS) inS.oninput = () => { w.watermark.subtitle = inS.value; markSceneDirty(false); };
+      body.querySelectorAll('[data-w-wm-corner]').forEach(btn => {
+        btn.onclick = () => { w.watermark.corner = btn.dataset.wWmCorner; markSceneDirty(true); };
+      });
+      const chkS = document.getElementById('chkWWmStatus');
+      if (chkS) chkS.onchange = () => { w.watermark.showStatus = chkS.checked; markSceneDirty(false); };
+    }
   }
 
   async function applySceneLive() {
@@ -1561,6 +2156,14 @@
       } else {
         if (pipPayload) await apiJson('/api/pip', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(pipPayload) });
         await apiJson('/api/breaking-news', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(bnPayload) });
+      }
+
+      if (d.widgets) {
+        await apiJson('/api/channel-overlays', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(d.widgets),
+        });
       }
 
       state.sceneDirty = false;

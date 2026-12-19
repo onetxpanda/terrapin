@@ -124,6 +124,11 @@ public:
     Q_PROPERTY(bool uvOn MEMBER m_uv_on NOTIFY hudTelemetryChanged)
     Q_PROPERTY(bool fanOn MEMBER m_fan_on NOTIFY hudTelemetryChanged)
     Q_PROPERTY(QString weatherCondition MEMBER m_weather_condition NOTIFY hudTelemetryChanged)
+    Q_PROPERTY(bool tortoiseInHouse MEMBER m_tortoise_in_house NOTIFY hudTelemetryChanged)
+    Q_PROPERTY(bool tortoiseInYard MEMBER m_tortoise_in_yard NOTIFY hudTelemetryChanged)
+    Q_PROPERTY(QVariantList activityLog READ activityLog NOTIFY activityLogChanged)
+
+    QVariantList activityLog() const { return m_activity_log; }
 
 private Q_SLOTS:
     void process(SensorValue sensorValue);
@@ -183,6 +188,7 @@ Q_SIGNALS:
     void currentCameraChanged();
     void cameraOptionsChanged();
     void hudTelemetryChanged();
+    void activityLogChanged();
 
 
 private:
@@ -191,6 +197,10 @@ private:
     void stateCheck();
     bool isHaActive() const;
     QString configuredEntity(const char *key, const char *defaultEntity) const;
+    void loadActivityLog();
+    void saveActivityLog();
+    void ensureActivityLogToday();
+    void appendActivityEvent(const QString &text, const QString &kind);
 
     QElapsedTimer m_elapsedTimer;
 
@@ -306,9 +316,17 @@ private:
     double m_target_temp_low = 80.0;
     double m_target_temp_high = 85.0;
     bool m_uv_on = false;
+    bool m_has_uv_state = false;
     bool m_fan_on = false;
     bool m_fan_explicit = false;
     QString m_weather_condition;
+    bool m_tortoise_in_house = false;
+    bool m_has_in_house_state = false;
+    bool m_tortoise_in_yard = false;
+    bool m_has_in_yard_state = false;
+    QString m_last_preset_logged;
+    QString m_activity_date;
+    QVariantList m_activity_log;
 };
 
 #endif // SENSORS_H

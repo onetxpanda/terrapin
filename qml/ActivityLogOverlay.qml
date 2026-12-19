@@ -1,0 +1,154 @@
+import QtQuick
+import QtQuick.Layouts
+
+Item {
+    id: actRoot
+
+    property bool active: false
+    property string corner: "bottom-left" // top-left | top-right | bottom-left | bottom-right
+    property int maxItems: 4
+    property var items: []
+    property int bottomOffset: 0
+
+    readonly property var displayItems: {
+        var list = items || []
+        var cap = Math.max(2, Math.min(6, maxItems))
+        if (list.length <= cap) return list
+        return list.slice(list.length - cap)
+    }
+
+    function dotColor(kind) {
+        if (kind === "house") return "#34D399"
+        if (kind === "yard") return "#A3E635"
+        if (kind === "uv") return "#FBBF24"
+        if (kind === "night") return "#818CF8"
+        if (kind === "day") return "#38BDF8"
+        return "#94A3B8"
+    }
+
+    readonly property int edgeMargin: 32
+    readonly property real parentW: parent ? parent.width : 1920
+    readonly property real parentH: parent ? parent.height : 1080
+
+    width: 390
+    height: card.implicitHeight
+
+    x: (corner === "top-left" || corner === "bottom-left")
+        ? edgeMargin
+        : Math.round(parentW - width - edgeMargin)
+    y: (corner === "top-left" || corner === "top-right")
+        ? edgeMargin
+        : Math.round(parentH - height - edgeMargin - bottomOffset)
+
+    visible: opacity > 0.01
+    opacity: active ? 1.0 : 0.0
+
+    Behavior on opacity { NumberAnimation { duration: 280; easing.type: Easing.OutCubic } }
+    Behavior on x { NumberAnimation { duration: 300; easing.type: Easing.OutCubic } }
+    Behavior on y { NumberAnimation { duration: 300; easing.type: Easing.OutCubic } }
+
+    // Soft drop shadow
+    Rectangle {
+        anchors.fill: card
+        anchors.topMargin: 10
+        anchors.bottomMargin: -10
+        radius: card.radius + 4
+        color: "#48000000"
+    }
+
+    Rectangle {
+        id: card
+        width: parent.width
+        implicitHeight: col.implicitHeight + 34
+        height: implicitHeight
+        radius: 22
+        color: "#C20B0F17"
+        border.color: "#22FFFFFF"
+        border.width: 2
+
+        ColumnLayout {
+            id: col
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.leftMargin: 20
+            anchors.rightMargin: 20
+            anchors.topMargin: 16
+            spacing: 10
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+
+                Text {
+                    Layout.fillWidth: true
+                    text: "TODAY'S ACTIVITY"
+                    color: "#94A3B8"
+                    font.pixelSize: 15
+                    font.weight: Font.Bold
+                    font.letterSpacing: 1.2
+                }
+
+                Rectangle {
+                    width: 8
+                    height: 8
+                    radius: 4
+                    color: "#34D399"
+                    opacity: 0.85
+                }
+            }
+
+            Rectangle {
+                Layout.fillWidth: true
+                height: 1
+                color: "#1AFFFFFF"
+            }
+
+            Text {
+                visible: actRoot.displayItems.length === 0
+                Layout.fillWidth: true
+                text: "Tracking habitat activity..."
+                color: "#94A3B8"
+                font.pixelSize: 17
+                font.italic: true
+            }
+
+            Repeater {
+                model: actRoot.displayItems
+                RowLayout {
+                    required property var modelData
+                    required property int index
+                    Layout.fillWidth: true
+                    spacing: 10
+
+                    Rectangle {
+                        width: 9
+                        height: 9
+                        radius: 4.5
+                        color: actRoot.dotColor(modelData.kind || "info")
+                        Layout.alignment: Qt.AlignVCenter
+                    }
+
+                    Text {
+                        text: String(modelData.time || "")
+                        color: "#94A3B8"
+                        font.pixelSize: 16
+                        font.weight: Font.Medium
+                        Layout.preferredWidth: 84
+                        Layout.alignment: Qt.AlignVCenter
+                    }
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: String(modelData.text || "")
+                        color: index === (actRoot.displayItems.length - 1) ? "#FFFFFF" : "#CBD5E1"
+                        font.pixelSize: 17
+                        font.weight: index === (actRoot.displayItems.length - 1) ? Font.DemiBold : Font.Normal
+                        elide: Text.ElideRight
+                        Layout.alignment: Qt.AlignVCenter
+                    }
+                }
+            }
+        }
+    }
+}

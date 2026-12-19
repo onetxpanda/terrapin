@@ -1,0 +1,220 @@
+import QtQuick
+import QtQuick.Layouts
+
+Item {
+    id: bioRoot
+
+    property bool active: false
+    property string corner: "bottom-right" // top-left | top-right | bottom-left | bottom-right
+    property int cadenceMinutes: 10        // 0 = Always On (cycles every showSeconds)
+    property int showSeconds: 20
+    property var slides: []
+    property int bottomOffset: 0
+
+    property int slideIndex: 0
+    property bool cycleShowing: true
+    property real cycleProgress: 0.0
+    property int tickElapsedSec: 0
+
+    readonly property var validSlides: {
+        var arr = slides || []
+        var out = []
+        for (var i = 0; i < arr.length; ++i) {
+            var s = arr[i]
+            if (s && ((s.title && String(s.title).trim().length > 0) || (s.body && String(s.body).trim().length > 0))) {
+                out.push(s)
+            }
+        }
+        return out
+    }
+
+    readonly property var currentSlide: validSlides.length > 0
+        ? validSlides[slideIndex % validSlides.length]
+        : ({ kicker: "", title: "", body: "" })
+
+    readonly property bool shouldShow: active && validSlides.length > 0 && (cadenceMinutes <= 0 || cycleShowing)
+
+    onActiveChanged: {
+        if (active) {
+            slideIndex = 0
+            cycleShowing = true
+            tickElapsedSec = 0
+            cycleProgress = 0.0
+        }
+    }
+    onCadenceMinutesChanged: {
+        cycleShowing = true
+        tickElapsedSec = 0
+        cycleProgress = 0.0
+    }
+
+    Timer {
+        interval: 1000
+        repeat: true
+        running: bioRoot.active && bioRoot.validSlides.length > 0
+        onTriggered: {
+            var showDur = Math.max(5, bioRoot.showSeconds)
+            bioRoot.tickElapsedSec += 1
+            if (bioRoot.cadenceMinutes <= 0) {
+                bioRoot.cycleShowing = true
+                bioRoot.cycleProgress = Math.min(1.0, bioRoot.tickElapsedSec / showDur)
+                if (bioRoot.tickElapsedSec >= showDur) {
+                    bioRoot.tickElapsedSec = 0
+                    bioRoot.cycleProgress = 0.0
+                    if (bioRoot.validSlides.length > 1) {
+                        bioRoot.slideIndex = (bioRoot.slideIndex + 1) % bioRoot.validSlides.length
+                    }
+                }
+            } else {
+                var periodSec = Math.max(showDur + 5, bioRoot.cadenceMinutes * 60)
+                if (bioRoot.cycleShowing) {
+                    bioRoot.cycleProgress = Math.min(1.0, bioRoot.tickElapsedSec / showDur)
+                    if (bioRoot.tickElapsedSec >= showDur) {
+                        bioRoot.cycleShowing = false
+                        bioRoot.cycleProgress = 0.0
+                    }
+                }
+                if (bioRoot.tickElapsedSec >= periodSec) {
+                    bioRoot.tickElapsedSec = 0
+                    bioRoot.cycleShowing = true
+                    bioRoot.cycleProgress = 0.0
+                    if (bioRoot.validSlides.length > 1) {
+                        bioRoot.slideIndex = (bioRoot.slideIndex + 1) % bioRoot.validSlides.length
+                    }
+                }
+            }
+        }
+    }
+
+    readonly property int edgeMargin: 32
+    readonly property real parentW: parent ? parent.width : 1920
+    readonly property real parentH: parent ? parent.height : 1080
+
+    width: 440
+    height: card.implicitHeight
+
+    x: (corner === "top-left" || corner === "bottom-left")
+        ? edgeMargin
+        : Math.round(parentW - width - edgeMargin)
+    y: (corner === "top-left" || corner === "top-right")
+        ? edgeMargin
+        : Math.round(parentH - height - edgeMargin - bottomOffset)
+
+    visible: opacity > 0.01
+    opacity: shouldShow ? 1.0 : 0.0
+
+    Behavior on opacity { NumberAnimation { duration: 320; easing.type: Easing.OutCubic } }
+    Behavior on x { NumberAnimation { duration: 300; easing.type: Easing.OutCubic } }
+    Behavior on y { NumberAnimation { duration: 300; easing.type: Easing.OutCubic } }
+
+    // Soft drop shadow matching PlcCornerHud
+    Rectangle {
+        anchors.fill: card
+        anchors.topMargin: 10
+        anchors.bottomMargin: -10
+        radius: card.radius + 4
+        color: "#48000000"
+    }
+
+    Rectangle {
+        id: card
+        width: parent.width
+        implicitHeight: col.implicitHeight + 40
+        height: implicitHeight
+        radius: 22
+        color: "#C20B0F17"
+        border.color: "#22FFFFFF"
+        border.width: 2
+        clip: true
+
+        ColumnLayout {
+            id: col
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.leftMargin: 22
+            anchors.rightMargin: 22
+            anchors.topMargin: 18
+            spacing: 8
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+
+                Rectangle {
+                    width: 8
+                    height: 8
+                    radius: 4
+                    color: "#34D399"
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    text: String(bioRoot.currentSlide.kicker || "DID YOU KNOW?").toUpperCase()
+                    color: "#6EE7B7"
+                    font.pixelSize: 15
+                    font.weight: Font.Bold
+                    font.letterSpacing: 1.2
+                    elide: Text.ElideRight
+                }
+
+                // Slide indicator dots
+                Row {
+                    visible: bioRoot.validSlides.length > 1
+                    spacing: 6
+                    Repeater {
+                        model: bioRoot.validSlides.length
+                        Rectangle {
+                            required property int index
+                            width: index === (bioRoot.slideIndex % Math.max(1, bioRoot.validSlides.length)) ? 16 : 6
+                            height: 6
+                            radius: 3
+                            color: index === (bioRoot.slideIndex % Math.max(1, bioRoot.validSlides.length)) ? "#34D399" : "#40FFFFFF"
+                            Behavior on width { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
+                        }
+                    }
+                }
+            }
+
+            Text {
+                Layout.fillWidth: true
+                visible: String(bioRoot.currentSlide.title || "").length > 0
+                text: String(bioRoot.currentSlide.title || "")
+                color: "#FFFFFF"
+                font.pixelSize: 25
+                font.weight: Font.Bold
+                wrapMode: Text.WordWrap
+                lineHeight: 1.15
+            }
+
+            Text {
+                Layout.fillWidth: true
+                visible: String(bioRoot.currentSlide.body || "").length > 0
+                text: String(bioRoot.currentSlide.body || "")
+                color: "#CBD5E1"
+                font.pixelSize: 18
+                font.weight: Font.Normal
+                wrapMode: Text.WordWrap
+                lineHeight: 1.32
+            }
+        }
+
+        // Subtle progress bar along the bottom edge
+        Rectangle {
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            height: 3
+            color: "#14FFFFFF"
+
+            Rectangle {
+                anchors.left: parent.left
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                width: Math.round(parent.width * bioRoot.cycleProgress)
+                color: "#9934D399"
+                Behavior on width { NumberAnimation { duration: 950; easing.type: Easing.Linear } }
+            }
+        }
+    }
+}

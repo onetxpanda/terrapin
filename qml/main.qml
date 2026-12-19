@@ -52,6 +52,13 @@ ApplicationWindow {
     property string breakingNewsDefaultPosition: "bottom-full"
     property var breakingNewsCameraPositions: ({})
     property double breakingNewsExpiresAtMs: 0
+    property var channelOverlays: ({})
+
+    function applyChannelOverlays(cfg) {
+        if (!cfg) return
+        channelOverlays = cfg
+        resolveAvoidanceZones(true)
+    }
 
     readonly property string activeBreakingNewsPosition: {
         var key = window.activeCameraKey || ""
@@ -122,8 +129,9 @@ ApplicationWindow {
         if (zone === "top-left" || zone === "mid-left" || zone === "bottom-left") rx = edge
         else if (zone === "top-center" || zone === "bottom-center") rx = Math.round((pw - w) * 0.5)
         var ry = edge
+        var botOff = (typeof tickerOverlay !== "undefined" && tickerOverlay && tickerOverlay.shouldShow) ? 52 : 0
         if (zone === "mid-left" || zone === "mid-right") ry = Math.round((ph - h) * 0.5)
-        else if (zone === "bottom-left" || zone === "bottom-center" || zone === "bottom-right") ry = ph - h - edge
+        else if (zone === "bottom-left" || zone === "bottom-center" || zone === "bottom-right") ry = ph - h - edge - botOff
         return { x: rx, y: ry, w: w, h: h }
     }
 
@@ -155,7 +163,8 @@ ApplicationWindow {
             var availTop2 = Math.max(w, pw - 605 - rightPad2)
             rx = Math.round(605 + (availTop2 - w) * 0.5)
         }
-        var ry = ph - h - edge
+        var botOff = (typeof tickerOverlay !== "undefined" && tickerOverlay && tickerOverlay.shouldShow) ? 52 : 0
+        var ry = ph - h - edge - botOff
         if (zone === "top-full" || zone === "top-left" || zone === "top-center" || zone === "top-right") {
             ry = edge
         } else if (zone === "mid-left" || zone === "mid-right") {
@@ -260,11 +269,17 @@ ApplicationWindow {
         var hudRect = (settings.showEnvironmentalOverlay && typeof plcCornerHud !== "undefined" && plcCornerHud)
             ? { x: 16, y: 16, w: Math.max(545, plcCornerHud.width) + 32, h: Math.max(300, plcCornerHud.height) + 32 }
             : null
+        var bioRect = (typeof bioCardOverlay !== "undefined" && bioCardOverlay && bioCardOverlay.active)
+            ? { x: bioCardOverlay.x - 16, y: bioCardOverlay.y - 16, w: bioCardOverlay.width + 32, h: Math.max(140, bioCardOverlay.height) + 32 }
+            : null
+        var actRect = (typeof activityLogOverlay !== "undefined" && activityLogOverlay && activityLogOverlay.active)
+            ? { x: activityLogOverlay.x - 16, y: activityLogOverlay.y - 16, w: activityLogOverlay.width + 32, h: Math.max(140, activityLogOverlay.height) + 32 }
+            : null
 
         var tRect = hasBox ? tortoiseRectPadded(24) : null
         var tHyst = hasBox ? tortoiseRectPadded(64) : null
 
-        // 1. Resolve PiP corner (avoids tortoise + HUD + active banner's preferred/current spot)
+        // 1. Resolve PiP corner (avoids tortoise + HUD + active widgets + active banner)
         var pipActive = !!(activePipConfig && activePipConfig.enabled && activePipConfig.sourceStream)
         var newsActive = window.breakingNewsEnabled && window.breakingNewsHeadline.length > 0
         var newsHintRaw = newsActive ? newsRectForZone(prefNews, prefPip === "top-right") : null
@@ -274,12 +289,12 @@ ApplicationWindow {
         var pipRes = resolveCornerAvoidance(
             resolvedPipCorner, pipReturnClearSinceMs, prefPip, pipActive,
             function(z) { return pipRectForZone(z) },
-            [hudRect, newsHintRect], tRect, tHyst, hasBox, immediate, now, dwellMs
+            [hudRect, newsHintRect, bioRect, actRect], tRect, tHyst, hasBox, immediate, now, dwellMs
         )
         resolvedPipCorner = pipRes.zone
         pipReturnClearSinceMs = pipRes.returnClearSinceMs
 
-        // 2. Resolve Breaking News corner (avoids tortoise + HUD + resolved PiP)
+        // 2. Resolve Breaking News corner (avoids tortoise + HUD + active widgets + resolved PiP)
         var effPipRaw = pipActive ? pipRectForZone(resolvedPipCorner) : null
         var effPipRect = effPipRaw
             ? { x: effPipRaw.x - 16, y: effPipRaw.y - 16, w: effPipRaw.w + 32, h: effPipRaw.h + 32 }
@@ -288,7 +303,7 @@ ApplicationWindow {
         var newsRes = resolveCornerAvoidance(
             resolvedNewsPlacement, newsReturnClearSinceMs, prefNews, newsActive,
             function(z) { return newsRectForZone(z, effTopRightPip) },
-            [hudRect, effPipRect], tRect, tHyst, hasBox, immediate, now, dwellMs
+            [hudRect, effPipRect, bioRect, actRect], tRect, tHyst, hasBox, immediate, now, dwellMs
         )
         resolvedNewsPlacement = newsRes.zone
         newsReturnClearSinceMs = newsRes.returnClearSinceMs
@@ -1022,6 +1037,27 @@ ApplicationWindow {
                 }
             }
 
+            PickleBubbleOverlay {
+                id: pickleBubbleOverlay
+                anchors.fill: parent
+                z: 7
+                active: !!(window.channelOverlays && window.channelOverlays.bubble && window.channelOverlays.bubble.enabled) &&
+                        window.activeCameraMatchesHouseBox && sensors.hasHouseBox
+                mode: (window.channelOverlays && window.channelOverlays.bubble && window.channelOverlays.bubble.mode)
+                    ? String(window.channelOverlays.bubble.mode) : "thought"
+                text: (window.channelOverlays && window.channelOverlays.bubble && window.channelOverlays.bubble.text)
+                    ? String(window.channelOverlays.bubble.text) : ""
+                x1Pct: sensors.houseBoxX1
+                y1Pct: sensors.houseBoxY1
+                x2Pct: sensors.houseBoxX2
+                y2Pct: sensors.houseBoxY2
+                cxPct: sensors.houseBoxCx
+                cyPct: sensors.houseBoxCy
+                videoWidth: 1920
+                videoHeight: 1080
+                bottomOffset: tickerOverlay.shouldShow ? 52 : 0
+            }
+
             NewsOverlay {
                 id: newsOverlay
                 z: 12
@@ -1035,6 +1071,7 @@ ApplicationWindow {
                 subline: window.breakingNewsSubline
                 placement: window.avoidTortoiseOverlays ? window.resolvedNewsPlacement : window.activeBreakingNewsPosition
                 hasTopRightPip: pipOverlay.shouldShow && pipOverlay.corner === "top-right"
+                bottomOffset: tickerOverlay.shouldShow ? 52 : 0
             }
 
             PipOverlay {
@@ -1045,6 +1082,79 @@ ApplicationWindow {
                 corner: window.avoidTortoiseOverlays ? window.resolvedPipCorner : window.preferredPipCorner
                 sizePercent: (window.activePipConfig && window.activePipConfig.sizePercent) ? window.activePipConfig.sizePercent : 24
                 label: (window.activePipConfig && window.activePipConfig.label) ? window.activePipConfig.label : ""
+                bottomOffset: tickerOverlay.shouldShow ? 52 : 0
+            }
+
+            BioCardOverlay {
+                id: bioCardOverlay
+                z: 9
+                active: !!(window.channelOverlays && window.channelOverlays.bio && window.channelOverlays.bio.enabled)
+                corner: (window.channelOverlays && window.channelOverlays.bio && window.channelOverlays.bio.corner)
+                    ? String(window.channelOverlays.bio.corner) : "bottom-right"
+                cadenceMinutes: (window.channelOverlays && window.channelOverlays.bio && window.channelOverlays.bio.cadenceMinutes !== undefined)
+                    ? Number(window.channelOverlays.bio.cadenceMinutes) : 10
+                showSeconds: (window.channelOverlays && window.channelOverlays.bio && window.channelOverlays.bio.showSeconds !== undefined)
+                    ? Number(window.channelOverlays.bio.showSeconds) : 20
+                slides: (window.channelOverlays && window.channelOverlays.bio && window.channelOverlays.bio.slides)
+                    ? window.channelOverlays.bio.slides : []
+                bottomOffset: tickerOverlay.shouldShow ? 52 : 0
+            }
+
+            ActivityLogOverlay {
+                id: activityLogOverlay
+                z: 9
+                active: !!(window.channelOverlays && window.channelOverlays.activity && window.channelOverlays.activity.enabled)
+                corner: (window.channelOverlays && window.channelOverlays.activity && window.channelOverlays.activity.corner)
+                    ? String(window.channelOverlays.activity.corner) : "bottom-left"
+                maxItems: (window.channelOverlays && window.channelOverlays.activity && window.channelOverlays.activity.maxItems !== undefined)
+                    ? Number(window.channelOverlays.activity.maxItems) : 4
+                items: sensors.activityLog
+                bottomOffset: tickerOverlay.shouldShow ? 52 : 0
+            }
+
+            CountdownOverlay {
+                id: countdownOverlay
+                z: 9
+                active: !!(window.channelOverlays && window.channelOverlays.countdown && window.channelOverlays.countdown.enabled)
+                position: (window.channelOverlays && window.channelOverlays.countdown && window.channelOverlays.countdown.position)
+                    ? String(window.channelOverlays.countdown.position) : "top-center"
+                iconName: (window.channelOverlays && window.channelOverlays.countdown && window.channelOverlays.countdown.icon)
+                    ? String(window.channelOverlays.countdown.icon) : "lettuce"
+                label: (window.channelOverlays && window.channelOverlays.countdown && window.channelOverlays.countdown.label)
+                    ? String(window.channelOverlays.countdown.label) : "Next Feeding"
+                targetTime: (window.channelOverlays && window.channelOverlays.countdown && window.channelOverlays.countdown.targetTime)
+                    ? String(window.channelOverlays.countdown.targetTime) : "16:30"
+                bottomOffset: tickerOverlay.shouldShow ? 52 : 0
+            }
+
+            WatermarkOverlay {
+                id: watermarkOverlay
+                z: 9
+                active: !!(window.channelOverlays && window.channelOverlays.watermark && window.channelOverlays.watermark.enabled)
+                corner: (window.channelOverlays && window.channelOverlays.watermark && window.channelOverlays.watermark.corner)
+                    ? String(window.channelOverlays.watermark.corner) : "top-right"
+                title: (window.channelOverlays && window.channelOverlays.watermark && window.channelOverlays.watermark.title)
+                    ? String(window.channelOverlays.watermark.title) : "PICKLE CAM"
+                subtitle: (window.channelOverlays && window.channelOverlays.watermark && window.channelOverlays.watermark.subtitle)
+                    ? String(window.channelOverlays.watermark.subtitle) : "LIVE TORTOISE HABITAT"
+                showStatus: (window.channelOverlays && window.channelOverlays.watermark && window.channelOverlays.watermark.showStatus !== undefined)
+                    ? !!window.channelOverlays.watermark.showStatus : true
+                tortoiseInYard: sensors.tortoiseInYard
+                uvOn: sensors.uvOn
+                thermostatPreset: sensors.thermostatPreset
+                bottomOffset: tickerOverlay.shouldShow ? 52 : 0
+            }
+
+            TickerOverlay {
+                id: tickerOverlay
+                z: 14
+                active: !!(window.channelOverlays && window.channelOverlays.ticker && window.channelOverlays.ticker.enabled)
+                badge: (window.channelOverlays && window.channelOverlays.ticker && window.channelOverlays.ticker.badge)
+                    ? String(window.channelOverlays.ticker.badge) : "PICKLE LIVE"
+                speed: (window.channelOverlays && window.channelOverlays.ticker && window.channelOverlays.ticker.speed)
+                    ? String(window.channelOverlays.ticker.speed) : "normal"
+                items: (window.channelOverlays && window.channelOverlays.ticker && window.channelOverlays.ticker.items)
+                    ? window.channelOverlays.ticker.items : []
             }
 
             PlcCornerHud {

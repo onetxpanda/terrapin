@@ -107,6 +107,7 @@ void Web::startCaptureLoop() {
         });
         timer->start();
         loadBreakingNews();
+        loadChannelOverlays();
         refreshStateCache();
 
         if (!qEnvironmentVariable("SUPERVISOR_TOKEN").trimmed().isEmpty()) {
@@ -396,6 +397,261 @@ QJsonObject Web::buildBreakingNewsJson() const {
     return bn;
 }
 
+static QString sanitizeCorner4(const QString &c, const QString &fallback) {
+    const QString v = c.trimmed().toLower();
+    if (v == QStringLiteral("top-left") || v == QStringLiteral("top-right") ||
+        v == QStringLiteral("bottom-left") || v == QStringLiteral("bottom-right")) {
+        return v;
+    }
+    return fallback;
+}
+
+static QString sanitizeCountdownPos(const QString &p) {
+    const QString v = p.trimmed().toLower();
+    if (v == QStringLiteral("top-center") || v == QStringLiteral("top-right") ||
+        v == QStringLiteral("bottom-left") || v == QStringLiteral("bottom-center") ||
+        v == QStringLiteral("bottom-right")) {
+        return v;
+    }
+    return QStringLiteral("top-center");
+}
+
+static QString sanitizeTargetTime(const QString &t) {
+    const QString s = t.trimmed();
+    const QStringList parts = s.split(QLatin1Char(':'));
+    if (parts.size() == 2) {
+        bool okH = false, okM = false;
+        const int hh = parts[0].toInt(&okH);
+        const int mm = parts[1].toInt(&okM);
+        if (okH && okM && hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59) {
+            return QStringLiteral("%1:%2").arg(hh, 2, 10, QLatin1Char('0')).arg(mm, 2, 10, QLatin1Char('0'));
+        }
+    }
+    return QStringLiteral("16:30");
+}
+
+static QJsonObject defaultChannelOverlaysJson() {
+    QJsonObject root;
+
+    QJsonObject bubble;
+    bubble.insert("enabled", false);
+    bubble.insert("mode", QStringLiteral("thought"));
+    bubble.insert("text", QStringLiteral("Wonder if there's hibiscus today..."));
+    bubble.insert("presets", QJsonArray{
+        QStringLiteral("Wonder if there's hibiscus today..."),
+        QStringLiteral("Just five more minutes of basking..."),
+        QStringLiteral("Is that fresh lettuce I hear?"),
+        QStringLiteral("Nap time is sacred."),
+        QStringLiteral("Plotting my next yard adventure...")
+    });
+    root.insert("bubble", bubble);
+
+    QJsonObject ticker;
+    ticker.insert("enabled", false);
+    ticker.insert("badge", QStringLiteral("PICKLE LIVE"));
+    ticker.insert("speed", QStringLiteral("normal"));
+    ticker.insert("items", QJsonArray{
+        QStringLiteral("Sulcata Tortoise · Hatched 2019 · Lives in Texas"),
+        QStringLiteral("Thermal cam tracks basking floor & shell temperature live"),
+        QStringLiteral("Camera switches automatically when Pickle roams outside"),
+        QStringLiteral("Say hi in chat! New viewers welcome")
+    });
+    root.insert("ticker", ticker);
+
+    QJsonObject bio;
+    bio.insert("enabled", false);
+    bio.insert("corner", QStringLiteral("bottom-right"));
+    bio.insert("cadenceMinutes", 10);
+    bio.insert("showSeconds", 20);
+    bio.insert("slides", QJsonArray{
+        QJsonObject{
+            {"kicker", QStringLiteral("MEET THE TORTOISE")},
+            {"title", QStringLiteral("Pickle the Sulcata")},
+            {"body", QStringLiteral("African Spurred Tortoise (Centrochelys sulcata). Lives in a heated & cooled smart house with a backyard roam.")}
+        },
+        QJsonObject{
+            {"kicker", QStringLiteral("THERMAL CAMERA")},
+            {"title", QStringLiteral("Reading the Heat Map")},
+            {"body", QStringLiteral("Warm oranges & yellows show basking zones (~85–95°F). Cooler purples show shaded rest spots.")}
+        },
+        QJsonObject{
+            {"kicker", QStringLiteral("SULCATA FACT")},
+            {"title", QStringLiteral("3rd Largest Tortoise")},
+            {"body", QStringLiteral("Sulcatas can live 70+ years and graze mostly on grasses, weeds, cactus pads, and hibiscus flowers.")}
+        }
+    });
+    root.insert("bio", bio);
+
+    QJsonObject activity;
+    activity.insert("enabled", false);
+    activity.insert("corner", QStringLiteral("bottom-left"));
+    activity.insert("maxItems", 4);
+    root.insert("activity", activity);
+
+    QJsonObject countdown;
+    countdown.insert("enabled", false);
+    countdown.insert("position", QStringLiteral("top-center"));
+    countdown.insert("icon", QStringLiteral("lettuce"));
+    countdown.insert("label", QStringLiteral("Next Feeding"));
+    countdown.insert("targetTime", QStringLiteral("16:30"));
+    root.insert("countdown", countdown);
+
+    QJsonObject watermark;
+    watermark.insert("enabled", false);
+    watermark.insert("corner", QStringLiteral("top-right"));
+    watermark.insert("title", QStringLiteral("PICKLE CAM"));
+    watermark.insert("subtitle", QStringLiteral("LIVE TORTOISE HABITAT"));
+    watermark.insert("showStatus", true);
+    root.insert("watermark", watermark);
+
+    return root;
+}
+
+static QJsonObject mergeSanitizeChannelOverlays(const QJsonObject &base, const QJsonObject &patch) {
+    QJsonObject out = base;
+
+    if (patch.contains("bubble") && patch.value("bubble").isObject()) {
+        QJsonObject cur = out.value("bubble").toObject();
+        const QJsonObject p = patch.value("bubble").toObject();
+        if (p.contains("enabled")) cur.insert("enabled", p.value("enabled").toBool());
+        if (p.contains("mode")) {
+            const QString m = p.value("mode").toString().trimmed().toLower();
+            cur.insert("mode", m == QStringLiteral("speech") ? QStringLiteral("speech") : QStringLiteral("thought"));
+        }
+        if (p.contains("text")) cur.insert("text", p.value("text").toString().trimmed().left(140));
+        if (p.contains("presets") && p.value("presets").isArray()) {
+            QJsonArray clean;
+            for (const QJsonValue &v : p.value("presets").toArray()) {
+                const QString s = v.toString().trimmed().left(140);
+                if (!s.isEmpty() && clean.size() < 12) clean.append(s);
+            }
+            if (!clean.isEmpty()) cur.insert("presets", clean);
+        }
+        out.insert("bubble", cur);
+    }
+
+    if (patch.contains("ticker") && patch.value("ticker").isObject()) {
+        QJsonObject cur = out.value("ticker").toObject();
+        const QJsonObject p = patch.value("ticker").toObject();
+        if (p.contains("enabled")) cur.insert("enabled", p.value("enabled").toBool());
+        if (p.contains("badge")) {
+            const QString b = p.value("badge").toString().trimmed().left(28);
+            cur.insert("badge", b.isEmpty() ? QStringLiteral("PICKLE LIVE") : b);
+        }
+        if (p.contains("speed")) {
+            const QString sp = p.value("speed").toString().trimmed().toLower();
+            cur.insert("speed", (sp == QStringLiteral("slow") || sp == QStringLiteral("fast")) ? sp : QStringLiteral("normal"));
+        }
+        if (p.contains("items") && p.value("items").isArray()) {
+            QJsonArray clean;
+            for (const QJsonValue &v : p.value("items").toArray()) {
+                const QString s = v.toString().trimmed().left(160);
+                if (!s.isEmpty() && clean.size() < 16) clean.append(s);
+            }
+            if (!clean.isEmpty()) cur.insert("items", clean);
+        }
+        out.insert("ticker", cur);
+    }
+
+    if (patch.contains("bio") && patch.value("bio").isObject()) {
+        QJsonObject cur = out.value("bio").toObject();
+        const QJsonObject p = patch.value("bio").toObject();
+        if (p.contains("enabled")) cur.insert("enabled", p.value("enabled").toBool());
+        if (p.contains("corner")) cur.insert("corner", sanitizeCorner4(p.value("corner").toString(), QStringLiteral("bottom-right")));
+        if (p.contains("cadenceMinutes")) cur.insert("cadenceMinutes", std::max(0, std::min(60, p.value("cadenceMinutes").toInt(10))));
+        if (p.contains("showSeconds")) cur.insert("showSeconds", std::max(5, std::min(120, p.value("showSeconds").toInt(20))));
+        if (p.contains("slides") && p.value("slides").isArray()) {
+            QJsonArray clean;
+            for (const QJsonValue &v : p.value("slides").toArray()) {
+                if (!v.isObject()) continue;
+                const QJsonObject so = v.toObject();
+                const QString title = so.value("title").toString().trimmed().left(60);
+                const QString body = so.value("body").toString().trimmed().left(220);
+                if (title.isEmpty() && body.isEmpty()) continue;
+                QJsonObject c;
+                c.insert("kicker", so.value("kicker").toString().trimmed().left(32));
+                c.insert("title", title);
+                c.insert("body", body);
+                clean.append(c);
+                if (clean.size() >= 8) break;
+            }
+            if (!clean.isEmpty()) cur.insert("slides", clean);
+        }
+        out.insert("bio", cur);
+    }
+
+    if (patch.contains("activity") && patch.value("activity").isObject()) {
+        QJsonObject cur = out.value("activity").toObject();
+        const QJsonObject p = patch.value("activity").toObject();
+        if (p.contains("enabled")) cur.insert("enabled", p.value("enabled").toBool());
+        if (p.contains("corner")) cur.insert("corner", sanitizeCorner4(p.value("corner").toString(), QStringLiteral("bottom-left")));
+        if (p.contains("maxItems")) cur.insert("maxItems", std::max(2, std::min(6, p.value("maxItems").toInt(4))));
+        out.insert("activity", cur);
+    }
+
+    if (patch.contains("countdown") && patch.value("countdown").isObject()) {
+        QJsonObject cur = out.value("countdown").toObject();
+        const QJsonObject p = patch.value("countdown").toObject();
+        if (p.contains("enabled")) cur.insert("enabled", p.value("enabled").toBool());
+        if (p.contains("position")) cur.insert("position", sanitizeCountdownPos(p.value("position").toString()));
+        if (p.contains("icon")) cur.insert("icon", sanitizeBnIcon(p.value("icon").toString()));
+        if (p.contains("label")) {
+            const QString lbl = p.value("label").toString().trimmed().left(40);
+            cur.insert("label", lbl.isEmpty() ? QStringLiteral("Next Event") : lbl);
+        }
+        if (p.contains("targetTime")) cur.insert("targetTime", sanitizeTargetTime(p.value("targetTime").toString()));
+        out.insert("countdown", cur);
+    }
+
+    if (patch.contains("watermark") && patch.value("watermark").isObject()) {
+        QJsonObject cur = out.value("watermark").toObject();
+        const QJsonObject p = patch.value("watermark").toObject();
+        if (p.contains("enabled")) cur.insert("enabled", p.value("enabled").toBool());
+        if (p.contains("corner")) cur.insert("corner", sanitizeCorner4(p.value("corner").toString(), QStringLiteral("top-right")));
+        if (p.contains("title")) {
+            const QString t = p.value("title").toString().trimmed().left(36);
+            cur.insert("title", t.isEmpty() ? QStringLiteral("PICKLE CAM") : t);
+        }
+        if (p.contains("subtitle")) cur.insert("subtitle", p.value("subtitle").toString().trimmed().left(48));
+        if (p.contains("showStatus")) cur.insert("showStatus", p.value("showStatus").toBool());
+        out.insert("watermark", cur);
+    }
+
+    return out;
+}
+
+void Web::loadChannelOverlays() {
+    m_channelOverlays = defaultChannelOverlaysJson();
+    QSettings qs;
+    const QByteArray raw = qs.value(QStringLiteral("channelOverlays/json")).toByteArray();
+    if (!raw.isEmpty()) {
+        const QJsonDocument doc = QJsonDocument::fromJson(raw);
+        if (doc.isObject()) {
+            m_channelOverlays = mergeSanitizeChannelOverlays(m_channelOverlays, doc.object());
+        }
+    }
+    applyChannelOverlaysToQml();
+}
+
+void Web::saveChannelOverlays() const {
+    QSettings qs;
+    qs.setValue(QStringLiteral("channelOverlays/json"),
+                QJsonDocument(m_channelOverlays).toJson(QJsonDocument::Compact));
+    qs.sync();
+}
+
+void Web::applyChannelOverlaysToQml() {
+    if (!m_window) {
+        return;
+    }
+    QMetaObject::invokeMethod(m_window, "applyChannelOverlays", Qt::DirectConnection,
+                              Q_ARG(QVariant, QVariant::fromValue(m_channelOverlays.toVariantMap())));
+}
+
+QJsonObject Web::buildChannelOverlaysJson() const {
+    return m_channelOverlays;
+}
+
 void Web::refreshStateCache() {
     if (!m_window || !m_running.load()) {
         return;
@@ -467,6 +723,7 @@ void Web::refreshStateCache() {
     root.insert("showEnvironmentalOverlay", m_appSettings ? m_appSettings->property("showEnvironmentalOverlay").toBool() : true);
     root.insert("avoidTortoiseOverlays", m_appSettings ? m_appSettings->property("avoidTortoiseOverlays").toBool() : false);
     root.insert("breakingNews", buildBreakingNewsJson());
+    root.insert("channelOverlays", buildChannelOverlaysJson());
 
     if (m_go2rtc) {
         {
@@ -517,6 +774,22 @@ void Web::refreshStateCache() {
         hud.insert("targetHigh", m_sensors->property("targetTempHigh").toDouble());
         hud.insert("uvOn", m_sensors->property("uvOn").toBool());
         hud.insert("fanOn", m_sensors->property("fanOn").toBool());
+        hud.insert("tortoiseInHouse", m_sensors->property("tortoiseInHouse").toBool());
+        hud.insert("tortoiseInYard", m_sensors->property("tortoiseInYard").toBool());
+        hud.insert("hasHouseBox", m_sensors->property("hasHouseBox").toBool());
+        hud.insert("houseBoxCx", m_sensors->property("houseBoxCx").toDouble());
+        hud.insert("houseBoxCy", m_sensors->property("houseBoxCy").toDouble());
+        hud.insert("houseBoxX1", m_sensors->property("houseBoxX1").toDouble());
+        hud.insert("houseBoxY1", m_sensors->property("houseBoxY1").toDouble());
+        hud.insert("houseBoxX2", m_sensors->property("houseBoxX2").toDouble());
+        hud.insert("houseBoxY2", m_sensors->property("houseBoxY2").toDouble());
+        hud.insert("houseBoxCamera", m_sensors->property("houseBoxCamera").toString());
+
+        QJsonArray actArr;
+        for (const QVariant &av : m_sensors->activityLog()) {
+            actArr.append(QJsonObject::fromVariantMap(av.toMap()));
+        }
+        root.insert("activityLog", actArr);
     }
     root.insert("hud", hud);
 
@@ -1677,6 +1950,39 @@ void Web::serve() {
         }
         if (!err.isEmpty()) {
             sendJson(res, QJsonObject{{"error", err}}, 400);
+            return;
+        }
+        sendJson(res, out);
+    });
+
+    m_server->Get("/api/channel-overlays", [this, sendJson](const httplib::Request &, httplib::Response &res) {
+        m_lastViewerMs.store(nowMs());
+        QJsonObject out;
+        if (!runOnUiThread([&]() { out = buildChannelOverlaysJson(); })) {
+            sendJson(res, QJsonObject{{"error", "UI thread timeout"}}, 503);
+            return;
+        }
+        sendJson(res, out);
+    });
+
+    m_server->Post("/api/channel-overlays", [this, sendJson](const httplib::Request &req, httplib::Response &res) {
+        m_lastViewerMs.store(nowMs());
+        const QJsonDocument doc = QJsonDocument::fromJson(QByteArray::fromStdString(req.body));
+        if (!doc.isObject()) {
+            sendJson(res, QJsonObject{{"error", "Invalid JSON"}}, 400);
+            return;
+        }
+        const QJsonObject patch = doc.object();
+        QJsonObject out;
+        if (!runOnUiThread([&]() {
+            m_channelOverlays = mergeSanitizeChannelOverlays(m_channelOverlays, patch);
+            saveChannelOverlays();
+            applyChannelOverlaysToQml();
+            refreshStateCache();
+            requestGrab();
+            out = buildChannelOverlaysJson();
+        })) {
+            sendJson(res, QJsonObject{{"error", "UI thread timeout"}}, 503);
             return;
         }
         sendJson(res, out);

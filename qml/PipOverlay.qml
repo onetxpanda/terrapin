@@ -9,6 +9,7 @@ Item {
     property string corner: "top-right" // top-left | top-center | top-right | mid-left | mid-right | bottom-left | bottom-center | bottom-right
     property int sizePercent: 24
     property string label: ""
+    property int bottomOffset: 0
 
     readonly property bool shouldShow: active && streamName.length > 0
     visible: shouldShow
@@ -59,7 +60,7 @@ Item {
     y: {
         if (corner === "top-left" || corner === "top-center" || corner === "top-right") return edgeMargin
         if (corner === "mid-left" || corner === "mid-right") return Math.round((parentH - height) * 0.5)
-        return Math.round(parentH - height - edgeMargin)
+        return Math.round(parentH - height - edgeMargin - bottomOffset)
     }
 
     Behavior on x { NumberAnimation { duration: 300; easing.type: Easing.OutCubic } }

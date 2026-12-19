@@ -67,6 +67,7 @@ private:
     QJsonObject buildSettingsJson() const;
     QJsonObject buildMaskJson(const QString &cameraKey) const;
     QJsonObject buildBreakingNewsJson() const;
+    QJsonObject buildChannelOverlaysJson() const;
     QJsonObject buildDiagnosticsJson(int maxLogLines = 80) const;
     void publishDiagnosticsToHa();
     void startDiagServer();
@@ -74,6 +75,9 @@ private:
     void saveBreakingNews() const;
     void applyBreakingNewsToQml();
     void checkBreakingNewsExpiry();
+    void loadChannelOverlays();
+    void saveChannelOverlays() const;
+    void applyChannelOverlaysToQml();
 
     QString renderHtmlPage(const QString &ingressPath, bool embed) const;
     QByteArray loadResourceBytes(const QString &qrcPath) const;
@@ -152,6 +156,8 @@ private:
     QList<BreakingNewsItem> m_bnHistory;
     int m_bnDurationMinutes = 0;
     int64_t m_bnExpiresAtEpochMs = 0;
+
+    QJsonObject m_channelOverlays;
 };
 
 #endif // WEB_H
