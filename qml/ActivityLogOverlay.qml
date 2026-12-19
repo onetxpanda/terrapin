@@ -21,9 +21,9 @@ Item {
         var list = items || []
         var cap = Math.max(1, Math.min(6, maxItems))
         if (isMid && customMidH > 0) {
-            var chromeH = showHeader ? 82 : 36
-            var availRowsH = Math.max(24, Math.round(customMidH) - chromeH)
-            var maxFit = Math.max(1, Math.floor((availRowsH + 10) / 30))
+            var chromeH = showHeader ? 86 : 36
+            var availRowsH = Math.max(28, Math.round(customMidH) - chromeH)
+            var maxFit = Math.max(1, Math.floor((availRowsH + 10) / 36))
             cap = Math.min(cap, maxFit)
         }
         if (list.length <= cap) return list
@@ -113,7 +113,7 @@ Item {
                     Layout.fillWidth: true
                     text: "TODAY'S ACTIVITY"
                     color: "#94A3B8"
-                    font.pixelSize: 15
+                    font.pixelSize: 18
                     font.weight: Font.Bold
                     font.letterSpacing: 1.2
                 }
@@ -131,9 +131,9 @@ Item {
                 spacing: 12
 
                 Rectangle {
-                    width: 9
-                    height: 9
-                    radius: 4.5
+                    width: 10
+                    height: 10
+                    radius: 5
                     color: actRoot.statusDotColor(actRoot.statusText)
                     Layout.alignment: Qt.AlignVCenter
                 }
@@ -142,7 +142,7 @@ Item {
                     Layout.fillWidth: true
                     text: actRoot.statusText.length > 0 ? actRoot.statusText : "Hanging out inside"
                     color: "#E2E8F0"
-                    font.pixelSize: 18
+                    font.pixelSize: 21
                     font.weight: Font.Medium
                     elide: Text.ElideRight
                     Layout.alignment: Qt.AlignVCenter
@@ -158,9 +158,9 @@ Item {
                     spacing: 12
 
                     Rectangle {
-                        width: 9
-                        height: 9
-                        radius: 4.5
+                        width: 10
+                        height: 10
+                        radius: 5
                         color: actRoot.dotColor(modelData.kind || "info")
                         Layout.alignment: Qt.AlignVCenter
                     }
@@ -168,9 +168,9 @@ Item {
                     Text {
                         text: String(modelData.time || "")
                         color: "#94A3B8"
-                        font.pixelSize: 16
+                        font.pixelSize: 19
                         font.weight: Font.Medium
-                        Layout.preferredWidth: 86
+                        Layout.preferredWidth: 102
                         Layout.alignment: Qt.AlignVCenter
                     }
 
@@ -178,7 +178,7 @@ Item {
                         Layout.fillWidth: true
                         text: String(modelData.text || "")
                         color: index === (actRoot.displayItems.length - 1) ? "#FFFFFF" : "#CBD5E1"
-                        font.pixelSize: 18
+                        font.pixelSize: 21
                         font.weight: index === (actRoot.displayItems.length - 1) ? Font.DemiBold : Font.Normal
                         elide: Text.ElideRight
                         Layout.alignment: Qt.AlignVCenter
