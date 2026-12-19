@@ -575,7 +575,7 @@ static QJsonObject mergeSanitizeChannelOverlays(const QJsonObject &base, const Q
                 c.insert("title", title);
                 c.insert("body", body);
                 clean.append(c);
-                if (clean.size() >= 8) break;
+                if (clean.size() >= 100) break;
             }
             if (!clean.isEmpty()) cur.insert("slides", clean);
         }

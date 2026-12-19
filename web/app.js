@@ -1666,7 +1666,7 @@
             <div class="insp-label-row">
               <span class="insp-label">Slides (${bioSlides.length})</span>
               <div class="w-slide-actions">
-                ${bioSlides.length < 8 ? '<button type="button" class="btn btn-ghost btn-small" id="btnWBioAddSlide">+ Slide</button>' : ''}
+                ${bioSlides.length < 100 ? '<button type="button" class="btn btn-ghost btn-small" id="btnWBioAddSlide">+ Slide</button>' : ''}
                 ${bioSlides.length > 1 ? '<button type="button" class="btn btn-ghost btn-small" id="btnWBioDelSlide">×</button>' : ''}
               </div>
             </div>
@@ -1873,7 +1873,7 @@
       const btnAdd = document.getElementById('btnWBioAddSlide');
       if (btnAdd) {
         btnAdd.onclick = () => {
-          w.bio.slides = bioSlides.concat([{ kicker: 'DID YOU KNOW?', title: 'New Fact', body: '' }]);
+          w.bio.slides = bioSlides.concat([{ kicker: 'SULCATA FACT', title: 'New Fact', body: '' }]);
           state.bioSlideEditIdx = w.bio.slides.length - 1;
           commitWidgetLive('bio');
           renderSceneInspector();

@@ -161,7 +161,7 @@ Item {
 
                 Text {
                     Layout.fillWidth: true
-                    text: String(bioRoot.currentSlide.kicker || "DID YOU KNOW?").toUpperCase()
+                    text: String(bioRoot.currentSlide.kicker || "SULCATA FACT").toUpperCase()
                     color: "#6EE7B7"
                     font.pixelSize: 15
                     font.weight: Font.Bold
@@ -170,10 +170,10 @@ Item {
                 }
 
                 Row {
-                    visible: bioRoot.validSlides.length > 1
+                    visible: bioRoot.validSlides.length > 1 && bioRoot.validSlides.length <= 10
                     spacing: 6
                     Repeater {
-                        model: bioRoot.validSlides.length
+                        model: bioRoot.validSlides.length <= 10 ? bioRoot.validSlides.length : 0
                         Rectangle {
                             required property int index
                             width: index === (bioRoot.slideIndex % Math.max(1, bioRoot.validSlides.length)) ? 16 : 6
@@ -183,6 +183,14 @@ Item {
                             Behavior on width { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
                         }
                     }
+                }
+
+                Text {
+                    visible: bioRoot.validSlides.length > 10
+                    text: ((bioRoot.slideIndex % Math.max(1, bioRoot.validSlides.length)) + 1) + " / " + bioRoot.validSlides.length
+                    color: "#94A3B8"
+                    font.pixelSize: 13
+                    font.weight: Font.DemiBold
                 }
             }
 
