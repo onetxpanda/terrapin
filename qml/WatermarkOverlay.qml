@@ -5,7 +5,7 @@ Item {
     id: wmRoot
 
     property bool active: false
-    property string corner: "top-right" // top-left | top-right | bottom-left | bottom-right
+    property string corner: "top-right" // top-left | top-right | mid-left | mid-right | bottom-left | bottom-right
     property string title: "PICKLE CAM"
     property string subtitle: "LIVE TORTOISE HABITAT"
     property bool showStatus: true
@@ -13,8 +13,9 @@ Item {
     property bool uvOn: false
     property string thermostatPreset: ""
     property int bottomOffset: 0
+    property real customMidY: -1
 
-    readonly property bool alignRight: corner === "top-right" || corner === "bottom-right"
+    readonly property bool alignRight: corner === "top-right" || corner === "mid-right" || corner === "bottom-right"
     readonly property string autoStatusLabel: {
         if (tortoiseInYard) return "OUTSIDE"
         var p = String(thermostatPreset || "").toLowerCase()
@@ -30,7 +31,7 @@ Item {
         return "#34D399"
     }
 
-    readonly property int edgeMargin: 36
+    readonly property int edgeMargin: 32
     readonly property real parentW: parent ? parent.width : 1920
     readonly property real parentH: parent ? parent.height : 1080
 
@@ -38,9 +39,13 @@ Item {
     height: col.implicitHeight + 8
 
     x: alignRight ? Math.round(parentW - width - edgeMargin) : edgeMargin
-    y: (corner === "top-left" || corner === "top-right")
-        ? edgeMargin
-        : Math.round(parentH - height - edgeMargin - bottomOffset)
+    y: {
+        if (corner === "top-left" || corner === "top-right") return edgeMargin
+        if (corner === "mid-left" || corner === "mid-right") {
+            return customMidY >= 0 ? Math.round(customMidY) : Math.round((parentH - bottomOffset - height) * 0.5)
+        }
+        return Math.round(parentH - height - edgeMargin - bottomOffset)
+    }
 
     visible: opacity > 0.01
     opacity: active ? 1.0 : 0.0

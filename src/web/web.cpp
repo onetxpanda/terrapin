@@ -400,6 +400,7 @@ QJsonObject Web::buildBreakingNewsJson() const {
 static QString sanitizeCorner4(const QString &c, const QString &fallback) {
     const QString v = c.trimmed().toLower();
     if (v == QStringLiteral("top-left") || v == QStringLiteral("top-right") ||
+        v == QStringLiteral("mid-left") || v == QStringLiteral("mid-right") ||
         v == QStringLiteral("bottom-left") || v == QStringLiteral("bottom-right")) {
         return v;
     }
@@ -409,6 +410,7 @@ static QString sanitizeCorner4(const QString &c, const QString &fallback) {
 static QString sanitizeCountdownPos(const QString &p) {
     const QString v = p.trimmed().toLower();
     if (v == QStringLiteral("top-center") || v == QStringLiteral("top-right") ||
+        v == QStringLiteral("mid-left") || v == QStringLiteral("mid-right") ||
         v == QStringLiteral("bottom-left") || v == QStringLiteral("bottom-center") ||
         v == QStringLiteral("bottom-right")) {
         return v;

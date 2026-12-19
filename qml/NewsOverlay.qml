@@ -14,6 +14,7 @@ Item {
     property string placement: "bottom-full" // top-full | top-left | top-center | top-right | mid-left | mid-right | bottom-left | bottom-center | bottom-right | bottom-full
     property bool hasTopRightPip: false
     property int bottomOffset: 0
+    property real customMidY: -1
 
     readonly property real sizeFactor: newsSize === "small" ? 0.80 : (newsSize === "large" ? 1.22 : 1.0)
     // Standardized card widths (1920x1080 logical canvas); Medium matches PlcCornerHud (545px).
@@ -94,7 +95,7 @@ Item {
             return edgeMargin
         }
         if (placement === "mid-left" || placement === "mid-right") {
-            return Math.round((parentH - height) * 0.5)
+            return customMidY >= 0 ? Math.round(customMidY) : Math.round((parentH - bottomOffset - height) * 0.5)
         }
         return Math.round(parentH - height - edgeMargin - bottomOffset)
     }

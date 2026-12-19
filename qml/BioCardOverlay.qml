@@ -5,11 +5,12 @@ Item {
     id: bioRoot
 
     property bool active: false
-    property string corner: "bottom-right" // top-left | top-right | bottom-left | bottom-right
+    property string corner: "bottom-right" // top-left | top-right | mid-left | mid-right | bottom-left | bottom-right
     property int cadenceMinutes: 10        // 0 = Always On (cycles every showSeconds)
     property int showSeconds: 20
     property var slides: []
     property int bottomOffset: 0
+    property real customMidY: -1
 
     property int slideIndex: 0
     property bool cycleShowing: true
@@ -93,12 +94,16 @@ Item {
     width: 440
     height: card.implicitHeight
 
-    x: (corner === "top-left" || corner === "bottom-left")
+    x: (corner === "top-left" || corner === "mid-left" || corner === "bottom-left")
         ? edgeMargin
         : Math.round(parentW - width - edgeMargin)
-    y: (corner === "top-left" || corner === "top-right")
-        ? edgeMargin
-        : Math.round(parentH - height - edgeMargin - bottomOffset)
+    y: {
+        if (corner === "top-left" || corner === "top-right") return edgeMargin
+        if (corner === "mid-left" || corner === "mid-right") {
+            return customMidY >= 0 ? Math.round(customMidY) : Math.round((parentH - bottomOffset - height) * 0.5)
+        }
+        return Math.round(parentH - height - edgeMargin - bottomOffset)
+    }
 
     visible: opacity > 0.01
     opacity: shouldShow ? 1.0 : 0.0

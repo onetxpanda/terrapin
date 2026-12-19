@@ -5,10 +5,11 @@ Item {
     id: actRoot
 
     property bool active: false
-    property string corner: "bottom-left" // top-left | top-right | bottom-left | bottom-right
+    property string corner: "bottom-left" // top-left | top-right | mid-left | mid-right | bottom-left | bottom-right
     property int maxItems: 4
     property var items: []
     property int bottomOffset: 0
+    property real customMidY: -1
 
     readonly property var displayItems: {
         var list = items || []
@@ -33,12 +34,16 @@ Item {
     width: 390
     height: card.implicitHeight
 
-    x: (corner === "top-left" || corner === "bottom-left")
+    x: (corner === "top-left" || corner === "mid-left" || corner === "bottom-left")
         ? edgeMargin
         : Math.round(parentW - width - edgeMargin)
-    y: (corner === "top-left" || corner === "top-right")
-        ? edgeMargin
-        : Math.round(parentH - height - edgeMargin - bottomOffset)
+    y: {
+        if (corner === "top-left" || corner === "top-right") return edgeMargin
+        if (corner === "mid-left" || corner === "mid-right") {
+            return customMidY >= 0 ? Math.round(customMidY) : Math.round((parentH - bottomOffset - height) * 0.5)
+        }
+        return Math.round(parentH - height - edgeMargin - bottomOffset)
+    }
 
     visible: opacity > 0.01
     opacity: active ? 1.0 : 0.0

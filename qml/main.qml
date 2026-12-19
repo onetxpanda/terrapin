@@ -119,6 +119,115 @@ ApplicationWindow {
         return Math.sqrt(dx * dx + dy * dy)
     }
 
+    function computeMidSideY(side, itemKey, overrideHeight) {
+        var ph = 1080
+        var edge = 32
+        var gap = 32
+        var botOff = (typeof tickerOverlay !== "undefined" && tickerOverlay && tickerOverlay.shouldShow) ? 52 : 0
+        var isLeft = (side === "left")
+        var topZone = isLeft ? "top-left" : "top-right"
+        var midZone = isLeft ? "mid-left" : "mid-right"
+        var botZone = isLeft ? "bottom-left" : "bottom-right"
+
+        var hasTop = false
+        var maxTopBottom = edge
+        var hasBottom = false
+        var minBottomTop = ph - botOff - edge
+        var midList = []
+
+        function considerTop(h) {
+            if (h > 0) {
+                hasTop = true
+                maxTopBottom = Math.max(maxTopBottom, edge + h)
+            }
+        }
+        function considerBottom(h) {
+            if (h > 0) {
+                hasBottom = true
+                minBottomTop = Math.min(minBottomTop, ph - botOff - edge - h)
+            }
+        }
+        function considerItem(key, isOn, zone, h) {
+            var effH = (key === itemKey && overrideHeight > 0) ? overrideHeight : h
+            if (effH <= 0) return
+            if (key === itemKey) {
+                midList.push({ key: key, h: effH })
+                return
+            }
+            if (!isOn) return
+            if (zone === topZone || zone === "top-full") {
+                considerTop(effH)
+            } else if (zone === botZone || zone === "bottom-full") {
+                considerBottom(effH)
+            } else if (zone === midZone) {
+                midList.push({ key: key, h: effH })
+            }
+        }
+
+        // Fixed top-left HUD & top-right warning pill
+        if (isLeft && settings.showEnvironmentalOverlay && typeof plcCornerHud !== "undefined" && plcCornerHud) {
+            considerTop(plcCornerHud.height)
+        }
+        if (!isLeft && typeof warningPill !== "undefined" && warningPill && warningPill.visible) {
+            considerTop(warningPill.height)
+        }
+
+        // All movable overlays in consistent vertical stack order
+        if (typeof pipOverlay !== "undefined" && pipOverlay) {
+            considerItem("pip", pipOverlay.shouldShow, pipOverlay.corner, pipOverlay.height)
+        }
+        if (typeof newsOverlay !== "undefined" && newsOverlay) {
+            considerItem("news", newsOverlay.active, newsOverlay.placement, newsOverlay.height)
+        }
+        if (typeof bioCardOverlay !== "undefined" && bioCardOverlay) {
+            considerItem("bio", bioCardOverlay.shouldShow, bioCardOverlay.corner, bioCardOverlay.height)
+        }
+        if (typeof activityLogOverlay !== "undefined" && activityLogOverlay) {
+            considerItem("activity", activityLogOverlay.active, activityLogOverlay.corner, activityLogOverlay.height)
+        }
+        if (typeof countdownOverlay !== "undefined" && countdownOverlay) {
+            considerItem("countdown", countdownOverlay.active, countdownOverlay.position, countdownOverlay.height)
+        }
+        if (typeof watermarkOverlay !== "undefined" && watermarkOverlay) {
+            considerItem("watermark", watermarkOverlay.active, watermarkOverlay.corner, watermarkOverlay.height)
+        }
+
+        var midTotalH = 0
+        for (var i = 0; i < midList.length; ++i) {
+            midTotalH += midList[i].h
+            if (i > 0) midTotalH += gap
+        }
+
+        var topBound = hasTop ? (maxTopBottom + gap) : edge
+        var botBound = hasBottom ? (minBottomTop - gap) : (ph - botOff - edge)
+        var startY = edge
+
+        if (hasTop && !hasBottom) {
+            startY = Math.min(topBound, Math.max(edge, botBound - midTotalH))
+        } else if (!hasTop && hasBottom) {
+            startY = Math.max(topBound, botBound - midTotalH)
+        } else if (hasTop && hasBottom) {
+            var avail = botBound - topBound
+            if (avail >= midTotalH) {
+                startY = topBound + (avail - midTotalH) * 0.5
+            } else {
+                var rawCenterY = maxTopBottom + ((minBottomTop - maxTopBottom) - midTotalH) * 0.5
+                startY = Math.max(edge, Math.min(ph - botOff - edge - midTotalH, rawCenterY))
+            }
+        } else {
+            startY = topBound + ((botBound - topBound) - midTotalH) * 0.5
+        }
+
+        var curY = Math.round(startY)
+        for (var j = 0; j < midList.length; ++j) {
+            if (midList[j].key === itemKey) {
+                return curY
+            }
+            curY += Math.round(midList[j].h) + gap
+        }
+        return Math.round(startY)
+    }
+
     function pipRectForZone(zone) {
         var pw = 1920
         var ph = 1080
@@ -130,8 +239,11 @@ ApplicationWindow {
         else if (zone === "top-center" || zone === "bottom-center") rx = Math.round((pw - w) * 0.5)
         var ry = edge
         var botOff = (typeof tickerOverlay !== "undefined" && tickerOverlay && tickerOverlay.shouldShow) ? 52 : 0
-        if (zone === "mid-left" || zone === "mid-right") ry = Math.round((ph - h) * 0.5)
-        else if (zone === "bottom-left" || zone === "bottom-center" || zone === "bottom-right") ry = ph - h - edge - botOff
+        if (zone === "mid-left" || zone === "mid-right") {
+            ry = computeMidSideY(zone === "mid-left" ? "left" : "right", "pip", h)
+        } else if (zone === "bottom-left" || zone === "bottom-center" || zone === "bottom-right") {
+            ry = ph - h - edge - botOff
+        }
         return { x: rx, y: ry, w: w, h: h }
     }
 
@@ -168,7 +280,7 @@ ApplicationWindow {
         if (zone === "top-full" || zone === "top-left" || zone === "top-center" || zone === "top-right") {
             ry = edge
         } else if (zone === "mid-left" || zone === "mid-right") {
-            ry = Math.round((ph - h) * 0.5)
+            ry = computeMidSideY(zone === "mid-left" ? "left" : "right", "news", h)
         }
         return { x: rx, y: ry, w: w, h: h }
     }
@@ -1072,6 +1184,9 @@ ApplicationWindow {
                 placement: window.avoidTortoiseOverlays ? window.resolvedNewsPlacement : window.activeBreakingNewsPosition
                 hasTopRightPip: pipOverlay.shouldShow && pipOverlay.corner === "top-right"
                 bottomOffset: tickerOverlay.shouldShow ? 52 : 0
+                customMidY: (placement === "mid-left" || placement === "mid-right")
+                    ? window.computeMidSideY(placement === "mid-left" ? "left" : "right", "news")
+                    : -1
             }
 
             PipOverlay {
@@ -1083,6 +1198,9 @@ ApplicationWindow {
                 sizePercent: (window.activePipConfig && window.activePipConfig.sizePercent) ? window.activePipConfig.sizePercent : 24
                 label: (window.activePipConfig && window.activePipConfig.label) ? window.activePipConfig.label : ""
                 bottomOffset: tickerOverlay.shouldShow ? 52 : 0
+                customMidY: (corner === "mid-left" || corner === "mid-right")
+                    ? window.computeMidSideY(corner === "mid-left" ? "left" : "right", "pip")
+                    : -1
             }
 
             BioCardOverlay {
@@ -1098,6 +1216,9 @@ ApplicationWindow {
                 slides: (window.channelOverlays && window.channelOverlays.bio && window.channelOverlays.bio.slides)
                     ? window.channelOverlays.bio.slides : []
                 bottomOffset: tickerOverlay.shouldShow ? 52 : 0
+                customMidY: (corner === "mid-left" || corner === "mid-right")
+                    ? window.computeMidSideY(corner === "mid-left" ? "left" : "right", "bio")
+                    : -1
             }
 
             ActivityLogOverlay {
@@ -1110,6 +1231,9 @@ ApplicationWindow {
                     ? Number(window.channelOverlays.activity.maxItems) : 4
                 items: sensors.activityLog
                 bottomOffset: tickerOverlay.shouldShow ? 52 : 0
+                customMidY: (corner === "mid-left" || corner === "mid-right")
+                    ? window.computeMidSideY(corner === "mid-left" ? "left" : "right", "activity")
+                    : -1
             }
 
             CountdownOverlay {
@@ -1125,6 +1249,9 @@ ApplicationWindow {
                 targetTime: (window.channelOverlays && window.channelOverlays.countdown && window.channelOverlays.countdown.targetTime)
                     ? String(window.channelOverlays.countdown.targetTime) : "16:30"
                 bottomOffset: tickerOverlay.shouldShow ? 52 : 0
+                customMidY: (position === "mid-left" || position === "mid-right")
+                    ? window.computeMidSideY(position === "mid-left" ? "left" : "right", "countdown")
+                    : -1
             }
 
             WatermarkOverlay {
@@ -1143,6 +1270,9 @@ ApplicationWindow {
                 uvOn: sensors.uvOn
                 thermostatPreset: sensors.thermostatPreset
                 bottomOffset: tickerOverlay.shouldShow ? 52 : 0
+                customMidY: (corner === "mid-left" || corner === "mid-right")
+                    ? window.computeMidSideY(corner === "mid-left" ? "left" : "right", "watermark")
+                    : -1
             }
 
             TickerOverlay {

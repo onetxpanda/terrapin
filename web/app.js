@@ -1466,15 +1466,19 @@
     const w = d.widgets || (d.widgets = defaultWidgetsDraft());
     const exp = state.expandedWidget || '';
 
-    const corners4 = [
+    const corners6 = [
       { id: 'top-left', lbl: 'TL' },
       { id: 'top-right', lbl: 'TR' },
+      { id: 'mid-left', lbl: 'ML' },
+      { id: 'mid-right', lbl: 'MR' },
       { id: 'bottom-left', lbl: 'BL' },
       { id: 'bottom-right', lbl: 'BR' },
     ];
     const cdPosList = [
       { id: 'top-center', lbl: 'Top-C' },
       { id: 'top-right', lbl: 'Top-R' },
+      { id: 'mid-left', lbl: 'Mid-L' },
+      { id: 'mid-right', lbl: 'Mid-R' },
       { id: 'bottom-left', lbl: 'Bot-L' },
       { id: 'bottom-center', lbl: 'Bot-C' },
       { id: 'bottom-right', lbl: 'Bot-R' },
@@ -1482,8 +1486,8 @@
     const iconIds = ['hibiscus', 'clover', 'lettuce', 'cactus', 'tortoise', 'strawberry', 'sun', 'bath', 'moon'];
 
     const renderCornerChips = (attr, cur) => `
-      <div class="chip-strip">
-        ${corners4.map(c => `<button type="button" class="chip-btn${cur === c.id ? ' active' : ''}" ${attr}="${c.id}">${c.lbl}</button>`).join('')}
+      <div class="zone-grid-2">
+        ${corners6.map(c => `<button type="button" class="zone-btn${cur === c.id ? ' active' : ''}" ${attr}="${c.id}" title="${esc(prettyZoneName(c.id))}">${c.lbl}</button>`).join('')}
       </div>
     `;
 

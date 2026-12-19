@@ -5,11 +5,12 @@ Item {
     id: cdRoot
 
     property bool active: false
-    property string position: "top-center" // top-center | top-right | bottom-left | bottom-center | bottom-right
+    property string position: "top-center" // top-center | top-right | mid-left | mid-right | bottom-left | bottom-center | bottom-right
     property string iconName: "lettuce"
     property string label: "Next Feeding"
     property string targetTime: "16:30"    // 24h "HH:MM"
     property int bottomOffset: 0
+    property real customMidY: -1
 
     property string countdownText: "--:--:--"
 
@@ -53,12 +54,15 @@ Item {
     height: pill.implicitHeight
 
     x: {
-        if (position === "bottom-left") return edgeMargin
-        if (position === "top-right" || position === "bottom-right") return Math.round(parentW - width - edgeMargin)
+        if (position === "mid-left" || position === "bottom-left") return edgeMargin
+        if (position === "top-right" || position === "mid-right" || position === "bottom-right") return Math.round(parentW - width - edgeMargin)
         return Math.round((parentW - width) * 0.5)
     }
     y: {
         if (position === "top-center" || position === "top-right") return edgeMargin
+        if (position === "mid-left" || position === "mid-right") {
+            return customMidY >= 0 ? Math.round(customMidY) : Math.round((parentH - bottomOffset - height) * 0.5)
+        }
         return Math.round(parentH - height - edgeMargin - bottomOffset)
     }
 

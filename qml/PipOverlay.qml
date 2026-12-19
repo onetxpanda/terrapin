@@ -10,6 +10,7 @@ Item {
     property int sizePercent: 24
     property string label: ""
     property int bottomOffset: 0
+    property real customMidY: -1
 
     readonly property bool shouldShow: active && streamName.length > 0
     visible: shouldShow
@@ -59,7 +60,9 @@ Item {
     }
     y: {
         if (corner === "top-left" || corner === "top-center" || corner === "top-right") return edgeMargin
-        if (corner === "mid-left" || corner === "mid-right") return Math.round((parentH - height) * 0.5)
+        if (corner === "mid-left" || corner === "mid-right") {
+            return customMidY >= 0 ? Math.round(customMidY) : Math.round((parentH - bottomOffset - height) * 0.5)
+        }
         return Math.round(parentH - height - edgeMargin - bottomOffset)
     }
 
