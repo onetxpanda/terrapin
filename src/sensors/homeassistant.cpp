@@ -435,6 +435,7 @@ void HomeAssistant::handleNewStateData(QString entity_id, QVariantMap state, boo
         QString cond = formatWeatherCondition(stateStr);
         if (!cond.isEmpty()) {
             sensorValue.weather_condition = cond;
+            sensorValue.weather_condition_raw = stateStr.trimmed().toLower();
         }
         bool ok = false;
         double t = attributes.value("temperature").toDouble(&ok);

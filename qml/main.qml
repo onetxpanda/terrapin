@@ -831,6 +831,8 @@ ApplicationWindow {
         property bool showTimeOverlay: true
         property bool showEnvironmentalOverlay: true
         property bool showHudHeader: true
+        property bool showYardTitleWeather: false
+        property bool showYardForecast: true
         property bool showTortoiseTag: true
         property bool showTortoiseBox: false
         property bool avoidTortoiseOverlays: false
@@ -1462,6 +1464,8 @@ ApplicationWindow {
                 isYard: window.activeCameraIsYard
                 showHeader: settings.showHudHeader
                 showClock: settings.showTimeOverlay
+                showYardTitleWeather: settings.showYardTitleWeather
+                showYardForecast: settings.showYardForecast
 
                 houseTemp: sensors.houseTemp
                 hasHouseTemp: sensors.hasHouseTemp
@@ -1485,6 +1489,7 @@ ApplicationWindow {
                 fanOn: sensors.fanOn
                 uvOn: sensors.uvOn
                 weather: sensors.weatherCondition
+                weatherRaw: sensors.weatherConditionRaw
                 forecast3hCondition: sensors.forecast3hCondition
                 forecast3hTemp: sensors.forecast3hTemp
                 hasForecast3hTemp: sensors.hasForecast3hTemp

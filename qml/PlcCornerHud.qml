@@ -7,6 +7,8 @@ Item {
     property bool isYard: false
     property bool showHeader: true
     property bool showClock: true
+    property bool showYardTitleWeather: false
+    property bool showYardForecast: true
 
     property real houseTemp: 0.0
     property bool hasHouseTemp: false
@@ -31,6 +33,7 @@ Item {
     property bool fanOn: false
     property bool uvOn: false
     property string weather: ""
+    property string weatherRaw: ""
 
     property string forecast3hCondition: ""
     property real forecast3hTemp: 0.0
@@ -151,7 +154,7 @@ Item {
                         textFormat: Text.RichText
                         text: {
                             if (hud.isYard) {
-                                var w = hud.weather.length > 0 ? (" · " + hud.weather) : ""
+                                var w = (hud.showYardTitleWeather && hud.weather.length > 0) ? (" · " + hud.weather) : ""
                                 return "<b style='color:#FFFFFF;'>YARD PEN</b>" + w
                             } else {
                                 var p = hud.preset.length > 0 ? (" · " + hud.preset) : ""
@@ -317,25 +320,26 @@ Item {
                         }
                     }
 
-                    // Yard mode: +3H and +6H weather forecast icon tiles
+                    // Yard mode: Option B — 3 compact tiles (NOW · +3H · +6H)
                     RowLayout {
-                        visible: hud.isYard && (hud.hasForecast3h || hud.hasForecast6h)
+                        visible: hud.isYard && hud.showYardForecast && (hud.weatherRaw.length > 0 || hud.hasForecast3h || hud.hasForecast6h)
                         Layout.alignment: Qt.AlignVCenter | Qt.AlignRight
-                        spacing: 10
+                        spacing: 8
 
                         Repeater {
                             model: [
-                                { label: "+3H", active: hud.hasForecast3h, cond: hud.forecast3hCondition, temp: hud.forecast3hTemp, hasTemp: hud.hasForecast3hTemp },
-                                { label: "+6H", active: hud.hasForecast6h, cond: hud.forecast6hCondition, temp: hud.forecast6hTemp, hasTemp: hud.hasForecast6hTemp }
+                                { label: "NOW", isNow: true,  active: hud.weatherRaw.length > 0, cond: hud.weatherRaw,          temp: hud.yardTemp,      hasTemp: hud.hasYardTemp },
+                                { label: "+3H", isNow: false, active: hud.hasForecast3h,         cond: hud.forecast3hCondition, temp: hud.forecast3hTemp, hasTemp: hud.hasForecast3hTemp },
+                                { label: "+6H", isNow: false, active: hud.hasForecast6h,         cond: hud.forecast6hCondition, temp: hud.forecast6hTemp, hasTemp: hud.hasForecast6hTemp }
                             ]
 
                             Rectangle {
                                 visible: modelData.active
-                                implicitWidth: 78
-                                implicitHeight: 102
+                                implicitWidth: 70
+                                implicitHeight: 100
                                 radius: 14
-                                color: "#2264748B"
-                                border.color: "#4494A3B8"
+                                color: modelData.isNow ? "#1F38BDF8" : "#2264748B"
+                                border.color: modelData.isNow ? "#5938BDF8" : "#4494A3B8"
                                 border.width: 2
 
                                 ColumnLayout {
@@ -349,7 +353,7 @@ Item {
                                     Text {
                                         Layout.alignment: Qt.AlignHCenter
                                         text: modelData.label
-                                        color: "#94A3B8"
+                                        color: modelData.isNow ? "#7DD3FC" : "#94A3B8"
                                         font.pixelSize: 13
                                         font.weight: Font.ExtraBold
                                         font.letterSpacing: 0.8

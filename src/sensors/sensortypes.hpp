@@ -86,6 +86,7 @@ public:
     std::optional<double> target_temp_low;
     std::optional<double> target_temp_high;
     std::optional<QString> weather_condition;
+    std::optional<QString> weather_condition_raw;
     std::optional<bool> thermal_position_valid;
     std::optional<double> thermal_x_pct;
     std::optional<double> thermal_y_pct;

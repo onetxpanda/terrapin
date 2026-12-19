@@ -819,6 +819,8 @@ void Web::refreshStateCache() {
         hud.insert("showEnvironmentalOverlay", m_appSettings->property("showEnvironmentalOverlay").toBool());
         hud.insert("showHudHeader", m_appSettings->property("showHudHeader").toBool());
         hud.insert("showTimeOverlay", m_appSettings->property("showTimeOverlay").toBool());
+        hud.insert("showYardTitleWeather", m_appSettings->property("showYardTitleWeather").toBool());
+        hud.insert("showYardForecast", m_appSettings->property("showYardForecast").toBool());
         hud.insert("showTortoiseTag", m_appSettings->property("showTortoiseTag").toBool());
         hud.insert("showTortoiseBox", m_appSettings->property("showTortoiseBox").toBool());
         hud.insert("avoidTortoiseOverlays", m_appSettings->property("avoidTortoiseOverlays").toBool());
@@ -1399,6 +1401,8 @@ QJsonObject Web::buildSettingsJson() const {
         overlays.insert("showTimeOverlay", m_appSettings->property("showTimeOverlay").toBool());
         overlays.insert("showEnvironmentalOverlay", m_appSettings->property("showEnvironmentalOverlay").toBool());
         overlays.insert("showHudHeader", m_appSettings->property("showHudHeader").toBool());
+        overlays.insert("showYardTitleWeather", m_appSettings->property("showYardTitleWeather").toBool());
+        overlays.insert("showYardForecast", m_appSettings->property("showYardForecast").toBool());
         overlays.insert("showTortoiseTag", m_appSettings->property("showTortoiseTag").toBool());
         overlays.insert("showTortoiseBox", m_appSettings->property("showTortoiseBox").toBool());
         overlays.insert("avoidTortoiseOverlays", m_appSettings->property("avoidTortoiseOverlays").toBool());
@@ -1793,6 +1797,8 @@ void Web::serve() {
                 if (ov.contains("showTimeOverlay")) m_appSettings->setProperty("showTimeOverlay", ov.value("showTimeOverlay").toBool());
                 if (ov.contains("showEnvironmentalOverlay")) m_appSettings->setProperty("showEnvironmentalOverlay", ov.value("showEnvironmentalOverlay").toBool());
                 if (ov.contains("showHudHeader")) m_appSettings->setProperty("showHudHeader", ov.value("showHudHeader").toBool());
+                if (ov.contains("showYardTitleWeather")) m_appSettings->setProperty("showYardTitleWeather", ov.value("showYardTitleWeather").toBool());
+                if (ov.contains("showYardForecast")) m_appSettings->setProperty("showYardForecast", ov.value("showYardForecast").toBool());
                 if (ov.contains("showTortoiseTag")) m_appSettings->setProperty("showTortoiseTag", ov.value("showTortoiseTag").toBool());
                 if (ov.contains("showTortoiseBox")) m_appSettings->setProperty("showTortoiseBox", ov.value("showTortoiseBox").toBool());
                 if (ov.contains("avoidTortoiseOverlays")) m_appSettings->setProperty("avoidTortoiseOverlays", ov.value("avoidTortoiseOverlays").toBool());

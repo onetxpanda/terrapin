@@ -124,6 +124,7 @@ public:
     Q_PROPERTY(bool uvOn MEMBER m_uv_on NOTIFY hudTelemetryChanged)
     Q_PROPERTY(bool fanOn MEMBER m_fan_on NOTIFY hudTelemetryChanged)
     Q_PROPERTY(QString weatherCondition MEMBER m_weather_condition NOTIFY hudTelemetryChanged)
+    Q_PROPERTY(QString weatherConditionRaw MEMBER m_weather_condition_raw NOTIFY hudTelemetryChanged)
     Q_PROPERTY(QString forecast3hCondition MEMBER m_forecast_3h_cond NOTIFY hudTelemetryChanged)
     Q_PROPERTY(double forecast3hTemp MEMBER m_forecast_3h_temp NOTIFY hudTelemetryChanged)
     Q_PROPERTY(bool hasForecast3hTemp MEMBER m_has_forecast_3h_temp NOTIFY hudTelemetryChanged)
@@ -327,6 +328,7 @@ private:
     bool m_fan_on = false;
     bool m_fan_explicit = false;
     QString m_weather_condition;
+    QString m_weather_condition_raw;
     QString m_forecast_3h_cond;
     double m_forecast_3h_temp = 0.0;
     bool m_has_forecast_3h_temp = false;

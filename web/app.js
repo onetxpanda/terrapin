@@ -724,6 +724,8 @@
       showEnvironmentalOverlay: hud.showEnvironmentalOverlay !== undefined ? !!hud.showEnvironmentalOverlay : (state.live?.showEnvironmentalOverlay !== false),
       showHudHeader: hud.showHudHeader !== undefined ? !!hud.showHudHeader : true,
       showTimeOverlay: hud.showTimeOverlay !== undefined ? !!hud.showTimeOverlay : true,
+      showYardTitleWeather: hud.showYardTitleWeather !== undefined ? !!hud.showYardTitleWeather : false,
+      showYardForecast: hud.showYardForecast !== undefined ? !!hud.showYardForecast : true,
       showTortoiseTag: hud.showTortoiseTag !== undefined ? !!hud.showTortoiseTag : true,
       showTortoiseBox: !!hud.showTortoiseBox,
       avoidTortoiseOverlays: hud.avoidTortoiseOverlays !== undefined ? !!hud.avoidTortoiseOverlays : !!state.live?.avoidTortoiseOverlays,
@@ -1507,6 +1509,8 @@
       { key: 'showEnvironmentalOverlay', title: 'Habitat HUD', sub: 'Top-Left climate & thermostat card' },
       { key: 'showHudHeader', title: 'HUD Title Row', sub: 'Location label, mode & clock at top of HUD' },
       { key: 'showTimeOverlay', title: 'Clock', sub: 'Current time inside the HUD' },
+      { key: 'showYardTitleWeather', title: 'Yard Title Weather', sub: 'Show condition text next to YARD PEN in title bar' },
+      { key: 'showYardForecast', title: 'Yard Weather Icons', sub: 'NOW, +3H & +6H weather forecast icons in Yard HUD' },
       { key: 'showTortoiseTag', title: 'Tortoise Temp Tag', sub: 'Shell temperature callout on Pickle' },
       { key: 'showTortoiseBox', title: 'Tortoise Bounding Box', sub: 'Subtle corner brackets around Pickle' },
       { key: 'avoidTortoiseOverlays', title: 'Auto-Move Overlays', sub: 'Temporarily shift PiP, banners & widgets to an empty corner away from Pickle, then return' },
@@ -2937,6 +2941,24 @@
             <div class="tile-sub">Location, mode &amp; clock header</div>
           </div>
           <span class="pill-badge${ov.showHudHeader !== false ? ' on' : ''}">${ov.showHudHeader !== false ? 'ON' : 'OFF'}</span>
+        </button>
+
+        <button type="button" class="toggle-tile${ov.showYardTitleWeather ? ' on' : ''}" data-ov="showYardTitleWeather">
+          <div class="tile-icon">${ICONS.thermometer}</div>
+          <div class="tile-body">
+            <div class="tile-title">Yard Title Weather</div>
+            <div class="tile-sub">Condition text in Yard HUD title bar</div>
+          </div>
+          <span class="pill-badge${ov.showYardTitleWeather ? ' on' : ''}">${ov.showYardTitleWeather ? 'ON' : 'OFF'}</span>
+        </button>
+
+        <button type="button" class="toggle-tile${ov.showYardForecast !== false ? ' on' : ''}" data-ov="showYardForecast">
+          <div class="tile-icon">${ICONS.activity}</div>
+          <div class="tile-body">
+            <div class="tile-title">Yard Weather Icons</div>
+            <div class="tile-sub">NOW, +3H &amp; +6H forecast tiles in Yard HUD</div>
+          </div>
+          <span class="pill-badge${ov.showYardForecast !== false ? ' on' : ''}">${ov.showYardForecast !== false ? 'ON' : 'OFF'}</span>
         </button>
 
         <button type="button" class="toggle-tile${ov.showTortoiseTag ? ' on' : ''}" data-ov="showTortoiseTag">

@@ -435,6 +435,10 @@ void Sensors::process(SensorValue sensorValue) {
                 m_weather_condition = sensorValue.weather_condition.value();
                 hudChanged = true;
             }
+            if (sensorValue.weather_condition_raw.has_value()) {
+                m_weather_condition_raw = sensorValue.weather_condition_raw.value();
+                hudChanged = true;
+            }
             if (!m_has_yard_temp && sensorValue.temperature.has_value()) {
                 m_yard_temp = sensorValue.temperature.value();
                 m_has_yard_temp = true;
