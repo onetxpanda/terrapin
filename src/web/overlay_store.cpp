@@ -418,10 +418,6 @@ void OverlayStore::loadLegacyFromQSettings(QObject *appSettings) {
     m_bnStyle = sanitizeBnStyle(qs.value(QStringLiteral("breakingNews/style"), QStringLiteral("breaking")).toString());
     m_bnIcon = sanitizeBnIcon(qs.value(QStringLiteral("breakingNews/icon"), QStringLiteral("hibiscus")).toString());
     m_bnSize = sanitizeBnSize(qs.value(QStringLiteral("breakingNews/size"), QStringLiteral("normal")).toString());
-    if (appSettings && !qs.contains(QStringLiteral("avoidTortoiseOverlays")) &&
-        qs.value(QStringLiteral("breakingNews/avoidTortoise"), false).toBool()) {
-        appSettings->setProperty("avoidTortoiseOverlays", true);
-    }
     m_bnKicker = qs.value(QStringLiteral("breakingNews/kicker"), QStringLiteral("BREAKING NEWS")).toString().trimmed();
     m_bnHeadline = qs.value(QStringLiteral("breakingNews/headline"), QString()).toString().trimmed();
     m_bnSubline = qs.value(QStringLiteral("breakingNews/subline"), QString()).toString().trimmed();
@@ -497,6 +493,20 @@ void OverlayStore::load(QObject *appSettings) {
         loadLegacyFromQSettings(appSettings);
         needsSave = true;
         qInfo(overlayStoreLog) << "Migrating overlay config from QSettings to" << path;
+    }
+
+    // One-time durable migration of legacy breakingNews/avoidTortoise -> avoidTortoiseOverlays.
+    // Runs even if overlays.json already exists (recovers installs where QML Settings never flushed).
+    if (appSettings) {
+        QSettings qs;
+        if (!qs.contains(QStringLiteral("avoidTortoiseOverlays")) &&
+            qs.value(QStringLiteral("breakingNews/avoidTortoise"), false).toBool()) {
+            qs.setValue(QStringLiteral("avoidTortoiseOverlays"), true);
+            qs.sync();
+            appSettings->setProperty("avoidTortoiseOverlays", true);
+            QMetaObject::invokeMethod(appSettings, "sync");
+            qInfo(overlayStoreLog) << "Migrated legacy breakingNews/avoidTortoise -> avoidTortoiseOverlays=true";
+        }
     }
 
     const int64_t nowEpoch = QDateTime::currentMSecsSinceEpoch();

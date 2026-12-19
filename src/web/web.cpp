@@ -909,8 +909,17 @@ void Web::serve() {
             if (m_appSettings && obj.contains("setLocalCameraEnabled") && obj.value("setLocalCameraEnabled").isObject()) {
                 const QJsonObject s = obj.value("setLocalCameraEnabled").toObject();
                 const int idx = s.value("index").toInt(-1);
-                if (idx == 0) m_appSettings->setProperty("localCamera0Enabled", s.value("enabled").toBool());
-                else if (idx == 1) m_appSettings->setProperty("localCamera1Enabled", s.value("enabled").toBool());
+                const bool en = s.value("enabled").toBool();
+                QSettings qs;
+                if (idx == 0) {
+                    m_appSettings->setProperty("localCamera0Enabled", en);
+                    qs.setValue(QStringLiteral("localCamera0Enabled"), en);
+                } else if (idx == 1) {
+                    m_appSettings->setProperty("localCamera1Enabled", en);
+                    qs.setValue(QStringLiteral("localCamera1Enabled"), en);
+                }
+                qs.sync();
+                QMetaObject::invokeMethod(m_appSettings, "sync");
             }
             refreshStateCache();
             out = buildCamerasConfigJson();
@@ -1061,31 +1070,42 @@ void Web::serve() {
         const QJsonObject obj = doc.object();
         QJsonObject out;
         if (!runOnUiThread([&]() {
+            bool appSettingsDirty = false;
+            QSettings appQs;
+            auto setAppProp = [&](const char *key, const QVariant &val) {
+                m_appSettings->setProperty(key, val);
+                appQs.setValue(QLatin1String(key), val);
+                appSettingsDirty = true;
+            };
             if (m_appSettings && obj.contains("overlays") && obj.value("overlays").isObject()) {
                 const QJsonObject ov = obj.value("overlays").toObject();
-                if (ov.contains("showTimeOverlay")) m_appSettings->setProperty("showTimeOverlay", ov.value("showTimeOverlay").toBool());
-                if (ov.contains("showEnvironmentalOverlay")) m_appSettings->setProperty("showEnvironmentalOverlay", ov.value("showEnvironmentalOverlay").toBool());
-                if (ov.contains("showHudHeader")) m_appSettings->setProperty("showHudHeader", ov.value("showHudHeader").toBool());
-                if (ov.contains("showYardTitleWeather")) m_appSettings->setProperty("showYardTitleWeather", ov.value("showYardTitleWeather").toBool());
-                if (ov.contains("showYardForecast")) m_appSettings->setProperty("showYardForecast", ov.value("showYardForecast").toBool());
-                if (ov.contains("showTortoiseTag")) m_appSettings->setProperty("showTortoiseTag", ov.value("showTortoiseTag").toBool());
-                if (ov.contains("showTortoiseBox")) m_appSettings->setProperty("showTortoiseBox", ov.value("showTortoiseBox").toBool());
-                if (ov.contains("avoidTortoiseOverlays")) m_appSettings->setProperty("avoidTortoiseOverlays", ov.value("avoidTortoiseOverlays").toBool());
-                if (ov.contains("showStatsOverlay")) m_appSettings->setProperty("showStatsOverlay", ov.value("showStatsOverlay").toBool());
+                if (ov.contains("showTimeOverlay")) setAppProp("showTimeOverlay", ov.value("showTimeOverlay").toBool());
+                if (ov.contains("showEnvironmentalOverlay")) setAppProp("showEnvironmentalOverlay", ov.value("showEnvironmentalOverlay").toBool());
+                if (ov.contains("showHudHeader")) setAppProp("showHudHeader", ov.value("showHudHeader").toBool());
+                if (ov.contains("showYardTitleWeather")) setAppProp("showYardTitleWeather", ov.value("showYardTitleWeather").toBool());
+                if (ov.contains("showYardForecast")) setAppProp("showYardForecast", ov.value("showYardForecast").toBool());
+                if (ov.contains("showTortoiseTag")) setAppProp("showTortoiseTag", ov.value("showTortoiseTag").toBool());
+                if (ov.contains("showTortoiseBox")) setAppProp("showTortoiseBox", ov.value("showTortoiseBox").toBool());
+                if (ov.contains("avoidTortoiseOverlays")) setAppProp("avoidTortoiseOverlays", ov.value("avoidTortoiseOverlays").toBool());
+                if (ov.contains("showStatsOverlay")) setAppProp("showStatsOverlay", ov.value("showStatsOverlay").toBool());
             }
             if (m_appSettings && obj.contains("alerts") && obj.value("alerts").isObject()) {
                 const QJsonObject al = obj.value("alerts").toObject();
-                if (al.contains("notificationsEnabled")) m_appSettings->setProperty("notificationsEnabled", al.value("notificationsEnabled").toBool());
-                if (al.contains("buzzerEnabled")) m_appSettings->setProperty("buzzerEnabled", al.value("buzzerEnabled").toBool());
+                if (al.contains("notificationsEnabled")) setAppProp("notificationsEnabled", al.value("notificationsEnabled").toBool());
+                if (al.contains("buzzerEnabled")) setAppProp("buzzerEnabled", al.value("buzzerEnabled").toBool());
                 static const char *kIntAlertKeys[] = {
                     "temperatureMin", "temperatureMax", "humidityMin", "humidityMax",
                     "heaterPowerMin", "heaterPowerMax", "lightPowerMin", "lightPowerMax"
                 };
                 for (const char *k : kIntAlertKeys) {
                     if (al.contains(QLatin1String(k))) {
-                        m_appSettings->setProperty(k, al.value(QLatin1String(k)).toInt());
+                        setAppProp(k, al.value(QLatin1String(k)).toInt());
                     }
                 }
+            }
+            if (appSettingsDirty) {
+                appQs.sync();
+                QMetaObject::invokeMethod(m_appSettings, "sync");
             }
             if (m_reTerminal && obj.contains("display") && obj.value("display").isObject()) {
                 const QJsonObject d = obj.value("display").toObject();
