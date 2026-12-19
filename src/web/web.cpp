@@ -798,13 +798,13 @@ void Web::refreshStateCache() {
     m_cachedStateJson = std::move(json);
 }
 
-void Web::requestGrab() {
+void Web::requestGrab(bool force) {
     if (!m_running.load() || !m_rootItem || !m_window || !m_window->isExposed()) {
         return;
     }
 
     int64_t now = nowMs();
-    if (now - m_lastGrabMs.load() < 750) {
+    if (!force && (now - m_lastGrabMs.load() < 750)) {
         return;
     }
 
@@ -826,6 +826,17 @@ void Web::requestGrab() {
         }
         m_grabInFlight.store(false);
     }, Qt::SingleShotConnection);
+}
+
+void Web::scheduleLiveGrab() {
+    requestGrab(true);
+    if (m_window && m_running.load()) {
+        QTimer::singleShot(360, m_window, [this]() {
+            if (m_running.load()) {
+                requestGrab(true);
+            }
+        });
+    }
 }
 
 void Web::enqueueImage(const QImage &image) {
@@ -1685,7 +1696,7 @@ void Web::serve() {
                 out.insert("cameraKey", camKey);
             }
             refreshStateCache();
-            requestGrab();
+            scheduleLiveGrab();
         })) {
             sendJson(res, QJsonObject{{"error", "UI thread timeout"}}, 503);
             return;
@@ -1790,7 +1801,7 @@ void Web::serve() {
                 }
             }
             refreshStateCache();
-            requestGrab();
+            scheduleLiveGrab();
             out = buildSettingsJson();
         })) {
             sendJson(res, QJsonObject{{"error", "UI thread timeout"}}, 503);
@@ -1942,7 +1953,7 @@ void Web::serve() {
                 applyBreakingNewsToQml();
             }
             refreshStateCache();
-            requestGrab();
+            scheduleLiveGrab();
             out = buildBreakingNewsJson();
         })) {
             sendJson(res, QJsonObject{{"error", "UI thread timeout"}}, 503);
@@ -1979,7 +1990,7 @@ void Web::serve() {
             saveChannelOverlays();
             applyChannelOverlaysToQml();
             refreshStateCache();
-            requestGrab();
+            scheduleLiveGrab();
             out = buildChannelOverlaysJson();
         })) {
             sendJson(res, QJsonObject{{"error", "UI thread timeout"}}, 503);

@@ -53,7 +53,8 @@ private:
     Q_DISABLE_COPY(Web)
 
     void startCaptureLoop();
-    void requestGrab();
+    void requestGrab(bool force = false);
+    void scheduleLiveGrab();
     void encodeLoop();
     void enqueueImage(const QImage &image);
     void dispatchPointer(const QString &action, double nx, double ny);

@@ -114,12 +114,6 @@
     lastScreenAt: 0,
     lastScreenUrl: null,
     screenFetching: false,
-    rawFrameUrl: null,
-    rawFrameSrc: '',
-    rawFrameFetching: false,
-    rawPipUrl: null,
-    rawPipSrc: '',
-    rawPipFetching: false,
 
     authFlow: null,
     authPollTimer: null,
@@ -127,14 +121,13 @@
     showStreamKey: false,
 
     maskModal: null,         // { cameraKey, title, enabled, inverted, zones: [], selectedIdx: -1 }
-    sceneMode: 'live',       // 'live' | 'edit'
     sceneTool: 'banner',     // 'banner' | 'pip' | 'widgets' | 'hud'
     expandedWidget: 'bubble',
     bioSlideEditIdx: 0,
     sceneDraftCam: '',
     sceneDraft: null,        // { pip, banner, hud, widgets }
-    sceneDirty: false,
-    sceneApplying: false,
+    liveSaving: 0,
+    liveSaveTimers: {},
     bnStyleMenuOpen: false,
     lastLiveDraftSig: '',
     toast: null,
@@ -366,24 +359,13 @@
           <div class="studio-topbar-right">
             <button type="button" class="btn btn-ghost btn-small" id="btnActiveMask" title="Edit privacy mask for active camera">${ICONS.mask} Mask</button>
             <button type="button" class="btn btn-ghost btn-small" id="btnManageCameras" title="Manage go2rtc camera sources">+ Sources</button>
-            <div class="mode-seg" role="tablist" aria-label="Stage view mode">
-              <button type="button" class="mode-seg-btn${state.sceneMode === 'live' ? ' active' : ''}" id="btnModeLive">
-                <span class="mode-dot live"></span>Live
-              </button>
-              <button type="button" class="mode-seg-btn${state.sceneMode === 'edit' ? ' active' : ''}" id="btnModeEdit">
-                Edit Scene
-              </button>
-            </div>
           </div>
         </div>
 
         <div class="studio-grid">
           <div class="studio-stage-col">
-            <div class="snapshot-outer studio-stage${state.sceneMode === 'edit' ? ' editing' : ''}" id="previewStage">
+            <div class="snapshot-outer studio-stage" id="previewStage">
               <img id="previewImg" alt="" style="display:${state.screenLoaded ? 'block' : 'none'};" ${state.lastScreenUrl ? `src="${state.lastScreenUrl}"` : ''}>
-              <div class="scene-edit-layer" id="sceneEditLayer" style="display:${state.sceneMode === 'edit' ? 'block' : 'none'};">
-                <div class="scene-canvas-1080" id="sceneCanvas1080"></div>
-              </div>
               <div id="previewWaiting" class="snapshot-loading waiting" style="display:${state.screenLoaded ? 'none' : 'flex'};">
                 <div class="snapshot-spinner"></div>
                 <span id="previewWaitingText">Waiting for video…</span>
@@ -394,10 +376,6 @@
 
             <div class="studio-apply-bar" id="studioApplyBar">
               <div class="studio-apply-status" id="studioApplyStatus"></div>
-              <div class="studio-apply-actions">
-                <button type="button" class="btn btn-ghost btn-small" id="btnSceneDiscard" style="display:none;">Discard</button>
-                <button type="button" class="btn btn-primary btn-small" id="btnSceneApply" style="display:none;">Apply Live</button>
-              </div>
             </div>
           </div>
 
@@ -431,27 +409,15 @@
         if (cam) openMaskModal(cam.name, cam.title || cam.name, cam.index);
       };
     }
-    const btnLive = document.getElementById('btnModeLive');
-    const btnEdit = document.getElementById('btnModeEdit');
-    if (btnLive) btnLive.onclick = () => setSceneMode('live');
-    if (btnEdit) btnEdit.onclick = () => setSceneMode('edit');
-
-    const btnDiscard = document.getElementById('btnSceneDiscard');
-    const btnApply = document.getElementById('btnSceneApply');
-    if (btnDiscard) btnDiscard.onclick = discardSceneDraft;
-    if (btnApply) btnApply.onclick = applySceneLive;
 
     document.querySelectorAll('[data-scene-tool]').forEach(btn => {
-      btn.onclick = () => selectSceneTool(btn.dataset.sceneTool, false);
+      btn.onclick = () => selectSceneTool(btn.dataset.sceneTool);
     });
 
     updateCameraListDom();
     renderSceneInspector();
-    renderSceneStage();
+    updateLiveStatusBar();
     updatePreviewOverlayDom();
-    if (state.sceneMode === 'edit') {
-      fetchRawFrames();
-    }
   }
 
   const BN_DEFAULT_KICKERS = {
@@ -769,12 +735,13 @@
       state.sceneDraftCam = camKey;
       state.sceneDraft = buildSceneDraftFromLive(cam);
       state.lastLiveDraftSig = JSON.stringify(state.sceneDraft);
-      state.sceneDirty = false;
       state.bnStyleMenuOpen = false;
-      state.rawFrameSrc = '';
-      state.rawPipSrc = '';
     }
     return state.sceneDraft;
+  }
+
+  function hasPendingLiveSave() {
+    return state.liveSaving > 0 || Object.keys(state.liveSaveTimers || {}).length > 0;
   }
 
   function syncSceneFromLive() {
@@ -784,28 +751,28 @@
     if (!state.sceneDraft || state.sceneDraftCam !== camKey) {
       ensureSceneDraft(true);
       renderSceneInspector();
-      renderSceneStage();
-      if (state.sceneMode === 'edit') fetchRawFrames();
+      updateLiveStatusBar();
       return;
     }
-    if (!state.sceneDirty) {
-      const nextDraft = buildSceneDraftFromLive(cam);
-      const sig = JSON.stringify(nextDraft);
-      const changed = sig !== state.lastLiveDraftSig;
-      state.sceneDraft = nextDraft;
-      state.lastLiveDraftSig = sig;
-      const ae = document.activeElement;
-      const typingInInspector = ae && ae.closest && ae.closest('#sceneInspector') &&
-        (ae.tagName === 'INPUT' || ae.tagName === 'SELECT' || ae.tagName === 'TEXTAREA');
-      if (changed && !typingInInspector && !state.bnStyleMenuOpen) {
-        renderSceneInspector();
-      } else {
-        updateInspectorDots();
-      }
-      renderSceneStage();
-    } else {
-      renderSceneStage();
+    if (hasPendingLiveSave()) {
+      updateInspectorDots();
+      updateLiveStatusBar();
+      return;
     }
+    const nextDraft = buildSceneDraftFromLive(cam);
+    const sig = JSON.stringify(nextDraft);
+    const changed = sig !== state.lastLiveDraftSig;
+    state.sceneDraft = nextDraft;
+    state.lastLiveDraftSig = sig;
+    const ae = document.activeElement;
+    const typingInInspector = ae && ae.closest && ae.closest('#sceneInspector') &&
+      (ae.tagName === 'INPUT' || ae.tagName === 'SELECT' || ae.tagName === 'TEXTAREA');
+    if (changed && !typingInInspector && !state.bnStyleMenuOpen) {
+      renderSceneInspector();
+    } else {
+      updateInspectorDots();
+    }
+    updateLiveStatusBar();
   }
 
   function getDraftOccupiedZones(exclude) {
@@ -830,48 +797,12 @@
     return occ;
   }
 
-  function setSceneMode(mode) {
-    if (EMBED) return;
-    state.sceneMode = (mode === 'edit') ? 'edit' : 'live';
-    const btnLive = document.getElementById('btnModeLive');
-    const btnEdit = document.getElementById('btnModeEdit');
-    const stageEl = document.getElementById('previewStage');
-    const editLayer = document.getElementById('sceneEditLayer');
-    if (btnLive) btnLive.classList.toggle('active', state.sceneMode === 'live');
-    if (btnEdit) btnEdit.classList.toggle('active', state.sceneMode === 'edit');
-    if (stageEl) stageEl.classList.toggle('editing', state.sceneMode === 'edit');
-    if (editLayer) editLayer.style.display = state.sceneMode === 'edit' ? 'block' : 'none';
-    updateStageBackgroundImg();
-    renderSceneStage();
-    updateSceneApplyBar();
-    if (state.sceneMode === 'edit') {
-      fetchRawFrames();
-    } else {
-      fetchScreenFrame();
-    }
-  }
-
-  function selectSceneTool(tool, enterEdit) {
+  function selectSceneTool(tool) {
     state.sceneTool = tool;
     document.querySelectorAll('[data-scene-tool]').forEach(b => {
       b.classList.toggle('active', b.dataset.sceneTool === tool);
     });
-    if (enterEdit && state.sceneMode !== 'edit') {
-      setSceneMode('edit');
-    }
     renderSceneInspector();
-    renderSceneStage();
-  }
-
-  function markSceneDirty(reRenderInspector) {
-    state.sceneDirty = true;
-    if (state.sceneMode !== 'edit') {
-      setSceneMode('edit');
-    }
-    updateInspectorDots();
-    updateSceneApplyBar();
-    renderSceneStage();
-    if (reRenderInspector) renderSceneInspector();
   }
 
   function updateInspectorDots() {
@@ -889,428 +820,179 @@
     if (dotH) dotH.classList.toggle('on', !!d.hud.showEnvironmentalOverlay);
   }
 
-  function updateSceneApplyBar() {
+  function updateLiveStatusBar(overrideMsg) {
     const statusEl = document.getElementById('studioApplyStatus');
-    const btnDiscard = document.getElementById('btnSceneDiscard');
-    const btnApply = document.getElementById('btnSceneApply');
     if (!statusEl) return;
     const cam = activeCameraInfo();
     const camLabel = cam ? (cam.title || cam.name) : 'Active Camera';
-    if (state.sceneDirty) {
-      statusEl.innerHTML = `<span class="apply-dot dirty"></span><span><strong>${esc(camLabel)}</strong> · Unsaved scene changes</span>`;
-      if (btnDiscard) btnDiscard.style.display = '';
-      if (btnApply) {
-        btnApply.style.display = '';
-        btnApply.disabled = state.sceneApplying;
-        btnApply.textContent = state.sceneApplying ? 'Applying…' : 'Apply Live';
-      }
-    } else if (state.sceneMode === 'edit') {
-      statusEl.innerHTML = `<span class="apply-dot edit"></span><span>Editing <strong>${esc(camLabel)}</strong> · Click any card or open corner on the preview</span>`;
-      if (btnDiscard) btnDiscard.style.display = 'none';
-      if (btnApply) btnApply.style.display = 'none';
+    if (overrideMsg) {
+      statusEl.innerHTML = `<span class="apply-dot edit"></span><span>${esc(overrideMsg)}</span>`;
+    } else if (state.liveSaving > 0) {
+      statusEl.innerHTML = `<span class="apply-dot dirty"></span><span>Updating <strong>${esc(camLabel)}</strong> live…</span>`;
     } else {
-      statusEl.innerHTML = `<span class="apply-dot live"></span><span>Live output · <strong>${esc(camLabel)}</strong></span>`;
-      if (btnDiscard) btnDiscard.style.display = 'none';
-      if (btnApply) btnApply.style.display = 'none';
+      statusEl.innerHTML = `<span class="apply-dot live"></span><span>Live output · <strong>${esc(camLabel)}</strong> · Changes apply immediately</span>`;
     }
   }
 
-  function discardSceneDraft() {
-    ensureSceneDraft(true);
-    setSceneMode('live');
-    renderSceneInspector();
-    updateSceneApplyBar();
-    showToast('Draft changes discarded', true);
+  function scheduleFreshScreenGrabs() {
+    setTimeout(() => fetchScreenFrame(), 180);
+    setTimeout(() => fetchScreenFrame(), 580);
   }
 
-  function updateStageBackgroundImg() {
-    const imgEl = document.getElementById('previewImg');
-    if (!imgEl) return;
-    if (state.sceneMode === 'edit' && state.rawFrameUrl) {
-      imgEl.src = state.rawFrameUrl;
-      imgEl.style.display = 'block';
-    } else if (state.lastScreenUrl) {
-      imgEl.src = state.lastScreenUrl;
-      imgEl.style.display = state.screenLoaded ? 'block' : 'none';
+  function scheduleDebouncedSave(key, fn, delayMs = 450) {
+    if (state.liveSaveTimers[key]) {
+      clearTimeout(state.liveSaveTimers[key]);
+    }
+    state.liveSaveTimers[key] = setTimeout(() => {
+      delete state.liveSaveTimers[key];
+      fn();
+    }, delayMs);
+  }
+
+  function cancelDebouncedSave(key) {
+    if (state.liveSaveTimers[key]) {
+      clearTimeout(state.liveSaveTimers[key]);
+      delete state.liveSaveTimers[key];
     }
   }
 
-  function renderHudStageCard(hudDraft) {
-    if (!hudDraft.showEnvironmentalOverlay) return '';
-    const liveHud = state.live?.hud || {};
-    const isYard = !!liveHud.isYard;
-    const mainTemp = isYard
-      ? (liveHud.hasYardTemp ? `${Number(liveHud.yardTemp).toFixed(1)}°` : '--.-°')
-      : (liveHud.hasHouseTemp ? `${Number(liveHud.houseTemp).toFixed(1)}°` : '--.-°');
-    const mainRh = isYard
-      ? (liveHud.hasYardHumidity ? `${Math.round(liveHud.yardHumidity)}% RH` : '--% RH')
-      : (liveHud.hasHouseHumidity ? `${Math.round(liveHud.houseHumidity)}% RH` : '--% RH');
-    const act = (liveHud.thermostatAction || 'idle').toLowerCase();
-    const actLbl = act === 'heating' ? 'HEAT' : (act === 'cooling' ? 'COOL' : 'IDLE');
-    const nowStr = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-    const floorStr = liveHud.hasFloorTemp ? `${Number(liveHud.floorTemp).toFixed(1)}°F` : '--.-°F';
-    const shellStr = liveHud.hasShellTemp ? `${Number(liveHud.shellTemp).toFixed(1)}°F` : '';
-    const yardStr = liveHud.hasYardTemp ? `${Number(liveHud.yardTemp).toFixed(1)}°F` : '--.-°F';
-    const preset = liveHud.preset ? ` · ${liveHud.preset}` : '';
-    const tLow = Number(liveHud.targetLow || 80);
-    const tHigh = Number(liveHud.targetHigh || 85);
-    const pct = (v) => Math.max(0, Math.min(100, ((v - 60) / 30) * 100));
-    const curPct = liveHud.hasHouseTemp ? pct(liveHud.houseTemp) : 50;
-    const sel = state.sceneTool === 'hud' ? ' is-selected' : '';
-
-    return `
-      <div class="stage-overlay-card stage-hud-card${sel}" data-select-tool="hud" title="Click to edit HUD &amp; overlay rules">
-        <div class="shud-top">
-          <div class="shud-title">${isYard ? 'BACK YARD' : 'INSIDE HOUSE'}<span>${esc(preset)}</span></div>
-          ${hudDraft.showTimeOverlay ? `<div class="shud-time">${esc(nowStr)}</div>` : ''}
-        </div>
-        <div class="shud-mid">
-          <div>
-            <div class="shud-temp">${esc(mainTemp)}</div>
-            <div class="shud-rh">${esc(mainRh)}</div>
-          </div>
-          ${!isYard ? `
-            <div class="shud-badges">
-              <span class="shud-act ${act}">${actLbl}</span>
-              <div class="shud-mini-row">
-                <span class="shud-pill${liveHud.fanOn ? ' on' : ''}">FAN</span>
-                <span class="shud-pill${liveHud.uvOn ? ' on' : ''}">UV</span>
-              </div>
-            </div>
-          ` : ''}
-        </div>
-        ${!isYard ? `
-          <div class="shud-bar-wrap">
-            <div class="shud-bar-track">
-              <div class="shud-bar-band" style="left:${pct(tLow)}%;width:${Math.max(4, pct(tHigh) - pct(tLow))}%;"></div>
-              <div class="shud-bar-dot" style="left:${curPct}%;"></div>
-            </div>
-            <div class="shud-ticks"><span>60°</span><span>65°</span><span>70°</span><span>75°</span><span>80°</span><span>85°</span><span>90°</span></div>
-          </div>
-          <div class="shud-foot">
-            <span>Floor: <b>${esc(floorStr)}</b></span>
-            ${shellStr ? `<span>Shell: <b>${esc(shellStr)}</b></span>` : ''}
-            <span>Yard: <b>${esc(yardStr)}</b></span>
-          </div>
-        ` : ''}
-      </div>
-    `;
-  }
-
-  function renderPipStageCard(pip, botOff) {
-    if (!pip.enabled || !pip.sourceStream) return '';
-    const edge = 32;
-    const botEdge = edge + (botOff || 0);
-    const w = Math.max(220, Math.min(1152, Math.round(1920 * (pip.sizePercent / 100))));
-    const hdrH = pip.label ? 36 : 0;
-    const info = (state.live?.allStreams || []).find(s => s.name === pip.sourceStream);
-    let aspect = 16 / 9;
-    if (info && info.width > 0 && info.height > 0) {
-      aspect = Math.max(0.75, Math.min(2.4, info.width / info.height));
-    } else if (/thermal/i.test(pip.sourceStream) || /thermal/i.test(pip.label)) {
-      aspect = 4 / 3;
-    }
-    const vidH = Math.round((w - 24) / aspect);
-    const zone = pip.corner || 'top-right';
-    let posStyle = '';
-    if (zone === 'top-left') posStyle = `left:${edge}px;top:${edge}px;`;
-    else if (zone === 'top-center') posStyle = `left:50%;top:${edge}px;transform:translateX(-50%);`;
-    else if (zone === 'top-right') posStyle = `right:${edge}px;top:${edge}px;`;
-    else if (zone === 'mid-left') posStyle = `left:${edge}px;top:50%;transform:translateY(-50%);`;
-    else if (zone === 'mid-right') posStyle = `right:${edge}px;top:50%;transform:translateY(-50%);`;
-    else if (zone === 'bottom-left') posStyle = `left:${edge}px;bottom:${botEdge}px;`;
-    else if (zone === 'bottom-center') posStyle = `left:50%;bottom:${botEdge}px;transform:translateX(-50%);`;
-    else posStyle = `right:${edge}px;bottom:${botEdge}px;`;
-
-    const sel = state.sceneTool === 'pip' ? ' is-selected' : '';
-    const srcLabel = pip.label || pip.sourceStream.replace(/^rtsp:\/\/[^/]+\//i, '');
-    const liveImgHtml = state.rawPipUrl
-      ? `<img class="stage-pip-img" src="${state.rawPipUrl}" alt="">`
-      : `<div class="pip-prev-vid" style="height:${vidH}px;"><span>${esc(srcLabel)}</span><small>${pip.sizePercent}%</small></div>`;
-
-    return `
-      <div class="stage-overlay-card stage-pip-anchor${sel}" data-select-tool="pip" style="${posStyle}width:${w}px;" title="Click to edit PiP">
-        <div class="pip-prev-card">
-          ${hdrH ? `<div class="pip-prev-hdr">${esc(pip.label)}</div>` : ''}
-          <div class="stage-pip-media" style="height:${vidH}px;">${liveImgHtml}</div>
-        </div>
-      </div>
-    `;
-  }
-
-  function renderBannerStageCard(banner, pip, botOff) {
-    if (!banner.enabled) return '';
-    const style = banner.style || 'breaking';
-    const icon = banner.icon || 'hibiscus';
-    const size = banner.size || 'normal';
-    const rawKicker = (banner.kicker || '').trim();
-    const kicker = rawKicker || (style === 'occasion' ? (BN_ICON_KICKERS[icon] || 'SNACK TIME') : (BN_DEFAULT_KICKERS[style] || 'BREAKING NEWS'));
-    const headline = (banner.headline || '').trim() || 'Headline preview — type on the right…';
-    const subline = (banner.subline || '').trim();
-    const pos = banner.position || 'bottom-right';
-    const hasTopRightPip = !!(pip.enabled && pip.sourceStream && pip.corner === 'top-right');
-    const edge = 32;
-    const botEdge = edge + (botOff || 0);
-    const stdW = size === 'small' ? 420 : (size === 'large' ? 760 : 545);
-
-    let anchorStyle = '';
-    if (pos === 'top-full') anchorStyle = `left:${edge}px;right:${edge}px;top:${edge}px;`;
-    else if (pos === 'bottom-full') anchorStyle = `left:${edge}px;right:${edge}px;bottom:${botEdge}px;`;
-    else if (pos === 'top-left') anchorStyle = `left:${edge}px;top:${edge}px;width:${stdW}px;`;
-    else if (pos === 'top-center') {
-      const rightPad = hasTopRightPip ? 605 : edge;
-      const availTop = Math.max(360, 1920 - 605 - rightPad);
-      const topCenterW = Math.min(stdW, availTop);
-      const leftPos = Math.round(605 + (Math.max(topCenterW, availTop) - topCenterW) * 0.5);
-      anchorStyle = `left:${leftPos}px;top:${edge}px;width:${topCenterW}px;`;
-    } else if (pos === 'top-right') anchorStyle = `right:${edge}px;top:${edge}px;width:${stdW}px;`;
-    else if (pos === 'mid-left') anchorStyle = `left:${edge}px;top:50%;transform:translateY(-50%);width:${stdW}px;`;
-    else if (pos === 'mid-right') anchorStyle = `right:${edge}px;top:50%;transform:translateY(-50%);width:${stdW}px;`;
-    else if (pos === 'bottom-left') anchorStyle = `left:${edge}px;bottom:${botEdge}px;width:${stdW}px;`;
-    else if (pos === 'bottom-center') anchorStyle = `left:50%;bottom:${botEdge}px;transform:translateX(-50%);width:${stdW}px;`;
-    else anchorStyle = `right:${edge}px;bottom:${botEdge}px;width:${stdW}px;`;
-
-    const isCompact = (pos !== 'top-full' && pos !== 'bottom-full');
-    const sel = state.sceneTool === 'banner' ? ' is-selected' : '';
-    const cls = `stage-overlay-card bn-prev-anchor bn-size-${size}${isCompact ? ' bn-compact' : ''}${sel}`;
-    const inner = renderBannerCardHtml(style, icon, rawKicker, headline, subline);
-    return `<div class="${cls}" data-select-tool="banner" style="${anchorStyle}" title="Click to edit Banner">${inner}</div>`;
-  }
-
-  function fmtCountdownPreview(targetTime) {
-    const parts = String(targetTime || '16:30').split(':');
-    let hh = parseInt(parts[0], 10);
-    let mm = parseInt(parts[1], 10);
-    if (isNaN(hh) || hh < 0 || hh > 23) hh = 16;
-    if (isNaN(mm) || mm < 0 || mm > 59) mm = 30;
-    const now = new Date();
-    let t = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hh, mm, 0, 0);
-    if (t.getTime() <= now.getTime()) t = new Date(t.getTime() + 86400000);
-    const diff = Math.max(0, Math.floor((t.getTime() - now.getTime()) / 1000));
-    const p2 = n => (n < 10 ? '0' + n : '' + n);
-    return `${p2(Math.floor(diff / 3600))}:${p2(Math.floor((diff % 3600) / 60))}:${p2(diff % 60)}`;
-  }
-
-  function renderWidgetsStageCards(widgets, botOff) {
-    if (!widgets) return '';
-    const edge = 32;
-    const botEdge = edge + (botOff || 0);
-    const hudLive = state.live?.hud || {};
-    const isSel = (id) => (state.sceneTool === 'widgets' && state.expandedWidget === id) ? ' is-selected' : '';
-    let html = '';
-
-    // 1. Thought / Speech Bubble tracked to Pickle
-    const bub = widgets.bubble;
-    if (bub && bub.enabled && (bub.text || '').trim()) {
-      const hasBox = !!hudLive.hasHouseBox;
-      const anchorX = hasBox ? Math.round((hudLive.houseBoxCx / 100) * 1920) : 1020;
-      const anchorY = hasBox ? Math.round(((hudLive.houseBoxY1 || hudLive.houseBoxCy) / 100) * 1080) : 490;
-      const bx = Math.max(60, Math.min(1920 - 460, anchorX - 90));
-      const by = Math.max(50, Math.min(1080 - 240 - botOff, anchorY - 190));
-      const isThought = bub.mode !== 'speech';
-      html += `
-        <div class="stage-overlay-card sw-bubble-wrap${isSel('bubble')}" data-select-widget="bubble" style="left:${bx}px;top:${by}px;" title="Click to edit Thought / Speech Bubble">
-          <div class="sw-bubble ${isThought ? 'is-thought' : 'is-speech'}">
-            <div class="sw-bubble-txt">${esc(bub.text)}</div>
-          </div>
-          ${isThought
-            ? '<div class="sw-pearls"><span class="p3"></span><span class="p2"></span><span class="p1"></span></div>'
-            : '<div class="sw-speech-tail"></div>'}
-        </div>
-      `;
-    }
-
-    // 2. Bio / Explainer Card
-    const bio = widgets.bio;
-    if (bio && bio.enabled && bio.slides && bio.slides.length) {
-      const idx = Math.min(state.bioSlideEditIdx || 0, bio.slides.length - 1);
-      const sl = bio.slides[Math.max(0, idx)] || bio.slides[0];
-      const c = bio.corner || 'bottom-right';
-      const pos = `${c.includes('left') ? `left:${edge}px;` : `right:${edge}px;`}${c.includes('top') ? `top:${edge}px;` : `bottom:${botEdge}px;`}`;
-      html += `
-        <div class="stage-overlay-card sw-bio-card${isSel('bio')}" data-select-widget="bio" style="${pos}" title="Click to edit Meet Pickle / Fact Card">
-          <div class="sw-bio-head">
-            <span class="sw-bio-dot"></span>
-            <span class="sw-bio-kicker">${esc((sl.kicker || 'DID YOU KNOW?').toUpperCase())}</span>
-            <span class="sw-bio-dots">${bio.slides.map((_, i) => `<i class="${i === idx ? 'on' : ''}"></i>`).join('')}</span>
-          </div>
-          <div class="sw-bio-title">${esc(sl.title || '')}</div>
-          <div class="sw-bio-body">${esc(sl.body || '')}</div>
-          <div class="sw-bio-prog"><span></span></div>
-        </div>
-      `;
-    }
-
-    // 3. Today's Activity Log
-    const act = widgets.activity;
-    if (act && act.enabled) {
-      const c = act.corner || 'bottom-left';
-      const pos = `${c.includes('left') ? `left:${edge}px;` : `right:${edge}px;`}${c.includes('top') ? `top:${edge}px;` : `bottom:${botEdge}px;`}`;
-      const liveItems = state.live?.activityLog || [];
-      const cap = Math.max(2, Math.min(6, Number(act.maxItems || 4)));
-      const showItems = liveItems.length
-        ? liveItems.slice(-cap)
-        : [
-            { time: '7:00 AM', text: 'UV basking lamp on', kind: 'uv' },
-            { time: '10:42 AM', text: 'Ventured into yard', kind: 'yard' },
-            { time: '1:18 PM', text: 'Returned to house', kind: 'house' },
-          ].slice(-cap);
-      const dotCol = (k) => ({ house: '#34D399', yard: '#A3E635', uv: '#FBBF24', night: '#818CF8', day: '#38BDF8' }[k] || '#94A3B8');
-      html += `
-        <div class="stage-overlay-card sw-act-card${isSel('activity')}" data-select-widget="activity" style="${pos}" title="Click to edit Activity Timeline">
-          <div class="sw-act-head"><span>TODAY'S ACTIVITY</span><i class="sw-bio-dot"></i></div>
-          <div class="sw-act-div"></div>
-          <div class="sw-act-list">
-            ${showItems.map((it, idx) => `
-              <div class="sw-act-row${idx === showItems.length - 1 ? ' latest' : ''}">
-                <span class="sw-act-bullet" style="background:${dotCol(it.kind)};"></span>
-                <span class="sw-act-time">${esc(it.time || '')}</span>
-                <span class="sw-act-txt">${esc(it.text || '')}</span>
-              </div>
-            `).join('')}
-          </div>
-        </div>
-      `;
-    }
-
-    // 4. Next-Event Countdown Pill
-    const cd = widgets.countdown;
-    if (cd && cd.enabled) {
-      const p = cd.position || 'top-center';
-      let pos = '';
-      if (p === 'top-right') pos = `right:${edge}px;top:${edge}px;`;
-      else if (p === 'bottom-left') pos = `left:${edge}px;bottom:${botEdge}px;`;
-      else if (p === 'bottom-center') pos = `left:50%;bottom:${botEdge}px;transform:translateX(-50%);`;
-      else if (p === 'bottom-right') pos = `right:${edge}px;bottom:${botEdge}px;`;
-      else pos = `left:50%;top:${edge}px;transform:translateX(-50%);`;
-      const ic = OCCASION_ICONS[cd.icon] || OCCASION_ICONS.lettuce;
-      html += `
-        <div class="stage-overlay-card sw-cd-pill${isSel('countdown')}" data-select-widget="countdown" style="${pos}" title="Click to edit Event Countdown">
-          <div class="sw-cd-icon">${ic.svg}</div>
-          <div class="sw-cd-col">
-            <div class="sw-cd-lbl">${esc((cd.label || 'NEXT EVENT').toUpperCase())}</div>
-            <div class="sw-cd-val">${esc(fmtCountdownPreview(cd.targetTime))}</div>
-          </div>
-        </div>
-      `;
-    }
-
-    // 5. Boxless Documentary Watermark
-    const wm = widgets.watermark;
-    if (wm && wm.enabled) {
-      const c = wm.corner || 'top-right';
-      const right = c.includes('right');
-      const pos = `${right ? `right:36px;text-align:right;` : `left:36px;text-align:left;`}${c.includes('top') ? `top:36px;` : `bottom:${36 + (botOff || 0)}px;`}`;
-      const statusLbl = hudLive.tortoiseInYard ? 'OUTSIDE'
-        : (/night/i.test(hudLive.preset || '') ? 'NIGHT' : (hudLive.uvOn ? 'BASKING' : 'LIVE'));
-      const dotCol = statusLbl === 'OUTSIDE' ? '#A3E635' : (statusLbl === 'NIGHT' ? '#818CF8' : (statusLbl === 'BASKING' ? '#FBBF24' : '#34D399'));
-      html += `
-        <div class="stage-overlay-card sw-wm${isSel('watermark')}" data-select-widget="watermark" style="${pos}" title="Click to edit Channel Watermark">
-          <div class="sw-wm-row${right ? ' right' : ''}">
-            ${wm.showStatus ? `<span class="sw-wm-status"><i style="background:${dotCol};"></i>${statusLbl} ·</span>` : ''}
-            <span class="sw-wm-title">${esc((wm.title || 'PICKLE CAM').toUpperCase())}</span>
-          </div>
-          ${(wm.subtitle || '').trim() ? `<div class="sw-wm-sub">${esc(wm.subtitle.toUpperCase())}</div>` : ''}
-        </div>
-      `;
-    }
-
-    // 6. Slim Bottom Ticker
-    const tk = widgets.ticker;
-    if (tk && tk.enabled && tk.items && tk.items.length) {
-      const txt = tk.items.filter(s => String(s || '').trim()).join('   •   ');
-      html += `
-        <div class="stage-overlay-card sw-ticker${isSel('ticker')}" data-select-widget="ticker" title="Click to edit Bottom Ticker">
-          <div class="sw-ticker-badge"><i></i><span>${esc((tk.badge || 'PICKLE LIVE').toUpperCase())}</span></div>
-          <div class="sw-ticker-track"><span>${esc(txt)}</span></div>
-        </div>
-      `;
-    }
-
-    return html;
-  }
-
-  function renderStageDropTargets(d, botOff) {
-    const tool = state.sceneTool;
-    const canPlacePip = tool === 'pip' && d.pip.enabled && !!d.pip.sourceStream;
-    const canPlaceBanner = tool === 'banner' && d.banner.enabled;
-    if (!canPlacePip && !canPlaceBanner) return '';
-
-    const exclude = canPlacePip ? 'pip' : 'banner';
-    const currentZone = canPlacePip ? d.pip.corner : d.banner.position;
-    const occ = getDraftOccupiedZones(exclude);
-    const botEdge = 32 + (botOff || 0);
-
-    const slots = [
-      { id: 'top-left', label: 'Top-Left', style: 'left:32px;top:32px;' },
-      { id: 'top-center', label: 'Top-Center', style: 'left:50%;top:32px;transform:translateX(-50%);' },
-      { id: 'top-right', label: 'Top-Right', style: 'right:32px;top:32px;' },
-      { id: 'bottom-left', label: 'Bottom-Left', style: `left:32px;bottom:${botEdge}px;` },
-      { id: 'bottom-center', label: 'Bottom-Center', style: `left:50%;bottom:${botEdge}px;transform:translateX(-50%);` },
-      { id: 'bottom-right', label: 'Bottom-Right', style: `right:32px;bottom:${botEdge}px;` },
-    ];
-    const targetVerb = canPlacePip ? 'Move PiP here' : 'Move Banner here';
-
-    return slots.map(s => {
-      if (s.id === currentZone || occ[s.id]) return '';
-      return `<button type="button" class="stage-drop-slot" data-drop-zone="${s.id}" style="${s.style}" title="${targetVerb} (${s.label})">+ ${s.label}</button>`;
-    }).join('');
-  }
-
-  function renderSceneStage() {
-    const stageEl = document.getElementById('previewStage');
-    const canvasEl = document.getElementById('sceneCanvas1080');
-    const editLayer = document.getElementById('sceneEditLayer');
-    if (!stageEl || !canvasEl || !editLayer) return;
-
-    updateSceneApplyBar();
+  async function runLiveSave(fn) {
+    state.liveSaving++;
     updateInspectorDots();
+    updateLiveStatusBar();
+    try {
+      await fn();
+      if (state.sceneDraft) {
+        state.lastLiveDraftSig = JSON.stringify(state.sceneDraft);
+      }
+      scheduleFreshScreenGrabs();
+      loadState();
+    } catch (e) {
+      showToast(e.message || 'Update failed', false);
+      await loadState();
+      ensureSceneDraft(true);
+      renderSceneInspector();
+    } finally {
+      state.liveSaving = Math.max(0, state.liveSaving - 1);
+      updateInspectorDots();
+      updateLiveStatusBar();
+    }
+  }
 
-    if (EMBED || state.sceneMode !== 'edit' || !state.sceneDraft) {
-      editLayer.style.display = 'none';
-      canvasEl.innerHTML = '';
+  function commitHudLive() {
+    const d = state.sceneDraft;
+    if (!d) return;
+    runLiveSave(async () => {
+      await apiJson('/api/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ overlays: d.hud }),
+      });
+    });
+  }
+
+  function commitPipLive() {
+    const d = state.sceneDraft;
+    if (!d) return;
+    const cam = activeCameraInfo();
+    const camKey = cam?.name || state.sceneDraftCam;
+    if (!camKey) return;
+    cancelDebouncedSave('pip');
+    runLiveSave(async () => {
+      await apiJson('/api/pip', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          cameraKey: camKey,
+          enabled: !!d.pip.enabled,
+          sourceStream: d.pip.sourceStream || '',
+          corner: d.pip.corner || 'top-right',
+          sizePercent: d.pip.sizePercent || 24,
+          label: d.pip.label || '',
+        }),
+      });
+    });
+  }
+
+  function commitBannerLive(silentEmpty) {
+    const d = state.sceneDraft;
+    if (!d) return;
+    const b = d.banner;
+    const cam = activeCameraInfo();
+    const camKey = cam?.name || state.sceneDraftCam;
+    cancelDebouncedSave('banner');
+    if (b.enabled && !(b.headline || '').trim()) {
+      if (!silentEmpty) {
+        showToast('Enter a headline to show the banner', false);
+        const inH = document.getElementById('inSceneBnHeadline');
+        if (inH) inH.focus();
+      }
       return;
     }
+    const payload = b.enabled ? {
+      enabled: true,
+      style: b.style,
+      icon: b.icon,
+      size: b.size,
+      kicker: (b.kicker || '').trim(),
+      headline: (b.headline || '').trim(),
+      subline: (b.subline || '').trim(),
+      durationMinutes: b.durationMinutes || 0,
+      ...(camKey ? { cameraKey: camKey, position: b.position } : { defaultPosition: b.position }),
+    } : { enabled: false };
+    runLiveSave(async () => {
+      const bn = await apiJson('/api/breaking-news', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (state.live) state.live.breakingNews = bn;
+    });
+  }
 
-    editLayer.style.display = 'block';
-    const stageW = stageEl.clientWidth || 640;
-    canvasEl.style.transform = `scale(${stageW / 1920})`;
-
+  function commitWidgetLive(sectionKey) {
     const d = state.sceneDraft;
-    const tickerOn = !!(d.widgets?.ticker?.enabled && (d.widgets.ticker.items || []).some(s => String(s || '').trim()));
-    const botOff = tickerOn ? 52 : 0;
-    canvasEl.innerHTML =
-      renderStageDropTargets(d, botOff) +
-      renderHudStageCard(d.hud) +
-      renderPipStageCard(d.pip, botOff) +
-      renderBannerStageCard(d.banner, d.pip, botOff) +
-      renderWidgetsStageCards(d.widgets, botOff);
+    if (!d || !d.widgets || !d.widgets[sectionKey]) return;
+    cancelDebouncedSave(`widget:${sectionKey}`);
+    const patch = {};
+    patch[sectionKey] = d.widgets[sectionKey];
+    runLiveSave(async () => {
+      const res = await apiJson('/api/channel-overlays', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      });
+      if (state.live) state.live.channelOverlays = res;
+    });
+  }
 
-    canvasEl.querySelectorAll('[data-select-tool]').forEach(el => {
-      el.onclick = (e) => {
-        e.stopPropagation();
-        selectSceneTool(el.dataset.selectTool, false);
-      };
-    });
-    canvasEl.querySelectorAll('[data-select-widget]').forEach(el => {
-      el.onclick = (e) => {
-        e.stopPropagation();
-        state.expandedWidget = el.dataset.selectWidget;
-        selectSceneTool('widgets', false);
-      };
-    });
-    canvasEl.querySelectorAll('[data-drop-zone]').forEach(btn => {
-      btn.onclick = (e) => {
-        e.stopPropagation();
-        const z = btn.dataset.dropZone;
-        if (state.sceneTool === 'pip') {
-          d.pip.corner = z;
-        } else if (state.sceneTool === 'banner') {
-          d.banner.position = z;
-        }
-        markSceneDirty(true);
-      };
-    });
+  function renderZonePickerGrid(currentZone, occ, attrName, includeFullBars) {
+    const cells = [
+      { id: 'top-left', lbl: 'TL' },
+      { id: 'top-center', lbl: 'TC' },
+      { id: 'top-right', lbl: 'TR' },
+      { id: 'mid-left', lbl: 'ML' },
+      { id: '', lbl: '·' },
+      { id: 'mid-right', lbl: 'MR' },
+      { id: 'bottom-left', lbl: 'BL' },
+      { id: 'bottom-center', lbl: 'BC' },
+      { id: 'bottom-right', lbl: 'BR' },
+    ];
+    const renderBtn = (id, lbl, extraCls = '') => {
+      const isAct = currentZone === id;
+      const blocked = !isAct && occ && occ[id];
+      if (blocked) {
+        return `<button type="button" class="zone-btn occupied ${extraCls}" disabled title="Occupied by ${esc(blocked.name)}">${lbl}<span class="zone-occ-tag">${esc(blocked.tag)}</span></button>`;
+      }
+      return `<button type="button" class="zone-btn${isAct ? ' active' : ''} ${extraCls}" ${attrName}="${id}" title="${esc(prettyZoneName(id))}">${lbl}</button>`;
+    };
+    return `
+      ${includeFullBars ? `<div style="margin-bottom:5px;">${renderBtn('top-full', 'Top Full-Width Bar', 'zone-bar')}</div>` : ''}
+      <div class="zone-grid">
+        ${cells.map(c => c.id ? renderBtn(c.id, c.lbl) : '<div class="zone-center">·</div>').join('')}
+      </div>
+      ${includeFullBars ? `<div style="margin-top:5px;">${renderBtn('bottom-full', 'Bottom Full-Width Bar', 'zone-bar')}</div>` : ''}
+    `;
   }
 
   function renderSceneInspector() {
@@ -1326,10 +1008,7 @@
       const bnLive = state.live?.breakingNews || {};
       const hist = bnLive.history || [];
       const occ = getDraftOccupiedZones('banner');
-      const topFullBlocked = !!occ['top-full'];
-      const botFullBlocked = !!occ['bottom-full'];
-      const isTopFull = b.position === 'top-full';
-      const isBotFull = b.position === 'bottom-full';
+      const isFullBar = b.position === 'top-full' || b.position === 'bottom-full';
       const curStyleMeta = BN_STYLES.find(s => s.id === b.style) || BN_STYLES[0];
       const iconList = [
         { id: 'hibiscus', title: 'Hibiscus' },
@@ -1414,17 +1093,19 @@
 
         <div class="insp-section">
           <div class="insp-label-row">
-            <span class="insp-label">Size &amp; Width</span>
+            <span class="insp-label">Card Size</span>
             <span class="insp-pos-tag">${esc(prettyZoneName(b.position))}</span>
           </div>
           <div class="chip-strip">
-            <button type="button" class="chip-btn${!isTopFull && !isBotFull && b.size === 'small' ? ' active' : ''}" data-bn-size="small" title="420px card">S</button>
-            <button type="button" class="chip-btn${!isTopFull && !isBotFull && b.size === 'normal' ? ' active' : ''}" data-bn-size="normal" title="545px (matches HUD)">M</button>
-            <button type="button" class="chip-btn${!isTopFull && !isBotFull && b.size === 'large' ? ' active' : ''}" data-bn-size="large" title="760px wide card">L</button>
-            <button type="button" class="chip-btn${isTopFull ? ' active' : ''}${topFullBlocked ? ' occupied' : ''}" data-bn-bar="top-full" ${topFullBlocked ? `disabled title="Occupied by ${esc(occ['top-full'].name)}"` : 'title="Top Full-Width bar"'}>Top Bar</button>
-            <button type="button" class="chip-btn${isBotFull ? ' active' : ''}${botFullBlocked ? ' occupied' : ''}" data-bn-bar="bottom-full" ${botFullBlocked ? `disabled title="Occupied by ${esc(occ['bottom-full'].name)}"` : 'title="Bottom Full-Width bar"'}>Bottom Bar</button>
+            <button type="button" class="chip-btn${!isFullBar && b.size === 'small' ? ' active' : ''}" data-bn-size="small" title="420px card">Small</button>
+            <button type="button" class="chip-btn${!isFullBar && b.size === 'normal' ? ' active' : ''}" data-bn-size="normal" title="545px (matches HUD)">Medium</button>
+            <button type="button" class="chip-btn${!isFullBar && b.size === 'large' ? ' active' : ''}" data-bn-size="large" title="760px wide card">Large</button>
           </div>
-          <div class="insp-hint">${b.enabled ? 'Click any open corner on the preview to reposition.' : 'Turn Show Banner on to place and preview it live.'}</div>
+        </div>
+
+        <div class="insp-section">
+          <div class="insp-label">Position on ${esc(camTitle)}</div>
+          ${renderZonePickerGrid(b.position, occ, 'data-bn-pos', true)}
         </div>
       `;
 
@@ -1433,12 +1114,20 @@
         if (b.enabled) {
           const curOcc = getDraftOccupiedZones('banner');
           if (curOcc[b.position]) b.position = firstFreeCorner(curOcc, 'bottom-right');
+          if (!(b.headline || '').trim()) {
+            showToast('Type a headline to show the banner live', false);
+            const inH = document.getElementById('inSceneBnHeadline');
+            if (inH) inH.focus();
+            updateInspectorDots();
+            return;
+          }
         }
-        markSceneDirty(true);
+        commitBannerLive(false);
+        renderSceneInspector();
       };
       document.getElementById('selSceneBnDur').onchange = (e) => {
         b.durationMinutes = parseInt(e.target.value, 10) || 0;
-        markSceneDirty(false);
+        if (b.enabled) commitBannerLive(true);
       };
       const ddBtn = document.getElementById('btnBnStyleDd');
       const ddMenu = document.getElementById('bnStyleMenu');
@@ -1458,17 +1147,18 @@
             e.stopPropagation();
             closeStyleDd();
             b.style = btn.dataset.bnStyle;
-            if (!b.enabled) {
-              b.enabled = true;
-              const curOcc = getDraftOccupiedZones('banner');
-              if (curOcc[b.position]) b.position = firstFreeCorner(curOcc, 'bottom-right');
-            }
             if (isDefaultKicker(b.kicker)) {
               b.kicker = (b.style === 'occasion')
                 ? (BN_ICON_KICKERS[b.icon] || 'SNACK TIME')
                 : (BN_DEFAULT_KICKERS[b.style] || 'BREAKING NEWS');
             }
-            markSceneDirty(true);
+            if ((b.headline || '').trim()) {
+              b.enabled = true;
+              const curOcc = getDraftOccupiedZones('banner');
+              if (curOcc[b.position]) b.position = firstFreeCorner(curOcc, 'bottom-right');
+              commitBannerLive(true);
+            }
+            renderSceneInspector();
           };
         });
       };
@@ -1514,11 +1204,11 @@
       body.querySelectorAll('[data-bn-icon]').forEach(btn => {
         btn.onclick = () => {
           b.icon = btn.dataset.bnIcon;
-          if (!b.enabled) b.enabled = true;
           if (isDefaultKicker(b.kicker)) {
             b.kicker = BN_ICON_KICKERS[b.icon] || 'SNACK TIME';
           }
-          markSceneDirty(true);
+          if (b.enabled && (b.headline || '').trim()) commitBannerLive(true);
+          renderSceneInspector();
         };
       });
       body.querySelectorAll('[data-bn-size]').forEach(btn => {
@@ -1527,16 +1217,16 @@
           if (b.position === 'top-full' || b.position === 'bottom-full') {
             b.position = firstFreeCorner(getDraftOccupiedZones('banner'), 'bottom-right');
           }
-          if (!b.enabled) b.enabled = true;
-          markSceneDirty(true);
+          if (b.enabled && (b.headline || '').trim()) commitBannerLive(true);
+          renderSceneInspector();
         };
       });
-      body.querySelectorAll('[data-bn-bar]').forEach(btn => {
+      body.querySelectorAll('[data-bn-pos]').forEach(btn => {
         btn.onclick = () => {
           if (btn.disabled) return;
-          b.position = btn.dataset.bnBar;
-          if (!b.enabled) b.enabled = true;
-          markSceneDirty(true);
+          b.position = btn.dataset.bnPos;
+          if (b.enabled && (b.headline || '').trim()) commitBannerLive(true);
+          renderSceneInspector();
         };
       });
       const inH = document.getElementById('inSceneBnHeadline');
@@ -1545,19 +1235,36 @@
       if (inH) {
         inH.oninput = () => {
           b.headline = inH.value;
-          if (!b.enabled && b.headline.trim().length > 0) {
-            b.enabled = true;
-            const curOcc = getDraftOccupiedZones('banner');
-            if (curOcc[b.position]) b.position = firstFreeCorner(curOcc, 'bottom-right');
-            const chk = document.getElementById('chkSceneBnOn');
-            if (chk) chk.checked = true;
+          if (b.enabled && b.headline.trim().length > 0) {
+            scheduleDebouncedSave('banner', () => commitBannerLive(true), 500);
           }
-          markSceneDirty(false);
         };
-        inH.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); applySceneLive(); } };
+        inH.onkeydown = (e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            if (b.headline.trim()) {
+              b.enabled = true;
+              const curOcc = getDraftOccupiedZones('banner');
+              if (curOcc[b.position]) b.position = firstFreeCorner(curOcc, 'bottom-right');
+              const chk = document.getElementById('chkSceneBnOn');
+              if (chk) chk.checked = true;
+              commitBannerLive(false);
+            }
+          }
+        };
       }
-      if (inK) inK.oninput = () => { b.kicker = inK.value; markSceneDirty(false); };
-      if (inS) inS.oninput = () => { b.subline = inS.value; markSceneDirty(false); };
+      if (inK) {
+        inK.oninput = () => {
+          b.kicker = inK.value;
+          if (b.enabled && (b.headline || '').trim()) scheduleDebouncedSave('banner', () => commitBannerLive(true), 500);
+        };
+      }
+      if (inS) {
+        inS.oninput = () => {
+          b.subline = inS.value;
+          if (b.enabled && (b.headline || '').trim()) scheduleDebouncedSave('banner', () => commitBannerLive(true), 500);
+        };
+      }
 
       const selHist = document.getElementById('selSceneBnHist');
       const btnDelHist = document.getElementById('btnSceneBnDelHist');
@@ -1577,7 +1284,8 @@
           }
           const curOcc = getDraftOccupiedZones('banner');
           if (curOcc[b.position]) b.position = firstFreeCorner(curOcc, 'bottom-right');
-          markSceneDirty(true);
+          commitBannerLive(false);
+          renderSceneInspector();
         };
       }
       if (btnDelHist) {
@@ -1605,6 +1313,7 @@
       const p = d.pip;
       const streams = state.live?.allStreams || [];
       const isDirectUrl = /^rtsps?:\/\//i.test(p.sourceStream || '');
+      const occ = getDraftOccupiedZones('pip');
       const presets = [
         { v: 20, label: 'S 20%' },
         { v: 28, label: 'M 28%' },
@@ -1633,6 +1342,11 @@
         </div>
 
         <div class="insp-section">
+          <div class="insp-label">Position</div>
+          ${renderZonePickerGrid(p.corner, occ, 'data-pip-corner', false)}
+        </div>
+
+        <div class="insp-section">
           <div class="insp-label-row">
             <span class="insp-label">PiP Width</span>
             <span class="insp-pos-tag" id="valScenePipSize">${p.sizePercent}%</span>
@@ -1646,7 +1360,6 @@
         <div class="insp-section">
           <div class="insp-label">Header Label (optional)</div>
           <input id="inScenePipLbl" type="text" value="${esc(p.label)}" placeholder="Blank for borderless PiP" autocomplete="off">
-          <div class="insp-hint">${p.enabled && p.sourceStream ? 'Click any open corner on the preview to move PiP.' : 'Enable PiP and pick a source to position it on the preview.'}</div>
         </div>
       `;
 
@@ -1656,8 +1369,8 @@
           const curOcc = getDraftOccupiedZones('pip');
           if (curOcc[p.corner]) p.corner = firstFreeCorner(curOcc, 'bottom-left');
         }
-        markSceneDirty(true);
-        if (p.enabled && p.sourceStream) fetchRawFrames();
+        commitPipLive();
+        renderSceneInspector();
       };
       const selSrc = document.getElementById('selScenePipSrc');
       const inUrl = document.getElementById('inScenePipUrl');
@@ -1668,9 +1381,8 @@
           p.enabled = true;
           const curOcc = getDraftOccupiedZones('pip');
           if (curOcc[p.corner]) p.corner = firstFreeCorner(curOcc, 'bottom-left');
-          state.rawPipSrc = '';
-          markSceneDirty(true);
-          fetchRawFrames();
+          commitPipLive();
+          renderSceneInspector();
         }
       };
       inUrl.oninput = () => {
@@ -1678,23 +1390,26 @@
         if (v) {
           selSrc.value = '';
           p.sourceStream = v;
-          p.enabled = true;
-          const chk = document.getElementById('chkScenePipOn');
-          if (chk) chk.checked = true;
         } else {
           p.sourceStream = selSrc.value;
         }
-        state.rawPipSrc = '';
-        markSceneDirty(false);
-        fetchRawFrames();
+        if (p.enabled) scheduleDebouncedSave('pip', commitPipLive, 600);
       };
+      body.querySelectorAll('[data-pip-corner]').forEach(btn => {
+        btn.onclick = () => {
+          if (btn.disabled) return;
+          p.corner = btn.dataset.pipCorner;
+          commitPipLive();
+          renderSceneInspector();
+        };
+      });
       const rng = document.getElementById('rngScenePipSize');
       const valEl = document.getElementById('valScenePipSize');
       rng.oninput = () => {
         p.sizePercent = parseInt(rng.value, 10) || 24;
         if (valEl) valEl.textContent = `${p.sizePercent}%`;
         body.querySelectorAll('[data-pip-sz]').forEach(b => b.classList.toggle('active', parseInt(b.dataset.pipSz, 10) === p.sizePercent));
-        markSceneDirty(false);
+        scheduleDebouncedSave('pip', commitPipLive, 300);
       };
       body.querySelectorAll('[data-pip-sz]').forEach(btn => {
         btn.onclick = () => {
@@ -1702,12 +1417,12 @@
           rng.value = String(p.sizePercent);
           if (valEl) valEl.textContent = `${p.sizePercent}%`;
           body.querySelectorAll('[data-pip-sz]').forEach(b => b.classList.toggle('active', b === btn));
-          markSceneDirty(false);
+          commitPipLive();
         };
       });
       document.getElementById('inScenePipLbl').oninput = (e) => {
         p.label = e.target.value;
-        markSceneDirty(false);
+        scheduleDebouncedSave('pip', commitPipLive, 450);
       };
       return;
     }
@@ -1742,14 +1457,14 @@
     body.querySelectorAll('[data-hud-key]').forEach(inp => {
       inp.onchange = () => {
         h[inp.dataset.hudKey] = inp.checked;
-        markSceneDirty(false);
+        commitHudLive();
       };
     });
   }
 
   function renderWidgetsInspector(body, d) {
     const w = d.widgets || (d.widgets = defaultWidgetsDraft());
-    const exp = state.expandedWidget || 'bubble';
+    const exp = state.expandedWidget || '';
 
     const corners4 = [
       { id: 'top-left', lbl: 'TL' },
@@ -1953,13 +1668,15 @@
       <div class="w-acc-list">
         ${widgetMeta.map(item => `
           <div class="w-acc-item${exp === item.id ? ' open' : ''}${item.enabled ? ' is-on' : ''}">
-            <div class="w-acc-head" data-w-expand="${item.id}">
-              <span class="w-acc-chev">${exp === item.id ? '▾' : '▸'}</span>
-              <div class="w-acc-meta">
-                <span class="w-acc-title">${item.title}</span>
-                <span class="w-acc-sub">${esc(item.sub)}</span>
-              </div>
-              <label class="toggle" data-w-stop="1" title="Enable / disable ${item.title}">
+            <div class="w-acc-head">
+              <button type="button" class="w-acc-expand-btn" data-w-expand="${item.id}" aria-expanded="${exp === item.id ? 'true' : 'false'}">
+                <span class="w-acc-chev">${exp === item.id ? '▾' : '▸'}</span>
+                <span class="w-acc-meta">
+                  <span class="w-acc-title">${item.title}</span>
+                  <span class="w-acc-sub">${esc(item.sub)}</span>
+                </span>
+              </button>
+              <label class="toggle" title="Toggle ${item.title} live">
                 <input type="checkbox" data-w-toggle="${item.id}" ${item.enabled ? 'checked' : ''}>
                 <span class="toggle-slider"></span>
               </label>
@@ -1970,37 +1687,40 @@
       </div>
     `;
 
-    body.querySelectorAll('[data-w-stop]').forEach(el => {
-      el.onclick = (e) => e.stopPropagation();
-    });
-    body.querySelectorAll('[data-w-expand]').forEach(el => {
-      el.onclick = () => {
-        const id = el.dataset.wExpand;
+    body.querySelectorAll('[data-w-expand]').forEach(btn => {
+      btn.onclick = () => {
+        const id = btn.dataset.wExpand;
         state.expandedWidget = (state.expandedWidget === id) ? '' : id;
         renderSceneInspector();
-        renderSceneStage();
       };
     });
     body.querySelectorAll('[data-w-toggle]').forEach(inp => {
-      inp.onchange = (e) => {
-        e.stopPropagation();
+      inp.onchange = () => {
         const id = inp.dataset.wToggle;
         if (w[id]) {
           w[id].enabled = inp.checked;
-          if (inp.checked) state.expandedWidget = id;
-          markSceneDirty(true);
+          const cardEl = inp.closest('.w-acc-item');
+          if (cardEl) cardEl.classList.toggle('is-on', inp.checked);
+          commitWidgetLive(id);
         }
       };
     });
 
-    // Wire expanded widget controls
     if (exp === 'bubble') {
       body.querySelectorAll('[data-w-bub-mode]').forEach(btn => {
-        btn.onclick = () => { w.bubble.mode = btn.dataset.wBubMode; w.bubble.enabled = true; markSceneDirty(true); };
+        btn.onclick = () => {
+          w.bubble.mode = btn.dataset.wBubMode;
+          commitWidgetLive('bubble');
+          renderSceneInspector();
+        };
       });
       const inTxt = document.getElementById('inWBubText');
       if (inTxt) {
-        inTxt.oninput = () => { w.bubble.text = inTxt.value; markSceneDirty(false); };
+        inTxt.oninput = () => {
+          w.bubble.text = inTxt.value;
+          scheduleDebouncedSave('widget:bubble', () => commitWidgetLive('bubble'), 450);
+        };
+        inTxt.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); commitWidgetLive('bubble'); } };
       }
       body.querySelectorAll('[data-w-bub-preset]').forEach(btn => {
         btn.onclick = () => {
@@ -2008,42 +1728,44 @@
           if (pr) {
             w.bubble.text = pr;
             w.bubble.enabled = true;
-            markSceneDirty(true);
+            commitWidgetLive('bubble');
+            renderSceneInspector();
           }
         };
       });
     } else if (exp === 'ticker') {
       const inB = document.getElementById('inWTkBadge');
-      if (inB) inB.oninput = () => { w.ticker.badge = inB.value; markSceneDirty(false); };
+      if (inB) inB.oninput = () => { w.ticker.badge = inB.value; scheduleDebouncedSave('widget:ticker', () => commitWidgetLive('ticker'), 450); };
       body.querySelectorAll('[data-w-tk-speed]').forEach(btn => {
-        btn.onclick = () => { w.ticker.speed = btn.dataset.wTkSpeed; markSceneDirty(true); };
+        btn.onclick = () => { w.ticker.speed = btn.dataset.wTkSpeed; commitWidgetLive('ticker'); renderSceneInspector(); };
       });
       const inI = document.getElementById('inWTkItems');
       if (inI) {
         inI.oninput = () => {
           w.ticker.items = inI.value.split('\n').map(s => s.trim()).filter(Boolean);
-          markSceneDirty(false);
+          scheduleDebouncedSave('widget:ticker', () => commitWidgetLive('ticker'), 550);
         };
       }
     } else if (exp === 'bio') {
       body.querySelectorAll('[data-w-bio-corner]').forEach(btn => {
-        btn.onclick = () => { w.bio.corner = btn.dataset.wBioCorner; markSceneDirty(true); };
+        btn.onclick = () => { w.bio.corner = btn.dataset.wBioCorner; commitWidgetLive('bio'); renderSceneInspector(); };
       });
       body.querySelectorAll('[data-w-bio-cad]').forEach(btn => {
-        btn.onclick = () => { w.bio.cadenceMinutes = parseInt(btn.dataset.wBioCad, 10) || 0; markSceneDirty(true); };
+        btn.onclick = () => { w.bio.cadenceMinutes = parseInt(btn.dataset.wBioCad, 10) || 0; commitWidgetLive('bio'); renderSceneInspector(); };
       });
       body.querySelectorAll('[data-w-bio-dur]').forEach(btn => {
-        btn.onclick = () => { w.bio.showSeconds = parseInt(btn.dataset.wBioDur, 10) || 20; markSceneDirty(true); };
+        btn.onclick = () => { w.bio.showSeconds = parseInt(btn.dataset.wBioDur, 10) || 20; commitWidgetLive('bio'); renderSceneInspector(); };
       });
       body.querySelectorAll('[data-w-bio-slide]').forEach(btn => {
-        btn.onclick = () => { state.bioSlideEditIdx = parseInt(btn.dataset.wBioSlide, 10) || 0; renderSceneInspector(); renderSceneStage(); };
+        btn.onclick = () => { state.bioSlideEditIdx = parseInt(btn.dataset.wBioSlide, 10) || 0; renderSceneInspector(); };
       });
       const btnAdd = document.getElementById('btnWBioAddSlide');
       if (btnAdd) {
         btnAdd.onclick = () => {
           w.bio.slides = bioSlides.concat([{ kicker: 'DID YOU KNOW?', title: 'New Fact', body: '' }]);
           state.bioSlideEditIdx = w.bio.slides.length - 1;
-          markSceneDirty(true);
+          commitWidgetLive('bio');
+          renderSceneInspector();
         };
       }
       const btnDel = document.getElementById('btnWBioDelSlide');
@@ -2052,132 +1774,44 @@
           if (bioSlides.length <= 1) return;
           w.bio.slides = bioSlides.filter((_, i) => i !== state.bioSlideEditIdx);
           state.bioSlideEditIdx = Math.max(0, state.bioSlideEditIdx - 1);
-          markSceneDirty(true);
+          commitWidgetLive('bio');
+          renderSceneInspector();
         };
       }
       const inK = document.getElementById('inWBioKicker');
       const inT = document.getElementById('inWBioTitle');
       const inBd = document.getElementById('inWBioBody');
-      if (inK) inK.oninput = () => { curSlide.kicker = inK.value; markSceneDirty(false); };
-      if (inT) inT.oninput = () => { curSlide.title = inT.value; markSceneDirty(false); };
-      if (inBd) inBd.oninput = () => { curSlide.body = inBd.value; markSceneDirty(false); };
+      if (inK) inK.oninput = () => { curSlide.kicker = inK.value; scheduleDebouncedSave('widget:bio', () => commitWidgetLive('bio'), 500); };
+      if (inT) inT.oninput = () => { curSlide.title = inT.value; scheduleDebouncedSave('widget:bio', () => commitWidgetLive('bio'), 500); };
+      if (inBd) inBd.oninput = () => { curSlide.body = inBd.value; scheduleDebouncedSave('widget:bio', () => commitWidgetLive('bio'), 550); };
     } else if (exp === 'activity') {
       body.querySelectorAll('[data-w-act-corner]').forEach(btn => {
-        btn.onclick = () => { w.activity.corner = btn.dataset.wActCorner; markSceneDirty(true); };
+        btn.onclick = () => { w.activity.corner = btn.dataset.wActCorner; commitWidgetLive('activity'); renderSceneInspector(); };
       });
       body.querySelectorAll('[data-w-act-max]').forEach(btn => {
-        btn.onclick = () => { w.activity.maxItems = parseInt(btn.dataset.wActMax, 10) || 4; markSceneDirty(true); };
+        btn.onclick = () => { w.activity.maxItems = parseInt(btn.dataset.wActMax, 10) || 4; commitWidgetLive('activity'); renderSceneInspector(); };
       });
     } else if (exp === 'countdown') {
       const inL = document.getElementById('inWCdLabel');
       const inTm = document.getElementById('inWCdTime');
-      if (inL) inL.oninput = () => { w.countdown.label = inL.value; markSceneDirty(false); };
-      if (inTm) inTm.onchange = () => { w.countdown.targetTime = inTm.value || '16:30'; markSceneDirty(false); };
+      if (inL) inL.oninput = () => { w.countdown.label = inL.value; scheduleDebouncedSave('widget:countdown', () => commitWidgetLive('countdown'), 450); };
+      if (inTm) inTm.onchange = () => { w.countdown.targetTime = inTm.value || '16:30'; commitWidgetLive('countdown'); };
       body.querySelectorAll('[data-w-cd-pos]').forEach(btn => {
-        btn.onclick = () => { w.countdown.position = btn.dataset.wCdPos; markSceneDirty(true); };
+        btn.onclick = () => { w.countdown.position = btn.dataset.wCdPos; commitWidgetLive('countdown'); renderSceneInspector(); };
       });
       body.querySelectorAll('[data-w-cd-icon]').forEach(btn => {
-        btn.onclick = () => { w.countdown.icon = btn.dataset.wCdIcon; w.countdown.enabled = true; markSceneDirty(true); };
+        btn.onclick = () => { w.countdown.icon = btn.dataset.wCdIcon; commitWidgetLive('countdown'); renderSceneInspector(); };
       });
     } else if (exp === 'watermark') {
       const inT = document.getElementById('inWWmTitle');
       const inS = document.getElementById('inWWmSub');
-      if (inT) inT.oninput = () => { w.watermark.title = inT.value; markSceneDirty(false); };
-      if (inS) inS.oninput = () => { w.watermark.subtitle = inS.value; markSceneDirty(false); };
+      if (inT) inT.oninput = () => { w.watermark.title = inT.value; scheduleDebouncedSave('widget:watermark', () => commitWidgetLive('watermark'), 450); };
+      if (inS) inS.oninput = () => { w.watermark.subtitle = inS.value; scheduleDebouncedSave('widget:watermark', () => commitWidgetLive('watermark'), 450); };
       body.querySelectorAll('[data-w-wm-corner]').forEach(btn => {
-        btn.onclick = () => { w.watermark.corner = btn.dataset.wWmCorner; markSceneDirty(true); };
+        btn.onclick = () => { w.watermark.corner = btn.dataset.wWmCorner; commitWidgetLive('watermark'); renderSceneInspector(); };
       });
       const chkS = document.getElementById('chkWWmStatus');
-      if (chkS) chkS.onchange = () => { w.watermark.showStatus = chkS.checked; markSceneDirty(false); };
-    }
-  }
-
-  async function applySceneLive() {
-    if (!state.sceneDraft || state.sceneApplying) return;
-    const d = state.sceneDraft;
-    const cam = activeCameraInfo();
-    const camKey = cam?.name || state.sceneDraftCam;
-
-    if (d.banner.enabled && !d.banner.headline.trim()) {
-      selectSceneTool('banner', true);
-      showToast('Enter a banner headline before applying', false);
-      const inH = document.getElementById('inSceneBnHeadline');
-      if (inH) inH.focus();
-      return;
-    }
-
-    state.sceneApplying = true;
-    updateSceneApplyBar();
-    try {
-      // 1. Save HUD / Overlay toggles first (e.g. if HUD was turned off to free Top-Left)
-      await apiJson('/api/settings', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ overlays: d.hud }),
-      });
-
-      const pipPayload = camKey ? {
-        cameraKey: camKey,
-        enabled: !!d.pip.enabled,
-        sourceStream: d.pip.sourceStream || '',
-        corner: d.pip.corner || 'top-right',
-        sizePercent: d.pip.sizePercent || 24,
-        label: d.pip.label || '',
-      } : null;
-
-      const bnPayload = d.banner.enabled ? {
-        enabled: true,
-        style: d.banner.style,
-        icon: d.banner.icon,
-        size: d.banner.size,
-        kicker: (d.banner.kicker || '').trim(),
-        headline: (d.banner.headline || '').trim(),
-        subline: (d.banner.subline || '').trim(),
-        durationMinutes: d.banner.durationMinutes || 0,
-        ...(camKey ? { cameraKey: camKey, position: d.banner.position } : { defaultPosition: d.banner.position }),
-      } : { enabled: false };
-
-      // 2. Smart swap order: if new PiP conflicts with old live Banner, vacate/move Banner first
-      const liveBnOn = !!state.live?.breakingNews?.enabled;
-      const liveBnPos = getSavedBnPos(camKey);
-      const livePipOn = !!(cam && cam.pipEnabled);
-      const livePipPos = cam?.pipCorner || '';
-      const newPipBlocksOldBn = pipPayload && pipPayload.enabled && pipPayload.sourceStream && liveBnOn && overlayZonesConflict(pipPayload.corner, liveBnPos);
-      const newBnBlocksOldPip = bnPayload.enabled && livePipOn && overlayZonesConflict(d.banner.position, livePipPos);
-
-      if (newPipBlocksOldBn && newBnBlocksOldPip) {
-        // Direct A <-> B swap: temporarily hide banner, move PiP, then re-enable banner
-        await apiJson('/api/breaking-news', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: false }) });
-        if (pipPayload) await apiJson('/api/pip', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(pipPayload) });
-        await apiJson('/api/breaking-news', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(bnPayload) });
-      } else if (newPipBlocksOldBn) {
-        await apiJson('/api/breaking-news', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(bnPayload) });
-        if (pipPayload) await apiJson('/api/pip', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(pipPayload) });
-      } else {
-        if (pipPayload) await apiJson('/api/pip', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(pipPayload) });
-        await apiJson('/api/breaking-news', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(bnPayload) });
-      }
-
-      if (d.widgets) {
-        await apiJson('/api/channel-overlays', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(d.widgets),
-        });
-      }
-
-      state.sceneDirty = false;
-      await loadState();
-      ensureSceneDraft(true);
-      setSceneMode('live');
-      renderSceneInspector();
-      setTimeout(fetchScreenFrame, 250);
-      showToast('Scene updated live', true);
-    } catch (e) {
-      showToast(e.message || 'Failed to apply scene', false);
-    } finally {
-      state.sceneApplying = false;
-      updateSceneApplyBar();
+      if (chkS) chkS.onchange = () => { w.watermark.showStatus = chkS.checked; commitWidgetLive('watermark'); };
     }
   }
 
@@ -2249,19 +1883,19 @@
     const waitTxt = document.getElementById('previewWaitingText');
     if (waitTxt) waitTxt.textContent = camName ? `Waiting for video from ${camName}…` : 'Waiting for video…';
 
-    const hasImg = (state.sceneMode === 'edit' && !!state.rawFrameUrl) || state.screenLoaded;
+    const hasImg = state.screenLoaded;
     imgEl.style.display = hasImg ? 'block' : 'none';
     waitEl.style.display = hasImg ? 'none' : 'flex';
 
     const ageSec = state.lastScreenAt ? (Date.now() - state.lastScreenAt) / 1000 : 0;
-    const noSignal = state.sceneMode === 'live' && state.screenLoaded && ageSec > 10;
+    const noSignal = state.screenLoaded && ageSec > 10;
     imgEl.classList.toggle('snap-dim', noSignal);
     if (noSigEl) {
       noSigEl.style.display = noSignal ? 'flex' : 'none';
       if (noSignal) noSigEl.textContent = `No signal — last frame ${fmtDuration(ageSec)} ago`;
     }
     if (ageEl) {
-      const showAge = state.sceneMode === 'live' && state.screenLoaded && !noSignal && ageSec > 6;
+      const showAge = state.screenLoaded && !noSignal && ageSec > 6;
       ageEl.style.display = showAge ? 'block' : 'none';
       if (showAge) ageEl.textContent = `updated ${fmtDuration(ageSec)} ago`;
     }
@@ -2270,12 +1904,11 @@
   async function selectCamera(index) {
     if (state.live && state.live.activeIndex === index && state.pendingCamIndex === null) return;
     state.pendingCamIndex = index;
-    state.sceneDirty = false;
     state.sceneDraft = null;
     updateCameraListDom();
     ensureSceneDraft(true);
     renderSceneInspector();
-    renderSceneStage();
+    updateLiveStatusBar();
     try {
       await apiJson('/api/camera', {
         method: 'POST',
@@ -2284,7 +1917,7 @@
       });
       setTimeout(() => {
         loadState();
-        if (state.sceneMode === 'edit') fetchRawFrames();
+        fetchScreenFrame();
       }, 250);
     } catch (e) {
       state.pendingCamIndex = null;
@@ -2293,60 +1926,9 @@
     }
   }
 
-  // ── Clean raw camera snapshot fetcher for Edit Scene mode ──────────────────
-  async function fetchRawFrames() {
-    if (state.hidden || state.tab !== 'cameras' || state.sceneMode !== 'edit') return;
-    const cam = activeCameraInfo();
-    const mainSrc = cam?.streamName || cam?.name || '';
-    if (mainSrc && !state.rawFrameFetching) {
-      state.rawFrameFetching = true;
-      try {
-        const r = await apiFetch(`/api/raw-frame.jpg?src=${encodeURIComponent(mainSrc)}&t=${Date.now()}`, { cache: 'no-store' });
-        if (r.status === 200) {
-          const blob = await r.blob();
-          const url = URL.createObjectURL(blob);
-          const prev = state.rawFrameUrl;
-          state.rawFrameUrl = url;
-          state.rawFrameSrc = mainSrc;
-          updateStageBackgroundImg();
-          updatePreviewOverlayDom();
-          if (prev) setTimeout(() => URL.revokeObjectURL(prev), 600);
-        }
-      } catch (_) {
-      } finally {
-        state.rawFrameFetching = false;
-      }
-    }
-    const pipSrc = (state.sceneDraft?.pip?.enabled && state.sceneDraft?.pip?.sourceStream) ? state.sceneDraft.pip.sourceStream : '';
-    if (pipSrc && !state.rawPipFetching) {
-      state.rawPipFetching = true;
-      try {
-        const r = await apiFetch(`/api/raw-frame.jpg?src=${encodeURIComponent(pipSrc)}&t=${Date.now()}`, { cache: 'no-store' });
-        if (r.status === 200) {
-          const blob = await r.blob();
-          const url = URL.createObjectURL(blob);
-          const prev = state.rawPipUrl;
-          state.rawPipUrl = url;
-          state.rawPipSrc = pipSrc;
-          const pipImg = document.querySelector('#sceneCanvas1080 .stage-pip-img');
-          if (pipImg) pipImg.src = url;
-          else renderSceneStage();
-          if (prev) setTimeout(() => URL.revokeObjectURL(prev), 600);
-        }
-      } catch (_) {
-      } finally {
-        state.rawPipFetching = false;
-      }
-    }
-  }
-
   // ── Screen.jpg preloader ───────────────────────────────────────────────────
   async function fetchScreenFrame() {
     if (state.hidden || state.screenFetching) return;
-    if (state.tab === 'cameras' && state.sceneMode === 'edit' && !state.maskModal) {
-      fetchRawFrames();
-      return;
-    }
     const needPreview = state.tab === 'cameras' || !!state.maskModal;
     if (!needPreview) return;
     state.screenFetching = true;
@@ -2359,10 +1941,8 @@
         state.lastScreenUrl = url;
         state.screenLoaded = true;
         state.lastScreenAt = Date.now();
-        if (state.sceneMode === 'live' || EMBED) {
-          const imgEl = document.getElementById('previewImg');
-          if (imgEl) imgEl.src = url;
-        }
+        const imgEl = document.getElementById('previewImg');
+        if (imgEl) imgEl.src = url;
         const maskImg = document.getElementById('maskPreviewImg');
         if (maskImg) maskImg.src = url;
         if (prevUrl) setTimeout(() => URL.revokeObjectURL(prevUrl), 500);
@@ -2612,15 +2192,13 @@
   // ── Jump straight into the unified Scene Composer with PiP selected ────────
   async function openPipModal(cameraKey, title, camIndex) {
     state.sceneTool = 'pip';
-    state.sceneMode = 'edit';
     if (state.tab !== 'cameras') {
       switchTab('cameras');
     }
     if (typeof camIndex === 'number' && !isNaN(camIndex) && camIndex >= 0) {
       await selectCamera(camIndex);
     }
-    setSceneMode('edit');
-    selectSceneTool('pip', true);
+    selectSceneTool('pip');
   }
 
   // ── YouTube Tab (ha-rtsp-switcher + Terrapin RTMP tiles) ───────────────────
@@ -3786,7 +3364,6 @@
   }
   window.addEventListener('resize', () => {
     if (state.tab === 'cameras') {
-      if (state.sceneMode === 'edit') renderSceneStage();
       scaleStyleThumbs(document.getElementById('sceneInspector'));
     }
   });
