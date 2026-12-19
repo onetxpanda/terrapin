@@ -4,6 +4,11 @@ import QtQuick.Layouts
 Item {
     id: hud
 
+    FontLoader {
+        id: phosphorFont
+        source: "qrc:/fonts/Phosphor.ttf"
+    }
+
     property bool isYard: false
     property bool showHeader: true
     property bool showClock: true
@@ -67,6 +72,32 @@ Item {
         if (r < 0.0) return 0.0
         if (r > 1.0) return 1.0
         return r
+    }
+
+    function weatherGlyph(cond) {
+        var c = String(cond || "").toLowerCase()
+        if (c === "sunny" || c === "clear") return "\uE472"        // sun
+        if (c === "clear-night") return "\uE58E"                   // moon-stars
+        if (c === "partlycloudy") return "\uE540"                  // cloud-sun
+        if (c === "cloudy") return "\uE1AA"                        // cloud
+        if (c === "rainy" || c === "pouring") return "\uE1B4"      // cloud-rain
+        if (c === "lightning" || c === "lightning-rainy") return "\uE1B2" // cloud-lightning
+        if (c === "snowy" || c === "snowy-rainy" || c === "hail") return "\uE1B8" // cloud-snow
+        if (c === "fog") return "\uE53C"                           // cloud-fog
+        if (c === "windy" || c === "windy-variant") return "\uE5D2" // wind
+        return "\uE1AA"                                            // cloud fallback
+    }
+
+    function weatherColor(cond) {
+        var c = String(cond || "").toLowerCase()
+        if (c === "sunny" || c === "clear") return "#FDE047"
+        if (c === "clear-night") return "#A5B4FC"
+        if (c === "partlycloudy") return "#FCD34D"
+        if (c === "rainy" || c === "pouring") return "#60A5FA"
+        if (c === "lightning" || c === "lightning-rainy") return "#FDE047"
+        if (c === "snowy" || c === "snowy-rainy" || c === "hail") return "#E0F2FE"
+        if (c === "windy" || c === "windy-variant") return "#7DD3FC"
+        return "#CBD5E1"
     }
 
     function actionLabel(act) {
@@ -359,122 +390,20 @@ Item {
                                         font.letterSpacing: 0.8
                                     }
 
-                                    Canvas {
-                                        id: wxCanvas
+                                    Item {
                                         Layout.alignment: Qt.AlignHCenter
                                         Layout.preferredWidth: 42
                                         Layout.preferredHeight: 42
-                                        property string cond: String(modelData.cond || "").toLowerCase()
-                                        onCondChanged: requestPaint()
-                                        Component.onCompleted: requestPaint()
+                                        readonly property string cond: String(modelData.cond || "").toLowerCase()
 
-                                        onPaint: {
-                                            var ctx = getContext("2d")
-                                            ctx.reset()
-                                            ctx.clearRect(0, 0, width, height)
-                                            ctx.scale(width / 36.0, height / 36.0)
-                                            var c = cond
-                                            var drawCloud = function(ox, oy, s, fill) {
-                                                ctx.fillStyle = fill
-                                                ctx.beginPath()
-                                                ctx.arc(ox + 11 * s, oy + 19 * s, 6.5 * s, Math.PI * 0.5, Math.PI * 1.5)
-                                                ctx.arc(ox + 17 * s, oy + 14 * s, 7.5 * s, Math.PI, Math.PI * 1.95)
-                                                ctx.arc(ox + 24.5 * s, oy + 18.5 * s, 6 * s, Math.PI * 1.45, Math.PI * 0.5)
-                                                ctx.closePath()
-                                                ctx.fill()
-                                            }
-                                            var drawSun = function(cx, cy, r, rayLen) {
-                                                ctx.fillStyle = "#FBBF24"
-                                                ctx.strokeStyle = "#FBBF24"
-                                                ctx.lineWidth = 2.2
-                                                ctx.lineCap = "round"
-                                                ctx.beginPath()
-                                                ctx.arc(cx, cy, r, 0, Math.PI * 2)
-                                                ctx.fill()
-                                                for (var i = 0; i < 8; i++) {
-                                                    var a = i * Math.PI / 4
-                                                    ctx.beginPath()
-                                                    ctx.moveTo(cx + Math.cos(a) * (r + 2.8), cy + Math.sin(a) * (r + 2.8))
-                                                    ctx.lineTo(cx + Math.cos(a) * (r + 2.8 + rayLen), cy + Math.sin(a) * (r + 2.8 + rayLen))
-                                                    ctx.stroke()
-                                                }
-                                            }
-
-                                            if (c === "sunny" || c === "clear") {
-                                                drawSun(18, 18, 7.2, 4.2)
-                                            } else if (c === "clear-night") {
-                                                ctx.fillStyle = "#93C5FD"
-                                                ctx.beginPath()
-                                                ctx.arc(17, 18, 10, 0.35 * Math.PI, 1.85 * Math.PI)
-                                                ctx.arc(21.5, 14.5, 8.2, 1.75 * Math.PI, 0.55 * Math.PI, true)
-                                                ctx.closePath()
-                                                ctx.fill()
-                                                ctx.fillStyle = "#E0F2FE"
-                                                ctx.beginPath(); ctx.arc(26.5, 11, 1.7, 0, Math.PI * 2); ctx.fill()
-                                                ctx.beginPath(); ctx.arc(29, 17, 1.2, 0, Math.PI * 2); ctx.fill()
-                                            } else if (c === "partlycloudy") {
-                                                drawSun(23, 12.5, 5.2, 3.0)
-                                                drawCloud(-1, 3, 1.0, "#E2E8F0")
-                                            } else if (c === "cloudy") {
-                                                drawCloud(3, -1, 0.88, "#94A3B8")
-                                                drawCloud(-1, 4, 1.02, "#CBD5E1")
-                                            } else if (c === "rainy" || c === "pouring") {
-                                                drawCloud(0, -2, 0.98, "#CBD5E1")
-                                                ctx.strokeStyle = "#60A5FA"
-                                                ctx.lineWidth = 2.3
-                                                ctx.lineCap = "round"
-                                                var xs = c === "pouring" ? [10, 15.5, 21, 26.5] : [12, 18, 24]
-                                                for (var r = 0; r < xs.length; r++) {
-                                                    ctx.beginPath()
-                                                    ctx.moveTo(xs[r], 24.5)
-                                                    ctx.lineTo(xs[r] - 2.4, 31.5)
-                                                    ctx.stroke()
-                                                }
-                                            } else if (c === "lightning" || c === "lightning-rainy") {
-                                                drawCloud(0, -3, 0.98, "#CBD5E1")
-                                                ctx.fillStyle = "#FCD34D"
-                                                ctx.beginPath()
-                                                ctx.moveTo(19, 21)
-                                                ctx.lineTo(13.5, 28)
-                                                ctx.lineTo(17.5, 28)
-                                                ctx.lineTo(15.5, 34.5)
-                                                ctx.lineTo(23.5, 25.8)
-                                                ctx.lineTo(19.2, 25.8)
-                                                ctx.closePath()
-                                                ctx.fill()
-                                                if (c === "lightning-rainy") {
-                                                    ctx.strokeStyle = "#60A5FA"
-                                                    ctx.lineWidth = 2.0
-                                                    ctx.lineCap = "round"
-                                                    ctx.beginPath(); ctx.moveTo(10.5, 25); ctx.lineTo(8.5, 31); ctx.stroke()
-                                                    ctx.beginPath(); ctx.moveTo(26.5, 25); ctx.lineTo(24.5, 31); ctx.stroke()
-                                                }
-                                            } else if (c === "snowy" || c === "snowy-rainy" || c === "hail") {
-                                                drawCloud(0, -2, 0.98, "#CBD5E1")
-                                                ctx.fillStyle = "#E0F2FE"
-                                                var pts = [[12, 26], [18, 29], [24, 26], [14.5, 32], [21.5, 32]]
-                                                for (var s = 0; s < pts.length; s++) {
-                                                    ctx.beginPath()
-                                                    ctx.arc(pts[s][0], pts[s][1], 1.8, 0, Math.PI * 2)
-                                                    ctx.fill()
-                                                }
-                                            } else if (c === "fog") {
-                                                ctx.strokeStyle = "#94A3B8"
-                                                ctx.lineWidth = 2.8
-                                                ctx.lineCap = "round"
-                                                ctx.beginPath(); ctx.moveTo(6, 12); ctx.lineTo(30, 12); ctx.stroke()
-                                                ctx.beginPath(); ctx.moveTo(9, 18.5); ctx.lineTo(28, 18.5); ctx.stroke()
-                                                ctx.beginPath(); ctx.moveTo(6, 25); ctx.lineTo(25, 25); ctx.stroke()
-                                            } else if (c === "windy" || c === "windy-variant") {
-                                                ctx.strokeStyle = "#7DD3FC"
-                                                ctx.lineWidth = 2.4
-                                                ctx.lineCap = "round"
-                                                ctx.beginPath(); ctx.moveTo(5, 13); ctx.lineTo(23, 13); ctx.arc(23, 10, 3, Math.PI * 0.5, -Math.PI * 0.8, true); ctx.stroke()
-                                                ctx.beginPath(); ctx.moveTo(5, 19); ctx.lineTo(28, 19); ctx.arc(28, 22, 3, -Math.PI * 0.5, Math.PI * 0.8, false); ctx.stroke()
-                                                ctx.beginPath(); ctx.moveTo(9, 25); ctx.lineTo(21, 25); ctx.stroke()
-                                            } else {
-                                                drawCloud(0, 2, 1.0, "#CBD5E1")
-                                            }
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: hud.weatherGlyph(parent.cond)
+                                            font.family: phosphorFont.name
+                                            font.pixelSize: 38
+                                            color: hud.weatherColor(parent.cond)
+                                            style: Text.Outline
+                                            styleColor: color
                                         }
                                     }
 
