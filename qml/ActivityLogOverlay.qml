@@ -32,6 +32,7 @@ Item {
         if (kind === "house") return "#34D399"
         if (kind === "yard") return "#A3E635"
         if (kind === "uv") return "#FBBF24"
+        if (kind === "nap") return "#C084FC"
         if (kind === "night") return "#818CF8"
         if (kind === "day") return "#38BDF8"
         return "#94A3B8"
@@ -39,6 +40,7 @@ Item {
 
     function statusDotColor(st) {
         var s = String(st || "").toLowerCase()
+        if (s.indexOf("nap") >= 0) return "#C084FC"
         if (s.indexOf("sleep") >= 0 || s.indexOf("bed") >= 0) return "#818CF8"
         if (s.indexOf("yard") >= 0 || s.indexOf("out") >= 0) return "#A3E635"
         if (s.indexOf("inside") >= 0 || s.indexOf("house") >= 0) return "#34D399"
