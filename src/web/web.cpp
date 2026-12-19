@@ -1955,7 +1955,7 @@ void Web::serve() {
         sendJson(res, out);
     });
 
-    m_server->Get("/api/channel-overlays", [this, sendJson](const httplib::Request &, httplib::Response &res) {
+    m_server->Get("/api/channel-overlays", [this](const httplib::Request &, httplib::Response &res) {
         m_lastViewerMs.store(nowMs());
         QJsonObject out;
         if (!runOnUiThread([&]() { out = buildChannelOverlaysJson(); })) {
@@ -1965,7 +1965,7 @@ void Web::serve() {
         sendJson(res, out);
     });
 
-    m_server->Post("/api/channel-overlays", [this, sendJson](const httplib::Request &req, httplib::Response &res) {
+    m_server->Post("/api/channel-overlays", [this](const httplib::Request &req, httplib::Response &res) {
         m_lastViewerMs.store(nowMs());
         const QJsonDocument doc = QJsonDocument::fromJson(QByteArray::fromStdString(req.body));
         if (!doc.isObject()) {
