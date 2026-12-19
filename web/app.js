@@ -794,11 +794,12 @@
     if (!d) return occ;
     const allZones = ['top-full', 'top-left', 'top-center', 'top-right', 'mid-left', 'mid-right', 'bottom-left', 'bottom-center', 'bottom-right', 'bottom-full'];
     const mark = (zOcc, tag, name) => {
+      if (!zOcc) return;
       for (const z of allZones) {
         if (overlayZonesConflict(z, zOcc) && !occ[z]) occ[z] = { tag, name };
       }
     };
-    if (d.hud.showEnvironmentalOverlay) {
+    if (exclude !== 'hud' && d.hud.showEnvironmentalOverlay) {
       mark('top-left', 'HUD', 'Habitat HUD');
     }
     if (exclude !== 'pip' && d.pip.enabled && d.pip.sourceStream) {
@@ -807,7 +808,27 @@
     if (exclude !== 'banner' && d.banner.enabled) {
       mark(d.banner.position, 'Banner', 'Banner');
     }
+    const w = d.widgets || {};
+    if (exclude !== 'bio' && w.bio?.enabled) {
+      mark(w.bio.corner, 'Bio', 'Fact Card');
+    }
+    if (exclude !== 'activity' && w.activity?.enabled) {
+      mark(w.activity.corner, 'Log', 'Activity Log');
+    }
+    if (exclude !== 'countdown' && w.countdown?.enabled) {
+      mark(w.countdown.position, 'Timer', 'Countdown');
+    }
+    if (exclude !== 'watermark' && w.watermark?.enabled) {
+      mark(w.watermark.corner, 'Logo', 'Watermark');
+    }
     return occ;
+  }
+
+  function firstFreeFrom(occ, allowed) {
+    for (const z of allowed) {
+      if (!occ[z]) return z;
+    }
+    return null;
   }
 
   function selectSceneTool(tool) {
@@ -1531,11 +1552,37 @@
     ];
     const iconIds = ['hibiscus', 'clover', 'lettuce', 'cactus', 'tortoise', 'strawberry', 'sun', 'bath', 'moon'];
 
-    const renderCornerChips = (attr, cur) => `
-      <div class="zone-grid-2">
-        ${corners6.map(c => `<button type="button" class="zone-btn${cur === c.id ? ' active' : ''}" ${attr}="${c.id}" title="${esc(prettyZoneName(c.id))}">${c.lbl}</button>`).join('')}
-      </div>
-    `;
+    const renderCornerChips = (widgetId, attr, cur) => {
+      const occ = getDraftOccupiedZones(widgetId);
+      return `
+        <div class="zone-grid-2">
+          ${corners6.map(c => {
+            const isAct = cur === c.id;
+            const blocked = !isAct && occ[c.id];
+            if (blocked) {
+              return `<button type="button" class="zone-btn occupied" disabled title="Occupied by ${esc(blocked.name)}">${c.lbl}<span class="zone-occ-tag">${esc(blocked.tag)}</span></button>`;
+            }
+            return `<button type="button" class="zone-btn${isAct ? ' active' : ''}" ${attr}="${c.id}" title="${esc(prettyZoneName(c.id))}">${c.lbl}</button>`;
+          }).join('')}
+        </div>
+      `;
+    };
+
+    const renderCountdownPosChips = (cur) => {
+      const occ = getDraftOccupiedZones('countdown');
+      return `
+        <div class="chip-strip">
+          ${cdPosList.map(p => {
+            const isAct = cur === p.id;
+            const blocked = !isAct && occ[p.id];
+            if (blocked) {
+              return `<button type="button" class="chip-btn occupied" disabled title="Occupied by ${esc(blocked.name)}">${p.lbl} (${esc(blocked.tag)})</button>`;
+            }
+            return `<button type="button" class="chip-btn${isAct ? ' active' : ''}" data-w-cd-pos="${p.id}">${p.lbl}</button>`;
+          }).join('')}
+        </div>
+      `;
+    };
 
     const bioSlides = (w.bio.slides && w.bio.slides.length) ? w.bio.slides : [{ kicker: 'MEET THE TORTOISE', title: 'Pickle the Sulcata', body: '' }];
     if (state.bioSlideEditIdx >= bioSlides.length) state.bioSlideEditIdx = Math.max(0, bioSlides.length - 1);
@@ -1600,8 +1647,8 @@
         enabled: !!w.bio.enabled,
         content: () => `
           <div class="insp-section">
-            <div class="insp-label">Corner</div>
-            ${renderCornerChips('data-w-bio-corner', w.bio.corner)}
+            <div class="insp-label">Position</div>
+            ${renderCornerChips('bio', 'data-w-bio-corner', w.bio.corner)}
           </div>
           <div class="insp-section">
             <div class="insp-label">Repeat Cadence</div>
@@ -1641,8 +1688,8 @@
         enabled: !!w.activity.enabled,
         content: () => `
           <div class="insp-section">
-            <div class="insp-label">Corner</div>
-            ${renderCornerChips('data-w-act-corner', w.activity.corner)}
+            <div class="insp-label">Position</div>
+            ${renderCornerChips('activity', 'data-w-act-corner', w.activity.corner)}
           </div>
           <div class="insp-section">
             <div class="insp-label">Visible Rows</div>
@@ -1671,9 +1718,7 @@
           </div>
           <div class="insp-section">
             <div class="insp-label">Position</div>
-            <div class="chip-strip">
-              ${cdPosList.map(p => `<button type="button" class="chip-btn${w.countdown.position === p.id ? ' active' : ''}" data-w-cd-pos="${p.id}">${p.lbl}</button>`).join('')}
-            </div>
+            ${renderCountdownPosChips(w.countdown.position)}
           </div>
           <div class="insp-section">
             <div class="insp-label">Icon</div>
@@ -1700,8 +1745,8 @@
             </div>
           </div>
           <div class="insp-section">
-            <div class="insp-label">Corner</div>
-            ${renderCornerChips('data-w-wm-corner', w.watermark.corner)}
+            <div class="insp-label">Position</div>
+            ${renderCornerChips('watermark', 'data-w-wm-corner', w.watermark.corner)}
           </div>
           <label class="toggle-row insp-toggle-item" style="margin-top:2px;">
             <span>
@@ -1747,12 +1792,28 @@
     body.querySelectorAll('[data-w-toggle]').forEach(inp => {
       inp.onchange = () => {
         const id = inp.dataset.wToggle;
-        if (w[id]) {
-          w[id].enabled = inp.checked;
-          const cardEl = inp.closest('.w-acc-item');
-          if (cardEl) cardEl.classList.toggle('is-on', inp.checked);
-          commitWidgetLive(id);
+        if (!w[id]) return;
+        const wantOn = inp.checked;
+        if (wantOn && (id === 'bio' || id === 'activity' || id === 'watermark' || id === 'countdown')) {
+          const posKey = id === 'countdown' ? 'position' : 'corner';
+          const allowed = id === 'countdown'
+            ? ['top-center', 'top-right', 'mid-right', 'mid-left', 'bottom-center', 'bottom-right', 'bottom-left']
+            : ['bottom-right', 'bottom-left', 'top-right', 'mid-right', 'mid-left', 'top-left'];
+          const occ = getDraftOccupiedZones(id);
+          if (occ[w[id][posKey]]) {
+            const free = firstFreeFrom(occ, allowed);
+            if (!free) {
+              inp.checked = false;
+              w[id].enabled = false;
+              showToast('No free position available — move or disable another overlay first', false);
+              return;
+            }
+            w[id][posKey] = free;
+          }
         }
+        w[id].enabled = wantOn;
+        commitWidgetLive(id);
+        renderSceneInspector();
       };
     });
 
@@ -1798,7 +1859,7 @@
       }
     } else if (exp === 'bio') {
       body.querySelectorAll('[data-w-bio-corner]').forEach(btn => {
-        btn.onclick = () => { w.bio.corner = btn.dataset.wBioCorner; commitWidgetLive('bio'); renderSceneInspector(); };
+        btn.onclick = () => { if (btn.disabled) return; w.bio.corner = btn.dataset.wBioCorner; commitWidgetLive('bio'); renderSceneInspector(); };
       });
       body.querySelectorAll('[data-w-bio-cad]').forEach(btn => {
         btn.onclick = () => { w.bio.cadenceMinutes = parseInt(btn.dataset.wBioCad, 10) || 0; commitWidgetLive('bio'); renderSceneInspector(); };
@@ -1836,7 +1897,7 @@
       if (inBd) inBd.oninput = () => { curSlide.body = inBd.value; scheduleDebouncedSave('widget:bio', () => commitWidgetLive('bio'), 550); };
     } else if (exp === 'activity') {
       body.querySelectorAll('[data-w-act-corner]').forEach(btn => {
-        btn.onclick = () => { w.activity.corner = btn.dataset.wActCorner; commitWidgetLive('activity'); renderSceneInspector(); };
+        btn.onclick = () => { if (btn.disabled) return; w.activity.corner = btn.dataset.wActCorner; commitWidgetLive('activity'); renderSceneInspector(); };
       });
       body.querySelectorAll('[data-w-act-max]').forEach(btn => {
         btn.onclick = () => { w.activity.maxItems = parseInt(btn.dataset.wActMax, 10) || 4; commitWidgetLive('activity'); renderSceneInspector(); };
@@ -1847,7 +1908,7 @@
       if (inL) inL.oninput = () => { w.countdown.label = inL.value; scheduleDebouncedSave('widget:countdown', () => commitWidgetLive('countdown'), 450); };
       if (inTm) inTm.onchange = () => { w.countdown.targetTime = inTm.value || '16:30'; commitWidgetLive('countdown'); };
       body.querySelectorAll('[data-w-cd-pos]').forEach(btn => {
-        btn.onclick = () => { w.countdown.position = btn.dataset.wCdPos; commitWidgetLive('countdown'); renderSceneInspector(); };
+        btn.onclick = () => { if (btn.disabled) return; w.countdown.position = btn.dataset.wCdPos; commitWidgetLive('countdown'); renderSceneInspector(); };
       });
       body.querySelectorAll('[data-w-cd-icon]').forEach(btn => {
         btn.onclick = () => { w.countdown.icon = btn.dataset.wCdIcon; commitWidgetLive('countdown'); renderSceneInspector(); };
@@ -1858,7 +1919,7 @@
       if (inT) inT.oninput = () => { w.watermark.title = inT.value; scheduleDebouncedSave('widget:watermark', () => commitWidgetLive('watermark'), 450); };
       if (inS) inS.oninput = () => { w.watermark.subtitle = inS.value; scheduleDebouncedSave('widget:watermark', () => commitWidgetLive('watermark'), 450); };
       body.querySelectorAll('[data-w-wm-corner]').forEach(btn => {
-        btn.onclick = () => { w.watermark.corner = btn.dataset.wWmCorner; commitWidgetLive('watermark'); renderSceneInspector(); };
+        btn.onclick = () => { if (btn.disabled) return; w.watermark.corner = btn.dataset.wWmCorner; commitWidgetLive('watermark'); renderSceneInspector(); };
       });
       const chkS = document.getElementById('chkWWmStatus');
       if (chkS) chkS.onchange = () => { w.watermark.showStatus = chkS.checked; commitWidgetLive('watermark'); };

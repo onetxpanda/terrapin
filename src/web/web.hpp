@@ -79,6 +79,10 @@ private:
     void loadChannelOverlays();
     void saveChannelOverlays() const;
     void applyChannelOverlaysToQml();
+    QString findOverlayZoneConflict(const QString &excludeKey,
+                                    const QString &desiredZone,
+                                    const QString &cameraKey,
+                                    const QJsonObject *candidateWidgets = nullptr) const;
 
     QString renderHtmlPage(const QString &ingressPath, bool embed) const;
     QByteArray loadResourceBytes(const QString &qrcPath) const;

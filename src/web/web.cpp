@@ -654,6 +654,69 @@ QJsonObject Web::buildChannelOverlaysJson() const {
     return m_channelOverlays;
 }
 
+QString Web::findOverlayZoneConflict(const QString &excludeKey,
+                                     const QString &desiredZone,
+                                     const QString &cameraKey,
+                                     const QJsonObject *candidateWidgets) const {
+    if (desiredZone.isEmpty()) {
+        return {};
+    }
+    QString camKey = cameraKey.trimmed();
+    if (camKey.isEmpty() && m_window) {
+        camKey = m_window->property("activeCameraKey").toString().trimmed();
+    }
+
+    if (excludeKey != QStringLiteral("hud")) {
+        const bool hudOn = !m_appSettings || m_appSettings->property("showEnvironmentalOverlay").toBool();
+        if (hudOn && overlayZonesConflict(desiredZone, QStringLiteral("top-left"))) {
+            return QStringLiteral("%1 is occupied by Habitat HUD").arg(prettyZoneLabel(desiredZone));
+        }
+    }
+
+    if (excludeKey != QStringLiteral("pip") && m_go2rtc && !camKey.isEmpty()) {
+        const QVariantMap pip = m_go2rtc->pipConfigFor(camKey);
+        const bool pipOn = pip.value("enabled").toBool() && !pip.value("sourceStream").toString().trimmed().isEmpty();
+        const QString pipCorner = pip.value("corner").toString().trimmed();
+        if (pipOn && overlayZonesConflict(desiredZone, pipCorner)) {
+            return QStringLiteral("%1 is occupied by PiP overlay").arg(prettyZoneLabel(desiredZone));
+        }
+    }
+
+    if (excludeKey != QStringLiteral("banner") && m_bnEnabled) {
+        const QString bnPos = (!camKey.isEmpty() && m_bnCameraPositions.contains(camKey))
+            ? m_bnCameraPositions.value(camKey).toString()
+            : m_bnDefaultPosition;
+        if (overlayZonesConflict(desiredZone, bnPos)) {
+            return QStringLiteral("%1 is occupied by Banner").arg(prettyZoneLabel(desiredZone));
+        }
+    }
+
+    const QJsonObject &co = candidateWidgets ? *candidateWidgets : m_channelOverlays;
+    struct WidgetSlot {
+        const char *key;
+        const char *posField;
+        const char *label;
+    };
+    static const WidgetSlot kWidgets[] = {
+        { "bio", "corner", "Fact Card" },
+        { "activity", "corner", "Activity Log" },
+        { "countdown", "position", "Countdown" },
+        { "watermark", "corner", "Watermark" },
+    };
+    for (const auto &ws : kWidgets) {
+        const QString k = QLatin1String(ws.key);
+        if (excludeKey == k) continue;
+        const QJsonObject wObj = co.value(k).toObject();
+        if (!wObj.value("enabled").toBool()) continue;
+        const QString wPos = wObj.value(QLatin1String(ws.posField)).toString().trimmed();
+        if (!wPos.isEmpty() && overlayZonesConflict(desiredZone, wPos)) {
+            return QStringLiteral("%1 is occupied by %2").arg(prettyZoneLabel(desiredZone), QLatin1String(ws.label));
+        }
+    }
+
+    return {};
+}
+
 void Web::refreshStateCache() {
     if (!m_window || !m_running.load()) {
         return;
@@ -1678,19 +1741,9 @@ void Web::serve() {
                     ? obj.value("corner").toString().trimmed()
                     : cur.value("corner").toString().trimmed();
                 if (wantEnabled && !wantSource.isEmpty() && !wantCorner.isEmpty()) {
-                    const bool hudOn = !m_appSettings || m_appSettings->property("showEnvironmentalOverlay").toBool();
-                    if (hudOn && overlayZonesConflict(wantCorner, QStringLiteral("top-left"))) {
-                        conflictErr = QStringLiteral("%1 is occupied by Habitat HUD").arg(prettyZoneLabel(wantCorner));
+                    conflictErr = findOverlayZoneConflict(QStringLiteral("pip"), wantCorner, camKey);
+                    if (!conflictErr.isEmpty()) {
                         return;
-                    }
-                    if (m_bnEnabled) {
-                        const QString bnPos = m_bnCameraPositions.contains(camKey)
-                            ? m_bnCameraPositions.value(camKey).toString()
-                            : m_bnDefaultPosition;
-                        if (overlayZonesConflict(wantCorner, bnPos)) {
-                            conflictErr = QStringLiteral("%1 is occupied by Breaking News banner").arg(prettyZoneLabel(wantCorner));
-                            return;
-                        }
                     }
                 }
                 m_go2rtc->setPipConfig(camKey, obj.toVariantMap());
@@ -1886,21 +1939,10 @@ void Web::serve() {
                 } else if (!checkCam.isEmpty() && m_bnCameraPositions.contains(checkCam)) {
                     checkPos = m_bnCameraPositions.value(checkCam).toString();
                 }
-                const bool hudOn = !m_appSettings || m_appSettings->property("showEnvironmentalOverlay").toBool();
-                if (hudOn && overlayZonesConflict(checkPos, QStringLiteral("top-left"))) {
-                    err = QStringLiteral("%1 is occupied by Habitat HUD").arg(prettyZoneLabel(checkPos));
+                err = findOverlayZoneConflict(QStringLiteral("banner"), checkPos, checkCam);
+                if (!err.isEmpty()) {
                     out = buildBreakingNewsJson();
                     return;
-                }
-                if (m_go2rtc && !checkCam.isEmpty()) {
-                    QVariantMap pip = m_go2rtc->pipConfigFor(checkCam);
-                    const bool pipOn = pip.value("enabled").toBool() && !pip.value("sourceStream").toString().trimmed().isEmpty();
-                    const QString pipCorner = pip.value("corner").toString().trimmed();
-                    if (pipOn && overlayZonesConflict(checkPos, pipCorner)) {
-                        err = QStringLiteral("%1 is occupied by PiP overlay").arg(prettyZoneLabel(checkPos));
-                        out = buildBreakingNewsJson();
-                        return;
-                    }
                 }
             }
             if (obj.contains("defaultPosition")) {
@@ -1987,8 +2029,30 @@ void Web::serve() {
         }
         const QJsonObject patch = doc.object();
         QJsonObject out;
+        QString conflictErr;
         if (!runOnUiThread([&]() {
-            m_channelOverlays = mergeSanitizeChannelOverlays(m_channelOverlays, patch);
+            const QJsonObject candidate = mergeSanitizeChannelOverlays(m_channelOverlays, patch);
+            const QString activeCam = m_window ? m_window->property("activeCameraKey").toString().trimmed() : QString();
+            struct CheckSpec { const char *key; const char *posField; };
+            static const CheckSpec kChecks[] = {
+                { "bio", "corner" },
+                { "activity", "corner" },
+                { "countdown", "position" },
+                { "watermark", "corner" },
+            };
+            for (const auto &c : kChecks) {
+                const QString k = QLatin1String(c.key);
+                if (!patch.contains(k)) continue;
+                const QJsonObject wObj = candidate.value(k).toObject();
+                if (!wObj.value("enabled").toBool()) continue;
+                const QString pos = wObj.value(QLatin1String(c.posField)).toString().trimmed();
+                const QString err = findOverlayZoneConflict(k, pos, activeCam, &candidate);
+                if (!err.isEmpty()) {
+                    conflictErr = err;
+                    return;
+                }
+            }
+            m_channelOverlays = candidate;
             saveChannelOverlays();
             applyChannelOverlaysToQml();
             refreshStateCache();
@@ -1996,6 +2060,10 @@ void Web::serve() {
             out = buildChannelOverlaysJson();
         })) {
             sendJson(res, QJsonObject{{"error", "UI thread timeout"}}, 503);
+            return;
+        }
+        if (!conflictErr.isEmpty()) {
+            sendJson(res, QJsonObject{{"error", conflictErr}}, 409);
             return;
         }
         sendJson(res, out);

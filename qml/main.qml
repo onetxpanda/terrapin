@@ -406,6 +406,12 @@ ApplicationWindow {
         var actRect = (typeof activityLogOverlay !== "undefined" && activityLogOverlay && activityLogOverlay.active)
             ? { x: activityLogOverlay.x - 16, y: activityLogOverlay.y - 16, w: activityLogOverlay.width + 32, h: Math.max(140, activityLogOverlay.height) + 32 }
             : null
+        var cdRect = (typeof countdownOverlay !== "undefined" && countdownOverlay && countdownOverlay.active)
+            ? { x: countdownOverlay.x - 16, y: countdownOverlay.y - 16, w: countdownOverlay.width + 32, h: Math.max(60, countdownOverlay.height) + 32 }
+            : null
+        var wmRect = (typeof watermarkOverlay !== "undefined" && watermarkOverlay && watermarkOverlay.active)
+            ? { x: watermarkOverlay.x - 16, y: watermarkOverlay.y - 16, w: watermarkOverlay.width + 32, h: Math.max(60, watermarkOverlay.height) + 32 }
+            : null
 
         var tRect = hasBox ? tortoiseRectPadded(24) : null
         var tHyst = hasBox ? tortoiseRectPadded(64) : null
@@ -420,7 +426,7 @@ ApplicationWindow {
         var pipRes = resolveCornerAvoidance(
             resolvedPipCorner, pipReturnClearSinceMs, prefPip, pipActive,
             function(z) { return pipRectForZone(z) },
-            [hudRect, newsHintRect, bioRect, actRect], tRect, tHyst, hasBox, immediate, now, dwellMs
+            [hudRect, newsHintRect, bioRect, actRect, cdRect, wmRect], tRect, tHyst, hasBox, immediate, now, dwellMs
         )
         resolvedPipCorner = pipRes.zone
         pipReturnClearSinceMs = pipRes.returnClearSinceMs
@@ -434,7 +440,7 @@ ApplicationWindow {
         var newsRes = resolveCornerAvoidance(
             resolvedNewsPlacement, newsReturnClearSinceMs, prefNews, newsActive,
             function(z) { return newsRectForZone(z, effTopRightPip) },
-            [hudRect, effPipRect, bioRect, actRect], tRect, tHyst, hasBox, immediate, now, dwellMs
+            [hudRect, effPipRect, bioRect, actRect, cdRect, wmRect], tRect, tHyst, hasBox, immediate, now, dwellMs
         )
         resolvedNewsPlacement = newsRes.zone
         newsReturnClearSinceMs = newsRes.returnClearSinceMs
