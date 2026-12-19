@@ -22,7 +22,6 @@ extern const char *HAHeaterPowerEntityKey;
 extern const char *HAHeaterSwitchEntityKey;
 extern const char *HALightPowerEntityKey;
 extern const char *HALightSwitchEntityKey;
-extern const char *HAMessageEntityKey;
 
 extern const char *HAHouseTempEntityKey;
 extern const char *HAHouseHumidityEntityKey;
@@ -33,6 +32,7 @@ extern const char *HAFloorTempEntityKey;
 extern const char *HAShellTempEntityKey;
 extern const char *HAShellValidEntityKey;
 extern const char *HAHouseBoxEntityKey;
+extern const char *HAYardBoxEntityKey;
 extern const char *HAThermalPositionEntityKey;
 extern const char *HAThermalCameraInUseEntityKey;
 extern const char *HAYardTempEntityKey;

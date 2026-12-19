@@ -23,7 +23,6 @@ const char *HAIndoorTemperatureEntityKey = "homeassistant/indoorTemperatureEntit
 const char *HAHeaterSwitchEntityKey = "homeassistant/heaterSwitchEntity";
 const char *HALightPowerEntityKey = "homeassistant/lightPowerEntity";
 const char *HALightSwitchEntityKey = "homeassistant/lightSwitchEntity";
-const char *HAMessageEntityKey = "homeassistant/messageEntity";
 
 const char *HAHouseTempEntityKey = "homeassistant/houseTempEntity";
 const char *HAHouseHumidityEntityKey = "homeassistant/houseHumidityEntity";
@@ -34,6 +33,7 @@ const char *HAFloorTempEntityKey = "homeassistant/floorTempEntity";
 const char *HAShellTempEntityKey = "homeassistant/shellTempEntity";
 const char *HAShellValidEntityKey = "homeassistant/shellValidEntity";
 const char *HAHouseBoxEntityKey = "homeassistant/houseBoxEntity";
+const char *HAYardBoxEntityKey = "homeassistant/yardBoxEntity";
 const char *HAThermalPositionEntityKey = "homeassistant/thermalPositionEntity";
 const char *HAThermalCameraInUseEntityKey = "homeassistant/thermalCameraInUseEntity";
 const char *HAYardTempEntityKey = "homeassistant/yardTempEntity";

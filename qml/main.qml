@@ -34,7 +34,6 @@ import Go2RtcClient 1.0
 import MaskManager 1.0
 import SensorTypes 1.0
 import Sensors 1.0
-import OpenWeather 1.0
 
 ApplicationWindow {
     id: window
@@ -57,7 +56,7 @@ ApplicationWindow {
     function applyChannelOverlays(cfg) {
         if (!cfg) return
         channelOverlays = cfg
-        resolveAvoidanceZones(true)
+        syncOverlayLayout(true)
     }
 
     function interleaveBioSlides(staticSlides, statsSlides) {
@@ -97,20 +96,32 @@ ApplicationWindow {
         breakingNewsCameraPositions = cfg.cameraPositions || ({})
         breakingNewsExpiresAtMs = Number(cfg.expiresAtMs || 0)
         breakingNewsEnabled = !!cfg.enabled && breakingNewsHeadline.length > 0
-        resolveAvoidanceZones(true)
+        syncOverlayLayout(true)
     }
 
-    // ── Dynamic Tortoise Avoidance (uses sensor.tortoise_house_box even when hidden) ──
-    readonly property bool activeCameraMatchesHouseBox: {
+    // ── Active Tortoise Bounding Box (houseBox indoors, yardBox outdoors) ──
+    function cameraMatchesTarget(targetName) {
         var list = window.activeCameras
         var idx = cameraSwitcher.currentIndex
         if (idx < 0 || idx >= list.length) return false
-        var target = (sensors.houseBoxCamera || "tortoise_camera").toLowerCase()
+        var target = String(targetName || "").toLowerCase()
         if (target.length === 0) return false
         var sn = (list[idx].streamName || "").toLowerCase()
         var nm = (list[idx].name || "").toLowerCase()
         return sn === target || nm === target || (sn.length > 0 && sn.indexOf(target) >= 0) || (nm.length > 0 && nm.indexOf(target) >= 0)
     }
+
+    readonly property bool activeCameraMatchesHouseBox: cameraMatchesTarget(sensors.houseBoxCamera || "tortoise_camera")
+    readonly property bool activeCameraMatchesYardBox: cameraMatchesTarget(sensors.yardBoxCamera || "yard_camera")
+    readonly property bool usingHouseBox: activeCameraMatchesHouseBox && sensors.hasHouseBox
+    readonly property bool usingYardBox: !usingHouseBox && activeCameraMatchesYardBox && sensors.hasYardBox
+    readonly property bool hasActiveTortoiseBox: usingHouseBox || usingYardBox
+    readonly property double activeBoxX1: usingHouseBox ? sensors.houseBoxX1 : (usingYardBox ? sensors.yardBoxX1 : 0)
+    readonly property double activeBoxY1: usingHouseBox ? sensors.houseBoxY1 : (usingYardBox ? sensors.yardBoxY1 : 0)
+    readonly property double activeBoxX2: usingHouseBox ? sensors.houseBoxX2 : (usingYardBox ? sensors.yardBoxX2 : 0)
+    readonly property double activeBoxY2: usingHouseBox ? sensors.houseBoxY2 : (usingYardBox ? sensors.yardBoxY2 : 0)
+    readonly property double activeBoxCx: usingHouseBox ? sensors.houseBoxCx : (usingYardBox ? sensors.yardBoxCx : 50)
+    readonly property double activeBoxCy: usingHouseBox ? sensors.houseBoxCy : (usingYardBox ? sensors.yardBoxCy : 50)
 
     readonly property string preferredPipCorner: (activePipConfig && activePipConfig.corner) ? activePipConfig.corner : "top-right"
     readonly property string preferredActivityCorner: (window.channelOverlays && window.channelOverlays.activity && window.channelOverlays.activity.corner)
@@ -123,492 +134,87 @@ ApplicationWindow {
         ? String(window.channelOverlays.watermark.corner) : "top-right"
     readonly property bool avoidTortoiseOverlays: settings.avoidTortoiseOverlays
 
-    property string resolvedPipCorner: "top-right"
-    property string resolvedNewsPlacement: "bottom-full"
-    property string resolvedActivityCorner: "bottom-left"
-    property string resolvedBioCorner: "bottom-right"
-    property string resolvedCountdownPosition: "top-center"
-    property string resolvedWatermarkCorner: "top-right"
-    property double pipReturnClearSinceMs: 0
-    property double newsReturnClearSinceMs: 0
-    property double activityReturnClearSinceMs: 0
-    property double bioReturnClearSinceMs: 0
-    property double countdownReturnClearSinceMs: 0
-    property double watermarkReturnClearSinceMs: 0
+    // Single declarative layout snapshot fed to C++ OverlayLayout (handles mutual exclusion,
+    // mid-side grid stacking, and tortoise avoidance across house & yard cameras).
+    readonly property var layoutInputSnapshot: ({
+        cameraKey: window.activeCameraKey || "",
+        avoidTortoise: window.avoidTortoiseOverlays,
+        tickerActive: !!(typeof tickerOverlay !== "undefined" && tickerOverlay && tickerOverlay.shouldShow),
+        hudVisible: settings.showEnvironmentalOverlay,
+        hudWidth: (typeof plcCornerHud !== "undefined" && plcCornerHud) ? plcCornerHud.width : 545,
+        hudHeight: (typeof plcCornerHud !== "undefined" && plcCornerHud) ? plcCornerHud.height : 240,
+        warningVisible: !!(typeof warningPill !== "undefined" && warningPill && warningPill.visible),
+        warningHeight: (typeof warningPill !== "undefined" && warningPill) ? warningPill.height : 0,
+        newsSize: window.breakingNewsSize || "normal",
+        tortoiseBox: {
+            valid: window.hasActiveTortoiseBox,
+            x1Pct: window.activeBoxX1,
+            y1Pct: window.activeBoxY1,
+            x2Pct: window.activeBoxX2,
+            y2Pct: window.activeBoxY2,
+            cxPct: window.activeBoxCx,
+            cyPct: window.activeBoxCy
+        },
+        items: {
+            pip: {
+                active: !!(activePipConfig && activePipConfig.enabled && activePipConfig.sourceStream),
+                preferred: window.preferredPipCorner,
+                width: (typeof pipOverlay !== "undefined" && pipOverlay) ? pipOverlay.width : 545,
+                naturalHeight: (typeof pipOverlay !== "undefined" && pipOverlay) ? pipOverlay.naturalHeight : 320,
+                actualHeight: (typeof pipOverlay !== "undefined" && pipOverlay) ? pipOverlay.height : 320
+            },
+            news: {
+                active: window.breakingNewsEnabled && window.breakingNewsHeadline.length > 0,
+                preferred: window.activeBreakingNewsPosition,
+                width: (typeof newsOverlay !== "undefined" && newsOverlay) ? newsOverlay.width : 545,
+                naturalHeight: (typeof newsOverlay !== "undefined" && newsOverlay) ? newsOverlay.naturalHeight : 135,
+                actualHeight: (typeof newsOverlay !== "undefined" && newsOverlay) ? newsOverlay.height : 135
+            },
+            activity: {
+                active: !!(typeof activityLogOverlay !== "undefined" && activityLogOverlay && activityLogOverlay.active),
+                preferred: window.preferredActivityCorner,
+                width: (typeof activityLogOverlay !== "undefined" && activityLogOverlay) ? activityLogOverlay.width : 545,
+                naturalHeight: (typeof activityLogOverlay !== "undefined" && activityLogOverlay) ? activityLogOverlay.naturalHeight : 120,
+                actualHeight: (typeof activityLogOverlay !== "undefined" && activityLogOverlay) ? activityLogOverlay.height : 120
+            },
+            bio: {
+                active: !!(typeof bioCardOverlay !== "undefined" && bioCardOverlay && bioCardOverlay.shouldShow),
+                preferred: window.preferredBioCorner,
+                width: (typeof bioCardOverlay !== "undefined" && bioCardOverlay) ? bioCardOverlay.width : 545,
+                naturalHeight: (typeof bioCardOverlay !== "undefined" && bioCardOverlay) ? bioCardOverlay.naturalHeight : 180,
+                actualHeight: (typeof bioCardOverlay !== "undefined" && bioCardOverlay) ? bioCardOverlay.height : 180
+            },
+            countdown: {
+                active: !!(typeof countdownOverlay !== "undefined" && countdownOverlay && countdownOverlay.active),
+                preferred: window.preferredCountdownPosition,
+                width: (typeof countdownOverlay !== "undefined" && countdownOverlay) ? countdownOverlay.naturalWidth : 280,
+                naturalHeight: (typeof countdownOverlay !== "undefined" && countdownOverlay) ? countdownOverlay.naturalHeight : 64,
+                actualHeight: (typeof countdownOverlay !== "undefined" && countdownOverlay) ? countdownOverlay.height : 64
+            },
+            watermark: {
+                active: !!(typeof watermarkOverlay !== "undefined" && watermarkOverlay && watermarkOverlay.active),
+                preferred: window.preferredWatermarkCorner,
+                width: (typeof watermarkOverlay !== "undefined" && watermarkOverlay) ? watermarkOverlay.width : 220,
+                naturalHeight: (typeof watermarkOverlay !== "undefined" && watermarkOverlay) ? watermarkOverlay.naturalHeight : 64,
+                actualHeight: (typeof watermarkOverlay !== "undefined" && watermarkOverlay) ? watermarkOverlay.height : 64
+            }
+        }
+    })
 
-    function rectOverlapArea(a, b) {
-        if (!a || !b || a.w <= 0 || a.h <= 0 || b.w <= 0 || b.h <= 0) return 0
-        var ox = Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x))
-        var oy = Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y))
-        return ox * oy
+    function syncOverlayLayout(immediate) {
+        if (typeof overlayLayout !== "undefined" && overlayLayout) {
+            overlayLayout.updateFromQml(window.layoutInputSnapshot, !!immediate)
+        }
     }
 
-    function rectCenterDist(a, b) {
-        var dx = (a.x + a.w * 0.5) - (b.x + b.w * 0.5)
-        var dy = (a.y + a.h * 0.5) - (b.y + b.h * 0.5)
-        return Math.sqrt(dx * dx + dy * dy)
-    }
-
-    function computeMidSideSlot(side, itemKey, overrideHeight) {
-        var ph = 1080
-        var edge = 32
-        var gap = 32
-        var botOff = (typeof tickerOverlay !== "undefined" && tickerOverlay && tickerOverlay.shouldShow) ? 46 : 0
-        var isLeft = (side === "left")
-        var topZone = isLeft ? "top-left" : "top-right"
-        var midZone = isLeft ? "mid-left" : "mid-right"
-        var botZone = isLeft ? "bottom-left" : "bottom-right"
-
-        var hasTop = false
-        var maxTopBottom = edge
-        var hasBottom = false
-        var minBottomTop = ph - botOff - edge
-        var midList = []
-
-        function considerTop(h) {
-            if (h > 0) {
-                hasTop = true
-                maxTopBottom = Math.max(maxTopBottom, edge + h)
-            }
-        }
-        function considerBottom(h) {
-            if (h > 0) {
-                hasBottom = true
-                minBottomTop = Math.min(minBottomTop, ph - botOff - edge - h)
-            }
-        }
-        function considerItem(key, isOn, zone, natH, actualH) {
-            var effNatH = (key === itemKey && overrideHeight > 0) ? overrideHeight : natH
-            var effActH = actualH > 0 ? actualH : effNatH
-            if (key === itemKey) {
-                if (effNatH > 0) midList.push({ key: key, h: effNatH })
-                return
-            }
-            if (!isOn) return
-            if (zone === topZone || zone === "top-full") {
-                considerTop(effActH)
-            } else if (zone === botZone || zone === "bottom-full") {
-                considerBottom(effActH)
-            } else if (zone === midZone && effNatH > 0) {
-                midList.push({ key: key, h: effNatH })
-            }
-        }
-
-        // Fixed top-left HUD & top-right warning pill
-        if (isLeft && settings.showEnvironmentalOverlay && typeof plcCornerHud !== "undefined" && plcCornerHud) {
-            considerTop(plcCornerHud.height)
-        }
-        if (!isLeft && typeof warningPill !== "undefined" && warningPill && warningPill.visible) {
-            considerTop(warningPill.height)
-        }
-
-        // All movable overlays in consistent vertical rail order
-        if (typeof pipOverlay !== "undefined" && pipOverlay) {
-            considerItem("pip", pipOverlay.shouldShow, pipOverlay.corner, pipOverlay.naturalHeight, pipOverlay.height)
-        }
-        if (typeof newsOverlay !== "undefined" && newsOverlay) {
-            considerItem("news", newsOverlay.active, newsOverlay.placement, newsOverlay.naturalHeight, newsOverlay.height)
-        }
-        if (typeof bioCardOverlay !== "undefined" && bioCardOverlay) {
-            considerItem("bio", bioCardOverlay.shouldShow, bioCardOverlay.corner, bioCardOverlay.naturalHeight, bioCardOverlay.height)
-        }
-        if (typeof activityLogOverlay !== "undefined" && activityLogOverlay) {
-            considerItem("activity", activityLogOverlay.active, activityLogOverlay.corner, activityLogOverlay.naturalHeight, activityLogOverlay.height)
-        }
-        if (typeof countdownOverlay !== "undefined" && countdownOverlay) {
-            considerItem("countdown", countdownOverlay.active, countdownOverlay.position, countdownOverlay.naturalHeight, countdownOverlay.height)
-        }
-        if (typeof watermarkOverlay !== "undefined" && watermarkOverlay) {
-            considerItem("watermark", watermarkOverlay.active, watermarkOverlay.corner, watermarkOverlay.naturalHeight, watermarkOverlay.height)
-        }
-
-        var topBound = hasTop ? (maxTopBottom + gap) : edge
-        var botBound = hasBottom ? (minBottomTop - gap) : (ph - botOff - edge)
-        var rawAvailSpan = botBound - topBound
-        var availSpan = Math.max(60, rawAvailSpan)
-        var n = midList.length
-        if (n === 0) return { y: Math.round(topBound), h: -1, availSpan: Math.round(rawAvailSpan) }
-
-        // Case 1: Sandwiched between top & bottom items -> fill the exact grid cell(s)
-        // so the gap above and below is ALWAYS exactly 32px (never collapses, never overflows).
-        if (hasTop && hasBottom) {
-            var totalGaps = gap * (n - 1)
-            var baseH = Math.max(60, Math.floor((availSpan - totalGaps) / n))
-            var curGridY = topBound
-            for (var g = 0; g < n; ++g) {
-                var cellH = (g === n - 1) ? Math.max(60, botBound - curGridY) : baseH
-                if (midList[g].key === itemKey) {
-                    return { y: Math.round(curGridY), h: Math.round(cellH), availSpan: Math.round(rawAvailSpan) }
-                }
-                curGridY += cellH + gap
-            }
-            return { y: Math.round(topBound), h: Math.round(availSpan), availSpan: Math.round(rawAvailSpan) }
-        }
-
-        // Cases 2-4: Open on top, bottom, or both -> stack with exact 32px gap, clamping to bounds
-        var midTotalH = 0
-        for (var i = 0; i < n; ++i) {
-            midTotalH += midList[i].h
-            if (i > 0) midTotalH += gap
-        }
-        var clamped = midTotalH > availSpan
-        var startY = topBound
-        if (hasTop && !hasBottom) {
-            startY = topBound
-        } else if (!hasTop && hasBottom) {
-            startY = clamped ? topBound : (botBound - midTotalH)
-        } else {
-            startY = clamped ? topBound : (topBound + (availSpan - midTotalH) * 0.5)
-        }
-
-        var curY = startY
-        for (var j = 0; j < n; ++j) {
-            var itemH = clamped ? Math.max(60, Math.floor((availSpan - gap * (n - 1)) / n)) : midList[j].h
-            if (midList[j].key === itemKey) {
-                return { y: Math.round(curY), h: clamped ? Math.round(itemH) : -1, availSpan: Math.round(rawAvailSpan) }
-            }
-            curY += itemH + gap
-        }
-        return { y: Math.round(startY), h: -1, availSpan: Math.round(rawAvailSpan) }
-    }
-
-    function pipRectForZone(zone) {
-        var pw = 1920
-        var ph = 1080
-        var edge = 32
-        var w = (typeof pipOverlay !== "undefined" && pipOverlay) ? Math.max(200, pipOverlay.width) : 545
-        var h = (typeof pipOverlay !== "undefined" && pipOverlay) ? Math.max(150, pipOverlay.naturalHeight) : 320
-        var rx = pw - w - edge
-        if (zone === "top-left" || zone === "mid-left" || zone === "bottom-left") rx = edge
-        else if (zone === "top-center" || zone === "bottom-center") rx = Math.round((pw - w) * 0.5)
-        var ry = edge
-        var rh = h
-        var botOff = (typeof tickerOverlay !== "undefined" && tickerOverlay && tickerOverlay.shouldShow) ? 46 : 0
-        if (zone === "mid-left" || zone === "mid-right") {
-            var slot = computeMidSideSlot(zone === "mid-left" ? "left" : "right", "pip", h)
-            ry = slot.y
-            if (slot.h > 0) rh = slot.h
-            return { x: rx, y: ry, w: w, h: rh, fits: slot.availSpan >= h }
-        } else if (zone === "bottom-left" || zone === "bottom-center" || zone === "bottom-right") {
-            ry = ph - h - edge - botOff
-        }
-        return { x: rx, y: ry, w: w, h: rh, fits: true }
-    }
-
-    function newsRectForZone(zone, hasTopRightPip) {
-        var pw = 1920
-        var ph = 1080
-        var edge = 32
-        var sf = breakingNewsSize === "small" ? 0.80 : (breakingNewsSize === "large" ? 1.22 : 1.0)
-        var stdW = breakingNewsSize === "small" ? 420 : (breakingNewsSize === "large" ? 760 : 545)
-        var maxFull = pw - edge * 2
-        var w = maxFull
-        if (zone === "bottom-full" || zone === "top-full") {
-            w = maxFull
-        } else if (zone === "top-center") {
-            var rightPad = hasTopRightPip ? 605 : edge
-            var availTop = Math.max(360, pw - 605 - rightPad)
-            w = Math.min(stdW, availTop)
-        } else {
-            w = Math.min(maxFull, stdW)
-        }
-        var h = (typeof newsOverlay !== "undefined" && newsOverlay) ? Math.max(90, newsOverlay.naturalHeight) : Math.round(135 * sf)
-        var rx = Math.round((pw - w) * 0.5)
-        if (zone === "bottom-full" || zone === "top-full" || zone === "top-left" || zone === "mid-left" || zone === "bottom-left") {
-            rx = edge
-        } else if (zone === "top-right" || zone === "mid-right" || zone === "bottom-right") {
-            rx = pw - w - edge
-        } else if (zone === "top-center") {
-            var rightPad2 = hasTopRightPip ? 605 : edge
-            var availTop2 = Math.max(w, pw - 605 - rightPad2)
-            rx = Math.round(605 + (availTop2 - w) * 0.5)
-        }
-        var botOff = (typeof tickerOverlay !== "undefined" && tickerOverlay && tickerOverlay.shouldShow) ? 46 : 0
-        var ry = ph - h - edge - botOff
-        var rh = h
-        if (zone === "top-full" || zone === "top-left" || zone === "top-center" || zone === "top-right") {
-            ry = edge
-        } else if (zone === "mid-left" || zone === "mid-right") {
-            var slot = computeMidSideSlot(zone === "mid-left" ? "left" : "right", "news", h)
-            ry = slot.y
-            if (slot.h > 0) rh = slot.h
-        }
-        return { x: rx, y: ry, w: w, h: rh }
-    }
-
-    function paddedObstacle(r) {
-        if (!r || r.w <= 0 || r.h <= 0) return null
-        return { x: r.x - 16, y: r.y - 16, w: r.w + 32, h: r.h + 32 }
-    }
-
-    function widgetRectForZone(itemKey, zone, w, h) {
-        var pw = 1920
-        var ph = 1080
-        var edge = 32
-        var botOff = (typeof tickerOverlay !== "undefined" && tickerOverlay && tickerOverlay.shouldShow) ? 46 : 0
-        var isMidZ = (zone === "mid-left" || zone === "mid-right")
-        var rw = (itemKey === "countdown" && isMidZ) ? 545 : w
-        var rx = Math.round((pw - rw) * 0.5)
-        if (zone === "top-left" || zone === "mid-left" || zone === "bottom-left") {
-            rx = edge
-        } else if (zone === "top-right" || zone === "mid-right" || zone === "bottom-right") {
-            rx = pw - rw - edge
-        }
-        var ry = edge
-        var rh = h
-        if (isMidZ) {
-            var slot = computeMidSideSlot(zone === "mid-left" ? "left" : "right", itemKey, h)
-            ry = slot.y
-            if (slot.h > 0) rh = slot.h
-            return { x: rx, y: ry, w: rw, h: rh, fits: slot.availSpan >= h }
-        } else if (zone === "bottom-left" || zone === "bottom-center" || zone === "bottom-right") {
-            ry = ph - h - edge - botOff
-        }
-        return { x: rx, y: ry, w: rw, h: rh, fits: true }
-    }
-
-    function tortoiseRectPadded(pad) {
-        var x1 = Math.max(0, Math.min(100, sensors.houseBoxX1)) / 100.0 * 1920.0
-        var y1 = Math.max(0, Math.min(100, sensors.houseBoxY1)) / 100.0 * 1080.0
-        var x2 = Math.max(0, Math.min(100, sensors.houseBoxX2)) / 100.0 * 1920.0
-        var y2 = Math.max(0, Math.min(100, sensors.houseBoxY2)) / 100.0 * 1080.0
-        if (x2 <= x1 + 4 || y2 <= y1 + 4) {
-            var cx = Math.max(0, Math.min(100, sensors.houseBoxCx)) / 100.0 * 1920.0
-            var cy = Math.max(0, Math.min(100, sensors.houseBoxCy)) / 100.0 * 1080.0
-            x1 = cx - 90; x2 = cx + 90; y1 = cy - 70; y2 = cy + 70
-        }
-        return { x: x1 - pad, y: y1 - pad, w: (x2 - x1) + pad * 2, h: (y2 - y1) + pad * 2 }
-    }
-
-    // Unified tortoise avoidance for PiP, Breaking News, and corner/side widgets.
-    // Items placed in corners ONLY move to another unoccupied corner (never to mid-left/mid-right).
-    // Items placed in mid-left / mid-right may move to an unoccupied corner OR the opposite side's
-    // middle slot (mid-right / mid-left) when all corners are taken or covered by Pickle.
-    function resolveCornerAvoidance(curZone, returnClearSinceMs, prefZone, isActive, rectFn, obstacles, tRect, tHyst, hasBox, immediate, now, dwellMs) {
-        if (!window.avoidTortoiseOverlays || !isActive) {
-            return { zone: prefZone, returnClearSinceMs: 0 }
-        }
-        if (!hasBox) {
-            if (immediate || curZone === prefZone) {
-                return { zone: prefZone, returnClearSinceMs: 0 }
-            }
-            if (returnClearSinceMs <= 0) {
-                return { zone: curZone, returnClearSinceMs: now }
-            }
-            if (now - returnClearSinceMs >= dwellMs) {
-                return { zone: prefZone, returnClearSinceMs: 0 }
-            }
-            return { zone: curZone, returnClearSinceMs: returnClearSinceMs }
-        }
-
-        var corners = ["bottom-right", "bottom-left", "top-right", "top-left"]
-        var isPrefMid = (prefZone === "mid-left" || prefZone === "mid-right")
-        var candidates = isPrefMid
-            ? ["bottom-right", "bottom-left", "top-right", "top-left", "mid-right", "mid-left"]
-            : corners
-        var prefR = rectFn(prefZone)
-        var effectiveCur = curZone || prefZone
-        var curR = rectFn(effectiveCur)
-
-        if (rectOverlapArea(prefR, tHyst) === 0) {
-            if (immediate || effectiveCur === prefZone) {
-                return { zone: prefZone, returnClearSinceMs: 0 }
-            }
-            if (returnClearSinceMs <= 0) {
-                return { zone: effectiveCur, returnClearSinceMs: now }
-            }
-            if (now - returnClearSinceMs >= dwellMs) {
-                return { zone: prefZone, returnClearSinceMs: 0 }
-            }
-            return { zone: effectiveCur, returnClearSinceMs: returnClearSinceMs }
-        }
-
-        var obstacleOverlap = function(r) {
-            var sum = 0
-            for (var k = 0; k < obstacles.length; k++) {
-                if (obstacles[k]) sum += rectOverlapArea(r, obstacles[k])
-            }
-            return sum
-        }
-
-        var curAllowed = candidates.indexOf(effectiveCur) >= 0
-        var curFits = (curR.fits === undefined) ? true : !!curR.fits
-        var curBlocked = (effectiveCur !== prefZone && (!curAllowed || !curFits))
-            || rectOverlapArea(curR, tRect) > 0
-            || (effectiveCur !== prefZone && obstacleOverlap(curR) > 0)
-
-        if (!curBlocked && !immediate) {
-            return { zone: effectiveCur, returnClearSinceMs: 0 }
-        }
-        if (effectiveCur === prefZone && rectOverlapArea(prefR, tRect) === 0) {
-            return { zone: prefZone, returnClearSinceMs: 0 }
-        }
-
-        // Only move to an unoccupied slot (never stack on top of HUD / PiP / another widget).
-        // For mid-side items, prefer an empty tortoise-free corner first, then the opposite mid-side slot.
-        var bestFreeZ = ""
-        var bestFreeR = null
-        var bestFreeScore = 1e18
-        for (var i = 0; i < candidates.length; i++) {
-            var z = candidates[i]
-            var r = rectFn(z)
-            if (r.fits === false) continue
-            if (obstacleOverlap(r) > 0) continue
-            var isMidPenalty = (z === "mid-left" || z === "mid-right") ? 5000.0 : 0.0
-            var score = rectOverlapArea(r, tRect) * 100.0
-                      + isMidPenalty
-                      + rectCenterDist(r, prefR) * 0.05
-                      + (z === prefZone ? -15 : 0)
-            if (score < bestFreeScore) {
-                bestFreeScore = score
-                bestFreeZ = z
-                bestFreeR = r
-            }
-        }
-        if (bestFreeZ.length > 0) {
-            var prefTortOverlap = rectOverlapArea(prefR, tRect)
-            var bestTortOverlap = rectOverlapArea(bestFreeR, tRect)
-            if (bestTortOverlap < prefTortOverlap || obstacleOverlap(prefR) > 0) {
-                return { zone: bestFreeZ, returnClearSinceMs: 0 }
-            }
-        }
-        return { zone: prefZone, returnClearSinceMs: 0 }
-    }
-
-    function resolveAvoidanceZones(immediate) {
-        var now = Date.now()
-        var dwellMs = 1500
-        var prefPip = window.preferredPipCorner
-        var prefNews = window.activeBreakingNewsPosition
-        var prefAct = window.preferredActivityCorner
-        var prefBio = window.preferredBioCorner
-        var prefCd = window.preferredCountdownPosition
-        var prefWm = window.preferredWatermarkCorner
-        var hasBox = window.activeCameraMatchesHouseBox && sensors.hasHouseBox
-
-        var hudRect = (settings.showEnvironmentalOverlay && typeof plcCornerHud !== "undefined" && plcCornerHud)
-            ? { x: 16, y: 16, w: Math.max(545, plcCornerHud.width) + 32, h: Math.max(240, plcCornerHud.height) + 32 }
-            : null
-
-        var pipActive = !!(activePipConfig && activePipConfig.enabled && activePipConfig.sourceStream)
-        var newsActive = window.breakingNewsEnabled && window.breakingNewsHeadline.length > 0
-        var actActive = !!(typeof activityLogOverlay !== "undefined" && activityLogOverlay && activityLogOverlay.active)
-        var bioActive = !!(typeof bioCardOverlay !== "undefined" && bioCardOverlay && bioCardOverlay.shouldShow)
-        var cdActive = !!(typeof countdownOverlay !== "undefined" && countdownOverlay && countdownOverlay.active)
-        var wmActive = !!(typeof watermarkOverlay !== "undefined" && watermarkOverlay && watermarkOverlay.active)
-
-        var actW = (typeof activityLogOverlay !== "undefined" && activityLogOverlay) ? Math.max(200, activityLogOverlay.width) : 545
-        var actH = (typeof activityLogOverlay !== "undefined" && activityLogOverlay) ? Math.max(72, activityLogOverlay.naturalHeight) : 120
-        var bioW = (typeof bioCardOverlay !== "undefined" && bioCardOverlay) ? Math.max(200, bioCardOverlay.width) : 545
-        var bioH = (typeof bioCardOverlay !== "undefined" && bioCardOverlay) ? Math.max(130, bioCardOverlay.naturalHeight) : 180
-        var cdW = (typeof countdownOverlay !== "undefined" && countdownOverlay) ? Math.max(180, countdownOverlay.naturalWidth) : 280
-        var cdH = (typeof countdownOverlay !== "undefined" && countdownOverlay) ? Math.max(60, countdownOverlay.naturalHeight) : 64
-        var wmW = (typeof watermarkOverlay !== "undefined" && watermarkOverlay) ? Math.max(140, watermarkOverlay.width) : 220
-        var wmH = (typeof watermarkOverlay !== "undefined" && watermarkOverlay) ? Math.max(48, watermarkOverlay.naturalHeight) : 64
-
-        var newsHint = newsActive ? paddedObstacle(newsRectForZone(resolvedNewsPlacement || prefNews, (resolvedPipCorner || prefPip) === "top-right")) : null
-        var actHint = actActive ? paddedObstacle(widgetRectForZone("activity", resolvedActivityCorner || prefAct, actW, actH)) : null
-        var bioHint = bioActive ? paddedObstacle(widgetRectForZone("bio", resolvedBioCorner || prefBio, bioW, bioH)) : null
-        var cdHint = cdActive ? paddedObstacle(widgetRectForZone("countdown", resolvedCountdownPosition || prefCd, cdW, cdH)) : null
-        var wmHint = wmActive ? paddedObstacle(widgetRectForZone("watermark", resolvedWatermarkCorner || prefWm, wmW, wmH)) : null
-
-        var tRect = hasBox ? tortoiseRectPadded(24) : null
-        var tHyst = hasBox ? tortoiseRectPadded(64) : null
-
-        // 1. Resolve PiP
-        var pipRes = resolveCornerAvoidance(
-            resolvedPipCorner, pipReturnClearSinceMs, prefPip, pipActive,
-            function(z) { return pipRectForZone(z) },
-            [hudRect, newsHint, actHint, bioHint, cdHint, wmHint], tRect, tHyst, hasBox, immediate, now, dwellMs
-        )
-        resolvedPipCorner = pipRes.zone
-        pipReturnClearSinceMs = pipRes.returnClearSinceMs
-        var effPip = pipActive ? paddedObstacle(pipRectForZone(resolvedPipCorner)) : null
-        var effTopRightPip = pipActive && resolvedPipCorner === "top-right"
-
-        // 2. Resolve Breaking News
-        var newsRes = resolveCornerAvoidance(
-            resolvedNewsPlacement, newsReturnClearSinceMs, prefNews, newsActive,
-            function(z) { return newsRectForZone(z, effTopRightPip) },
-            [hudRect, effPip, actHint, bioHint, cdHint, wmHint], tRect, tHyst, hasBox, immediate, now, dwellMs
-        )
-        resolvedNewsPlacement = newsRes.zone
-        newsReturnClearSinceMs = newsRes.returnClearSinceMs
-        var effNews = newsActive ? paddedObstacle(newsRectForZone(resolvedNewsPlacement, effTopRightPip)) : null
-
-        // 3. Resolve Today's Activity Log
-        var actRes = resolveCornerAvoidance(
-            resolvedActivityCorner, activityReturnClearSinceMs, prefAct, actActive,
-            function(z) { return widgetRectForZone("activity", z, actW, actH) },
-            [hudRect, effPip, effNews, bioHint, cdHint, wmHint], tRect, tHyst, hasBox, immediate, now, dwellMs
-        )
-        resolvedActivityCorner = actRes.zone
-        activityReturnClearSinceMs = actRes.returnClearSinceMs
-        var effAct = actActive ? paddedObstacle(widgetRectForZone("activity", resolvedActivityCorner, actW, actH)) : null
-
-        // 4. Resolve Sulcata Fact / Bio Card
-        var bioRes = resolveCornerAvoidance(
-            resolvedBioCorner, bioReturnClearSinceMs, prefBio, bioActive,
-            function(z) { return widgetRectForZone("bio", z, bioW, bioH) },
-            [hudRect, effPip, effNews, effAct, cdHint, wmHint], tRect, tHyst, hasBox, immediate, now, dwellMs
-        )
-        resolvedBioCorner = bioRes.zone
-        bioReturnClearSinceMs = bioRes.returnClearSinceMs
-        var effBio = bioActive ? paddedObstacle(widgetRectForZone("bio", resolvedBioCorner, bioW, bioH)) : null
-
-        // 5. Resolve Countdown Pill
-        var cdRes = resolveCornerAvoidance(
-            resolvedCountdownPosition, countdownReturnClearSinceMs, prefCd, cdActive,
-            function(z) { return widgetRectForZone("countdown", z, cdW, cdH) },
-            [hudRect, effPip, effNews, effAct, effBio, wmHint], tRect, tHyst, hasBox, immediate, now, dwellMs
-        )
-        resolvedCountdownPosition = cdRes.zone
-        countdownReturnClearSinceMs = cdRes.returnClearSinceMs
-        var effCd = cdActive ? paddedObstacle(widgetRectForZone("countdown", resolvedCountdownPosition, cdW, cdH)) : null
-
-        // 6. Resolve Channel Watermark
-        var wmRes = resolveCornerAvoidance(
-            resolvedWatermarkCorner, watermarkReturnClearSinceMs, prefWm, wmActive,
-            function(z) { return widgetRectForZone("watermark", z, wmW, wmH) },
-            [hudRect, effPip, effNews, effAct, effBio, effCd], tRect, tHyst, hasBox, immediate, now, dwellMs
-        )
-        resolvedWatermarkCorner = wmRes.zone
-        watermarkReturnClearSinceMs = wmRes.returnClearSinceMs
-    }
-
-    onPreferredPipCornerChanged: resolveAvoidanceZones(true)
-    onPreferredActivityCornerChanged: resolveAvoidanceZones(true)
-    onPreferredBioCornerChanged: resolveAvoidanceZones(true)
-    onPreferredCountdownPositionChanged: resolveAvoidanceZones(true)
-    onPreferredWatermarkCornerChanged: resolveAvoidanceZones(true)
-    onAvoidTortoiseOverlaysChanged: resolveAvoidanceZones(true)
-    onActivePipConfigChanged: resolveAvoidanceZones(true)
-    onActiveBreakingNewsPositionChanged: resolveAvoidanceZones(true)
-    onBreakingNewsSizeChanged: resolveAvoidanceZones(true)
-    onActiveCameraKeyChanged: resolveAvoidanceZones(true)
-
-    Connections {
-        target: settings
-        function onShowEnvironmentalOverlayChanged() { window.resolveAvoidanceZones(true) }
-        function onShowHudHeaderChanged() { window.resolveAvoidanceZones(true) }
-    }
-
-    Connections {
-        target: sensors
-        function onHudTelemetryChanged() { window.resolveAvoidanceZones(false) }
-    }
+    onLayoutInputSnapshotChanged: syncOverlayLayout(false)
 
     Timer {
         id: avoidanceDwellTimer
         interval: 500
         repeat: true
-        running: (window.resolvedPipCorner !== window.preferredPipCorner) ||
-                 (window.resolvedNewsPlacement !== window.activeBreakingNewsPosition) ||
-                 (window.resolvedActivityCorner !== window.preferredActivityCorner) ||
-                 (window.resolvedBioCorner !== window.preferredBioCorner) ||
-                 (window.resolvedCountdownPosition !== window.preferredCountdownPosition) ||
-                 (window.resolvedWatermarkCorner !== window.preferredWatermarkCorner)
-        onTriggered: window.resolveAvoidanceZones(false)
+        running: (typeof overlayLayout !== "undefined" && overlayLayout) ? overlayLayout.needsDwellTick : false
+        onTriggered: overlayLayout.tickDwell()
     }
 
     property var enabledLocalCameraIndices: {
@@ -807,7 +413,6 @@ ApplicationWindow {
         property string indoorTemperatureEntity: ""
         property string indoorHumidityEntity: ""
         property string thermalImageEntity: ""
-        property string messageEntity: ""
 
         // Variant A PLC Corner HUD entities
         property string houseTempEntity: "sensor.tortoise_plc_effective_temperature"
@@ -819,6 +424,7 @@ ApplicationWindow {
         property string shellTempEntity: "sensor.tortoise_shell_temperature"
         property string shellValidEntity: "binary_sensor.tortoise_shell_valid"
         property string houseBoxEntity: "sensor.tortoise_house_box"
+        property string yardBoxEntity: "sensor.tortoise_yard_box"
         property string thermalPositionEntity: "sensor.tortoise_thermal_position"
         property string thermalCameraInUseEntity: "sensor.esp32_p4_dev_kit_thermal_camera_in_use"
         property string yardTempEntity: "sensor.back_porch_sensor_temperature"
@@ -907,9 +513,9 @@ ApplicationWindow {
         go2rtc.run()
         renderStream.run()
         sensors.run()
-        openWeather.run()
         restoreSavedCamera()
         syncHaCameraOptions()
+        syncOverlayLayout(true)
     }
 
     Timer {
@@ -945,10 +551,6 @@ ApplicationWindow {
     ReTerminal {
         id: reTerminal
         objectName: "reTerminal"
-    }
-
-    OpenWeather {
-        id: openWeather
     }
 
     Sensors {
@@ -1330,17 +932,17 @@ ApplicationWindow {
                 anchors.fill: parent
                 z: 7
                 active: !!(window.channelOverlays && window.channelOverlays.bubble && window.channelOverlays.bubble.enabled) &&
-                        window.activeCameraMatchesHouseBox && sensors.hasHouseBox
+                        window.hasActiveTortoiseBox
                 mode: (window.channelOverlays && window.channelOverlays.bubble && window.channelOverlays.bubble.mode)
                     ? String(window.channelOverlays.bubble.mode) : "thought"
                 text: (window.channelOverlays && window.channelOverlays.bubble && window.channelOverlays.bubble.text)
                     ? String(window.channelOverlays.bubble.text) : ""
-                x1Pct: sensors.houseBoxX1
-                y1Pct: sensors.houseBoxY1
-                x2Pct: sensors.houseBoxX2
-                y2Pct: sensors.houseBoxY2
-                cxPct: sensors.houseBoxCx
-                cyPct: sensors.houseBoxCy
+                x1Pct: window.activeBoxX1
+                y1Pct: window.activeBoxY1
+                x2Pct: window.activeBoxX2
+                y2Pct: window.activeBoxY2
+                cxPct: window.activeBoxCx
+                cyPct: window.activeBoxCy
                 videoWidth: 1920
                 videoHeight: 1080
                 bottomOffset: tickerOverlay.shouldShow ? 46 : 0
@@ -1357,14 +959,11 @@ ApplicationWindow {
                 kicker: window.breakingNewsKicker
                 headline: window.breakingNewsHeadline
                 subline: window.breakingNewsSubline
-                placement: window.avoidTortoiseOverlays ? window.resolvedNewsPlacement : window.activeBreakingNewsPosition
+                placement: overlayLayout.resolvedNewsPlacement
                 hasTopRightPip: pipOverlay.shouldShow && pipOverlay.corner === "top-right"
                 bottomOffset: tickerOverlay.shouldShow ? 46 : 0
-                readonly property var midSlot: (placement === "mid-left" || placement === "mid-right")
-                    ? window.computeMidSideSlot(placement === "mid-left" ? "left" : "right", "news")
-                    : ({ y: -1, h: -1 })
-                customMidY: midSlot.y
-                customMidH: midSlot.h
+                customMidY: overlayLayout.newsMidSlot.y
+                customMidH: overlayLayout.newsMidSlot.h
             }
 
             PipOverlay {
@@ -1372,23 +971,19 @@ ApplicationWindow {
                 z: 8
                 active: !!(window.activePipConfig && window.activePipConfig.enabled && window.activePipConfig.sourceStream)
                 streamName: (window.activePipConfig && window.activePipConfig.sourceStream) ? window.activePipConfig.sourceStream : ""
-                corner: window.avoidTortoiseOverlays ? window.resolvedPipCorner : window.preferredPipCorner
+                corner: overlayLayout.resolvedPipCorner
                 sizePercent: (window.activePipConfig && window.activePipConfig.sizePercent) ? window.activePipConfig.sizePercent : 24
                 label: (window.activePipConfig && window.activePipConfig.label) ? window.activePipConfig.label : ""
                 bottomOffset: tickerOverlay.shouldShow ? 46 : 0
-                readonly property var midSlot: (corner === "mid-left" || corner === "mid-right")
-                    ? window.computeMidSideSlot(corner === "mid-left" ? "left" : "right", "pip")
-                    : ({ y: -1, h: -1 })
-                customMidY: midSlot.y
-                customMidH: midSlot.h
+                customMidY: overlayLayout.pipMidSlot.y
+                customMidH: overlayLayout.pipMidSlot.h
             }
 
             BioCardOverlay {
                 id: bioCardOverlay
                 z: 9
                 active: !!(window.channelOverlays && window.channelOverlays.bio && window.channelOverlays.bio.enabled)
-                corner: window.resolvedBioCorner
-                onShouldShowChanged: window.resolveAvoidanceZones(true)
+                corner: overlayLayout.resolvedBioCorner
                 cadenceMinutes: (window.channelOverlays && window.channelOverlays.bio && window.channelOverlays.bio.cadenceMinutes !== undefined)
                     ? Number(window.channelOverlays.bio.cadenceMinutes) : 10
                 showSeconds: (window.channelOverlays && window.channelOverlays.bio && window.channelOverlays.bio.showSeconds !== undefined)
@@ -1399,18 +994,15 @@ ApplicationWindow {
                     sensors.statsSlides
                 )
                 bottomOffset: tickerOverlay.shouldShow ? 46 : 0
-                readonly property var midSlot: (corner === "mid-left" || corner === "mid-right")
-                    ? window.computeMidSideSlot(corner === "mid-left" ? "left" : "right", "bio")
-                    : ({ y: -1, h: -1 })
-                customMidY: midSlot.y
-                customMidH: midSlot.h
+                customMidY: overlayLayout.bioMidSlot.y
+                customMidH: overlayLayout.bioMidSlot.h
             }
 
             ActivityLogOverlay {
                 id: activityLogOverlay
                 z: 9
                 active: !!(window.channelOverlays && window.channelOverlays.activity && window.channelOverlays.activity.enabled)
-                corner: window.resolvedActivityCorner
+                corner: overlayLayout.resolvedActivityCorner
                 maxItems: (window.channelOverlays && window.channelOverlays.activity && window.channelOverlays.activity.maxItems !== undefined)
                     ? Number(window.channelOverlays.activity.maxItems) : 4
                 showHeader: (window.channelOverlays && window.channelOverlays.activity && window.channelOverlays.activity.showHeader !== undefined)
@@ -1418,18 +1010,15 @@ ApplicationWindow {
                 items: sensors.activityLog
                 statusText: sensors.activityStatus
                 bottomOffset: tickerOverlay.shouldShow ? 46 : 0
-                readonly property var midSlot: (corner === "mid-left" || corner === "mid-right")
-                    ? window.computeMidSideSlot(corner === "mid-left" ? "left" : "right", "activity")
-                    : ({ y: -1, h: -1 })
-                customMidY: midSlot.y
-                customMidH: midSlot.h
+                customMidY: overlayLayout.activityMidSlot.y
+                customMidH: overlayLayout.activityMidSlot.h
             }
 
             CountdownOverlay {
                 id: countdownOverlay
                 z: 9
                 active: !!(window.channelOverlays && window.channelOverlays.countdown && window.channelOverlays.countdown.enabled)
-                position: window.resolvedCountdownPosition
+                position: overlayLayout.resolvedCountdownPosition
                 iconName: (window.channelOverlays && window.channelOverlays.countdown && window.channelOverlays.countdown.icon)
                     ? String(window.channelOverlays.countdown.icon) : "lettuce"
                 label: (window.channelOverlays && window.channelOverlays.countdown && window.channelOverlays.countdown.label)
@@ -1437,33 +1026,27 @@ ApplicationWindow {
                 targetTime: (window.channelOverlays && window.channelOverlays.countdown && window.channelOverlays.countdown.targetTime)
                     ? String(window.channelOverlays.countdown.targetTime) : "16:30"
                 bottomOffset: tickerOverlay.shouldShow ? 46 : 0
-                readonly property var midSlot: (position === "mid-left" || position === "mid-right")
-                    ? window.computeMidSideSlot(position === "mid-left" ? "left" : "right", "countdown")
-                    : ({ y: -1, h: -1 })
-                customMidY: midSlot.y
-                customMidH: midSlot.h
+                customMidY: overlayLayout.countdownMidSlot.y
+                customMidH: overlayLayout.countdownMidSlot.h
             }
 
             WatermarkOverlay {
                 id: watermarkOverlay
                 z: 9
                 active: !!(window.channelOverlays && window.channelOverlays.watermark && window.channelOverlays.watermark.enabled)
-                corner: window.resolvedWatermarkCorner
+                corner: overlayLayout.resolvedWatermarkCorner
                 title: (window.channelOverlays && window.channelOverlays.watermark && window.channelOverlays.watermark.title)
                     ? String(window.channelOverlays.watermark.title) : "PICKLE CAM"
                 subtitle: (window.channelOverlays && window.channelOverlays.watermark && window.channelOverlays.watermark.subtitle)
                     ? String(window.channelOverlays.watermark.subtitle) : "LIVE TORTOISE HABITAT"
                 showStatus: (window.channelOverlays && window.channelOverlays.watermark && window.channelOverlays.watermark.showStatus !== undefined)
                     ? !!window.channelOverlays.watermark.showStatus : true
+                activityStatus: sensors.activityStatus
                 tortoiseInYard: sensors.tortoiseInYard
                 uvOn: sensors.uvOn
-                thermostatPreset: sensors.thermostatPreset
                 bottomOffset: tickerOverlay.shouldShow ? 46 : 0
-                readonly property var midSlot: (corner === "mid-left" || corner === "mid-right")
-                    ? window.computeMidSideSlot(corner === "mid-left" ? "left" : "right", "watermark")
-                    : ({ y: -1, h: -1 })
-                customMidY: midSlot.y
-                customMidH: midSlot.h
+                customMidY: overlayLayout.watermarkMidSlot.y
+                customMidH: overlayLayout.watermarkMidSlot.h
             }
 
             TickerOverlay {

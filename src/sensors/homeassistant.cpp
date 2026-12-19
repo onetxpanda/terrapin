@@ -86,6 +86,7 @@ QString HomeAssistant::cameraSelectEntity() {
 }
 
 void HomeAssistant::setup() {
+    rebuildWatchedEntities();
     m_websocket = new QWebSocket(QString(), QWebSocketProtocol::VersionLatest, this);
 
     QObject::connect(m_websocket, &QWebSocket::connected, this, &HomeAssistant::onWSConnected);
@@ -154,9 +155,93 @@ void HomeAssistant::sendCommand(QVariantMap commandData) {
     m_last_ha_request++;    
 }
 
+long long HomeAssistant::sendRequest(QVariantMap commandData, std::function<void(const QVariantMap &)> onResult) {
+    const long long reqId = ++m_last_ha_request;
+    commandData.insert(QStringLiteral("id"), reqId);
+    if (onResult) {
+        m_pendingRequests.insert(reqId, std::move(onResult));
+    }
+    QJsonDocument data = QJsonDocument::fromVariant(commandData);
+    m_websocket->sendTextMessage(QString(data.toJson(QJsonDocument::Compact)));
+    return reqId;
+}
+
+void HomeAssistant::rebuildWatchedEntities() {
+    m_settings.sync();
+    QSet<QString> next;
+    auto addKey = [&](const char *key, const char *fallback) {
+        QString v = m_settings.value(key, QString()).toString().trimmed().toLower();
+        if (v.isEmpty() && fallback && fallback[0] != '\0') {
+            v = QString::fromLatin1(fallback).toLower();
+        }
+        if (!v.isEmpty()) next.insert(v);
+    };
+    addKey(HAHouseTempEntityKey, "sensor.tortoise_plc_effective_temperature");
+    addKey(HAHouseHumidityEntityKey, "sensor.tortoise_plc_humidity");
+    addKey(HAFloorTempEntityKey, "sensor.p1_center_temperature");
+    addKey(HAShellTempEntityKey, "sensor.tortoise_shell_temperature");
+    addKey(HAShellValidEntityKey, "binary_sensor.tortoise_shell_valid");
+    addKey(HAHouseBoxEntityKey, "sensor.tortoise_house_box");
+    addKey(HAYardBoxEntityKey, "sensor.tortoise_yard_box");
+    addKey(HAThermalPositionEntityKey, "sensor.tortoise_thermal_position");
+    addKey(HAThermalCameraInUseEntityKey, "sensor.esp32_p4_dev_kit_thermal_camera_in_use");
+    addKey(HAYardTempEntityKey, "sensor.back_porch_sensor_temperature");
+    addKey(HAYardHumidityEntityKey, "sensor.back_porch_sensor_humidity");
+    addKey(HAThermostatEntityKey, "climate.tortoise_plc_tortoise_thermostat");
+    addKey(HAUvSwitchEntityKey, "switch.tortoise_plc_uv_light");
+    addKey(HAFanEntityKey, "");
+    addKey(HAWeatherEntityKey, "weather.home");
+    addKey(HAHumidityEntityKey, "");
+    addKey(HATemperatureEntityKey, "");
+    addKey(HAIndoorHumidityEntityKey, "");
+    addKey(HAIndoorTemperatureEntityKey, "");
+    addKey(HAHeaterPowerEntityKey, "");
+    addKey(HAHeaterSwitchEntityKey, "");
+    addKey(HALightPowerEntityKey, "");
+    addKey(HALightSwitchEntityKey, "");
+
+    const QString camEnt = cameraSelectEntity().trimmed().toLower();
+    if (!camEnt.isEmpty()) next.insert(camEnt);
+
+    next.insert(QStringLiteral("sensor.tortoise_location"));
+    next.insert(QStringLiteral("sensor.tortoise_activity"));
+    next.insert(QStringLiteral("sensor.tortoise_stats"));
+    next.insert(QStringLiteral("input_boolean.tortoise_humidifier_low"));
+    next.insert(QStringLiteral("input_select.tortoise_camera_view"));
+
+    m_watchedEntities = std::move(next);
+}
+
+void HomeAssistant::requestAllStates(bool initialSync) {
+    if (m_ha_connection_state != HAConnectionState::Connected || !m_websocket) {
+        return;
+    }
+    rebuildWatchedEntities();
+    QVariantMap req;
+    req.insert(QStringLiteral("type"), QStringLiteral("get_states"));
+    sendRequest(req, [this, initialSync](const QVariantMap &msg) {
+        const auto result = msg.value(QStringLiteral("result")).toList();
+        const int beforeCount = m_entities.size();
+        for (const auto &item : result) {
+            const QVariantMap itemMap = item.toMap();
+            const QString entity_id = itemMap.value(QStringLiteral("entity_id")).toString();
+            handleNewStateData(entity_id, itemMap, true);
+        }
+        if (m_entities.size() != beforeCount) {
+            m_entities.sort();
+            qInfo(homeassistant) << "Loaded" << m_entities.size() << "Home Assistant entities (watching" << m_watchedEntities.size() << ")";
+            Q_EMIT entitiesChanged(m_entities);
+        }
+        m_initial_states_loaded = true;
+        if (initialSync) {
+            syncCameraOptionsLocked();
+        }
+        requestWeatherForecast();
+    });
+}
+
 void HomeAssistant::toggleLightState(QString entity_id) {
     QVariantMap call_service;
-    call_service.insert("id", m_last_ha_request);
     call_service.insert("type", "call_service");
     call_service.insert("domain", "switch");
     call_service.insert("service", "toggle");
@@ -166,7 +251,7 @@ void HomeAssistant::toggleLightState(QString entity_id) {
     
     call_service.insert("target", target);
 
-    sendCommand(call_service);
+    sendRequest(call_service);
 }
 
 void HomeAssistant::setCameraOptions(QStringList options, QString activeCamera) {
@@ -196,13 +281,12 @@ void HomeAssistant::syncCameraOptionsLocked() {
         target.insert("entity_id", entityId);
 
         QVariantMap cmd;
-        cmd.insert("id", m_last_ha_request);
         cmd.insert("type", "call_service");
         cmd.insert("domain", "input_select");
         cmd.insert("service", "set_options");
         cmd.insert("service_data", serviceData);
         cmd.insert("target", target);
-        sendCommand(cmd);
+        sendRequest(cmd);
     }
 
     // Home Assistant's input_select state is authoritative on startup/reconnect:
@@ -239,13 +323,12 @@ void HomeAssistant::selectCameraOption(QString cameraTitle) {
     target.insert("entity_id", entityId);
 
     QVariantMap cmd;
-    cmd.insert("id", m_last_ha_request);
     cmd.insert("type", "call_service");
     cmd.insert("domain", "input_select");
     cmd.insert("service", "select_option");
     cmd.insert("service_data", serviceData);
     cmd.insert("target", target);
-    sendCommand(cmd);
+    sendRequest(cmd);
 }
 
 static QString formatWeatherCondition(const QString &raw) {
@@ -278,11 +361,13 @@ static QString haEntityOrDefault(const QSettings &settings, const char *key, con
 }
 
 void HomeAssistant::reapplyCachedStates() {
-    m_settings.sync();
+    rebuildWatchedEntities();
     for (auto it = m_stateCache.constBegin(); it != m_stateCache.constEnd(); ++it) {
         handleNewStateData(it.key(), it.value(), true);
     }
-    requestWeatherForecast();
+    if (m_ha_connection_state == HAConnectionState::Connected) {
+        requestAllStates(false);
+    }
 }
 
 void HomeAssistant::requestWeatherForecast() {
@@ -306,7 +391,6 @@ void HomeAssistant::requestWeatherForecast() {
         targetEnt = sorted.first();
     }
 
-    m_forecast_request_id = m_last_ha_request;
     m_forecast_entity = targetEnt;
 
     QVariantMap svcData;
@@ -315,14 +399,17 @@ void HomeAssistant::requestWeatherForecast() {
     target.insert(QStringLiteral("entity_id"), targetEnt);
 
     QVariantMap req;
-    req.insert(QStringLiteral("id"), m_forecast_request_id);
     req.insert(QStringLiteral("type"), QStringLiteral("call_service"));
     req.insert(QStringLiteral("domain"), QStringLiteral("weather"));
     req.insert(QStringLiteral("service"), QStringLiteral("get_forecasts"));
     req.insert(QStringLiteral("return_response"), true);
     req.insert(QStringLiteral("service_data"), svcData);
     req.insert(QStringLiteral("target"), target);
-    sendCommand(req);
+    sendRequest(req, [this](const QVariantMap &msg) {
+        if (msg.value(QStringLiteral("success")).toBool()) {
+            handleWeatherForecastResponse(msg.value(QStringLiteral("result")).toMap());
+        }
+    });
 }
 
 void HomeAssistant::handleWeatherForecastResponse(const QVariantMap &resultObj) {
@@ -388,7 +475,101 @@ void HomeAssistant::handleWeatherForecastResponse(const QVariantMap &resultObj) 
     }
 }
 
+static void parseTortoiseBox(SensorValue &sensorValue, const QString &stateStr, const QVariantMap &attributes) {
+    const QString lowered = stateStr.trimmed().toLower();
+    const bool attrValid = attributes.contains(QStringLiteral("valid"))
+        ? attributes.value(QStringLiteral("valid")).toBool()
+        : (!lowered.isEmpty() && lowered != QStringLiteral("none") &&
+           lowered != QStringLiteral("unknown") && lowered != QStringLiteral("unavailable"));
+    bool okCx = false, okCy = false;
+    double cx = attributes.value(QStringLiteral("cx_pct")).toDouble(&okCx);
+    double cy = attributes.value(QStringLiteral("cy_pct")).toDouble(&okCy);
+    if (!okCx || !okCy) {
+        const QStringList parts = stateStr.split(',');
+        if (parts.size() >= 2) {
+            cx = parts[0].trimmed().toDouble(&okCx);
+            cy = parts[1].trimmed().toDouble(&okCy);
+        }
+    }
+    bool okX1 = false, okY1 = false, okX2 = false, okY2 = false;
+    double x1 = attributes.value(QStringLiteral("x1_pct")).toDouble(&okX1);
+    double y1 = attributes.value(QStringLiteral("y1_pct")).toDouble(&okY1);
+    double x2 = attributes.value(QStringLiteral("x2_pct")).toDouble(&okX2);
+    double y2 = attributes.value(QStringLiteral("y2_pct")).toDouble(&okY2);
+    bool okW = false, okH = false;
+    double w = attributes.value(QStringLiteral("w_pct")).toDouble(&okW);
+    double h = attributes.value(QStringLiteral("h_pct")).toDouble(&okH);
+
+    const bool validBox = attrValid && okCx && okCy && std::isfinite(cx) && std::isfinite(cy) &&
+                          cx >= 0.0 && cx <= 100.0 && cy >= 0.0 && cy <= 100.0;
+    sensorValue.box_valid = validBox;
+    if (validBox) {
+        sensorValue.box_cx_pct = cx;
+        sensorValue.box_cy_pct = cy;
+        if (okX1 && okY1 && okX2 && okY2 &&
+            std::isfinite(x1) && std::isfinite(y1) && std::isfinite(x2) && std::isfinite(y2)) {
+            sensorValue.box_x1_pct = x1;
+            sensorValue.box_y1_pct = y1;
+            sensorValue.box_x2_pct = x2;
+            sensorValue.box_y2_pct = y2;
+            sensorValue.box_w_pct = okW && std::isfinite(w) ? w : std::max(0.0, x2 - x1);
+            sensorValue.box_h_pct = okH && std::isfinite(h) ? h : std::max(0.0, y2 - y1);
+        } else {
+            sensorValue.box_x1_pct = cx;
+            sensorValue.box_y1_pct = cy;
+            sensorValue.box_x2_pct = cx;
+            sensorValue.box_y2_pct = cy;
+            sensorValue.box_w_pct = 0.0;
+            sensorValue.box_h_pct = 0.0;
+        }
+        bool okS = false;
+        double sc = attributes.value(QStringLiteral("score")).toDouble(&okS);
+        if (okS && std::isfinite(sc)) {
+            sensorValue.box_score = sc;
+        }
+        QString cam = attributes.value(QStringLiteral("camera")).toString().trimmed();
+        if (!cam.isEmpty()) {
+            sensorValue.box_camera = cam;
+        }
+        bool okTs = false;
+        double ts = attributes.value(QStringLiteral("ts")).toDouble(&okTs);
+        if (okTs && std::isfinite(ts) && ts > 0.0) {
+            sensorValue.box_ts = ts;
+        } else if (sensorValue.last_update.isValid()) {
+            sensorValue.box_ts = sensorValue.last_update.toMSecsSinceEpoch() / 1000.0;
+        }
+    }
+}
+
 void HomeAssistant::handleNewStateData(QString entity_id, QVariantMap state, bool deferEntityEmit) {
+    bool entitiesUpdated = false;
+    if (!entity_id.isEmpty()) {
+        if (!m_entitySet.contains(entity_id)) {
+            m_entitySet.insert(entity_id);
+            m_entities.append(entity_id);
+            entitiesUpdated = true;
+        }
+    }
+
+    const QVariantMap attributes = state.value("attributes").toMap();
+    if (entity_id.startsWith(QStringLiteral("weather."))) {
+        const int supportedFeatures = attributes.value("supported_features").toInt();
+        if ((supportedFeatures & 2) != 0) {
+            m_hourlyWeatherEntities.insert(entity_id);
+        }
+    }
+
+    const QString idLower = entity_id.toLower();
+    if (!m_watchedEntities.contains(idLower)) {
+        if (entitiesUpdated && !deferEntityEmit) {
+            m_entities.sort();
+            Q_EMIT entitiesChanged(m_entities);
+        }
+        return;
+    }
+
+    m_stateCache.insert(entity_id, state);
+
     QString camEntity = cameraSelectEntity();
     if (!deferEntityEmit && !camEntity.isEmpty() && entity_id == camEntity) {
         QString selected = state.value("state").toString();
@@ -404,21 +585,10 @@ void HomeAssistant::handleNewStateData(QString entity_id, QVariantMap state, boo
 
     sensorValue.id = entity_id;
 
-    bool entitiesUpdated = false;
-    if (!entity_id.isEmpty()) {
-        m_stateCache.insert(entity_id, state);
-        if (!m_entitySet.contains(entity_id)) {
-            m_entitySet.insert(entity_id);
-            m_entities.append(entity_id);
-            entitiesUpdated = true;
-        }
-    }
-
     if (state.contains("last_updated")) {
         sensorValue.last_update = state.value("last_updated").toDateTime();
     }
 
-    const QVariantMap attributes = state.value("attributes").toMap();
     const QString stateStr = state.value("state").toString();
 
     if (entity_id.startsWith(QStringLiteral("climate."))) {
@@ -487,69 +657,12 @@ void HomeAssistant::handleNewStateData(QString entity_id, QVariantMap state, boo
                                      "sensor.tortoise_house_box"),
                                  Qt::CaseInsensitive) == 0) {
         sensorValue.sensor_type = SensorTypes::SensorType::HouseBox;
-        const QString lowered = stateStr.trimmed().toLower();
-        const bool attrValid = attributes.contains(QStringLiteral("valid"))
-            ? attributes.value(QStringLiteral("valid")).toBool()
-            : (!lowered.isEmpty() && lowered != QStringLiteral("none") &&
-               lowered != QStringLiteral("unknown") && lowered != QStringLiteral("unavailable"));
-        bool okCx = false, okCy = false;
-        double cx = attributes.value(QStringLiteral("cx_pct")).toDouble(&okCx);
-        double cy = attributes.value(QStringLiteral("cy_pct")).toDouble(&okCy);
-        if (!okCx || !okCy) {
-            const QStringList parts = stateStr.split(',');
-            if (parts.size() >= 2) {
-                cx = parts[0].trimmed().toDouble(&okCx);
-                cy = parts[1].trimmed().toDouble(&okCy);
-            }
-        }
-        bool okX1 = false, okY1 = false, okX2 = false, okY2 = false;
-        double x1 = attributes.value(QStringLiteral("x1_pct")).toDouble(&okX1);
-        double y1 = attributes.value(QStringLiteral("y1_pct")).toDouble(&okY1);
-        double x2 = attributes.value(QStringLiteral("x2_pct")).toDouble(&okX2);
-        double y2 = attributes.value(QStringLiteral("y2_pct")).toDouble(&okY2);
-        bool okW = false, okH = false;
-        double w = attributes.value(QStringLiteral("w_pct")).toDouble(&okW);
-        double h = attributes.value(QStringLiteral("h_pct")).toDouble(&okH);
-
-        const bool validBox = attrValid && okCx && okCy && std::isfinite(cx) && std::isfinite(cy) &&
-                              cx >= 0.0 && cx <= 100.0 && cy >= 0.0 && cy <= 100.0;
-        sensorValue.box_valid = validBox;
-        if (validBox) {
-            sensorValue.box_cx_pct = cx;
-            sensorValue.box_cy_pct = cy;
-            if (okX1 && okY1 && okX2 && okY2 &&
-                std::isfinite(x1) && std::isfinite(y1) && std::isfinite(x2) && std::isfinite(y2)) {
-                sensorValue.box_x1_pct = x1;
-                sensorValue.box_y1_pct = y1;
-                sensorValue.box_x2_pct = x2;
-                sensorValue.box_y2_pct = y2;
-                sensorValue.box_w_pct = okW && std::isfinite(w) ? w : std::max(0.0, x2 - x1);
-                sensorValue.box_h_pct = okH && std::isfinite(h) ? h : std::max(0.0, y2 - y1);
-            } else {
-                sensorValue.box_x1_pct = cx;
-                sensorValue.box_y1_pct = cy;
-                sensorValue.box_x2_pct = cx;
-                sensorValue.box_y2_pct = cy;
-                sensorValue.box_w_pct = 0.0;
-                sensorValue.box_h_pct = 0.0;
-            }
-            bool okS = false;
-            double sc = attributes.value(QStringLiteral("score")).toDouble(&okS);
-            if (okS && std::isfinite(sc)) {
-                sensorValue.box_score = sc;
-            }
-            QString cam = attributes.value(QStringLiteral("camera")).toString().trimmed();
-            if (!cam.isEmpty()) {
-                sensorValue.box_camera = cam;
-            }
-            bool okTs = false;
-            double ts = attributes.value(QStringLiteral("ts")).toDouble(&okTs);
-            if (okTs && std::isfinite(ts) && ts > 0.0) {
-                sensorValue.box_ts = ts;
-            } else if (sensorValue.last_update.isValid()) {
-                sensorValue.box_ts = sensorValue.last_update.toMSecsSinceEpoch() / 1000.0;
-            }
-        }
+        parseTortoiseBox(sensorValue, stateStr, attributes);
+    } else if (entity_id.compare(haEntityOrDefault(m_settings, HAYardBoxEntityKey,
+                                     "sensor.tortoise_yard_box"),
+                                 Qt::CaseInsensitive) == 0) {
+        sensorValue.sensor_type = SensorTypes::SensorType::YardBox;
+        parseTortoiseBox(sensorValue, stateStr, attributes);
     } else if (entity_id.compare(haEntityOrDefault(m_settings, HAThermalPositionEntityKey,
                                      "sensor.tortoise_thermal_position"),
                                  Qt::CaseInsensitive) == 0 ||
@@ -712,14 +825,6 @@ void HomeAssistant::handleNewStateData(QString entity_id, QVariantMap state, boo
             if (attributes.contains("options")) {
                 sensorValue.camera_options = attributes.value("options").toStringList();
             }
-        } else if (sensorValue.id == "input_select.tortoise_message") {
-            sensorValue.sensor_type = SensorTypes::SensorType::TextSelection;
-            if (state.contains("state")) {
-                sensorValue.current_message = stateStr;
-            }
-            if (attributes.contains("options")) {
-                sensorValue.message_options = attributes.value("options").toStringList();
-            }
         } else if (sensorValue.id == "input_boolean.tortoise_humidifier_low") {
             sensorValue.sensor_type = SensorTypes::SensorType::Humidifier;
             if (stateStr == "on" || stateStr == "off") {
@@ -806,23 +911,13 @@ void HomeAssistant::onWSConnected() {
 void HomeAssistant::onWSClosed() {    
     m_ha_connection_state = HAConnectionState::Disconnected;
     m_initial_states_loaded = false;
+    m_pendingRequests.clear();
     
     //qDebug(homeassistant) << "HA disconnected";
 
     QTimer::singleShot(5000, this, &HomeAssistant::reconnect);
 }
 
-/* 
- * This is a state machine that handles websocket responses
- * from the Home Assistant instance.
- * 
- * Because websockets are a bidirectional stream rather than a request
- * response pattern, matching commands to responses must be in-band, 
- * which Home Assistant allows for using an "id" field.
- * 
- * todo: store any sent commands and match them with responses,
- * rather than hardcoding the first few id numbers
- */
 void HomeAssistant::onWSTextMessageReceived(QString message) {    
     QJsonParseError parseError;
 
@@ -836,13 +931,12 @@ void HomeAssistant::onWSTextMessageReceived(QString message) {
     auto m = jsonResponse.toVariant().toMap();
 
     auto resp_type = m.value("type").toString();
-    auto id = m.value("id").toInt();
+    const long long id = m.value("id").toLongLong();
 
     switch (m_ha_connection_state) {
         case HAConnectionState::Disconnected: {
-            //qDebug() << "State disconnected, authenticating";
-
             m_last_ha_request = 0;
+            m_pendingRequests.clear();
 
             if (resp_type == "auth_required") {
                 QVariantMap auth;
@@ -855,7 +949,6 @@ void HomeAssistant::onWSTextMessageReceived(QString message) {
                 }
 
                 auth.insert("access_token", token);
-                //qDebug() << "Sending auth token";
                 sendCommand(auth);
 
                 m_ha_connection_state = HAConnectionState::Authentication;
@@ -864,84 +957,36 @@ void HomeAssistant::onWSTextMessageReceived(QString message) {
         }
         case HAConnectionState::Authentication: {
             if (resp_type == "auth_ok") {
-                //qDebug() << "Auth ok";
-
-                QVariantMap subscribe_events;
-                subscribe_events.insert("id", m_last_ha_request);
-                subscribe_events.insert("type", "subscribe_events");
-                subscribe_events.insert("event_type", "state_changed");
-                sendCommand(subscribe_events);
-
-                QVariantMap get_states;
-                get_states.insert("id", m_last_ha_request);
-                get_states.insert("type", "get_states");
-                sendCommand(get_states);
-
                 m_ha_connection_state = HAConnectionState::Connected;
                 m_initial_states_loaded = false;
+
+                QVariantMap subscribe_events;
+                subscribe_events.insert("type", "subscribe_events");
+                subscribe_events.insert("event_type", "state_changed");
+                sendRequest(subscribe_events);
+
+                requestAllStates(true);
                 return;
             }
             else if (resp_type == "auth_invalid") {
-                auto message = m.value("message").toString();
-                qCritical(homeassistant).noquote() << "HomeAssistant auth failed:" << message;
+                auto errMsg = m.value("message").toString();
+                qCritical(homeassistant).noquote() << "HomeAssistant auth failed:" << errMsg;
                 m_ha_connection_state = HAConnectionState::Disconnected;
                 m_websocket->close();
                 return;
             }
-            else {
-                //qDebug() << "Unknown auth message:" << resp_type;
-            }
             break;
         }
         case HAConnectionState::Connected: {
-            /*
-             * Home Assistant uses "result" for responses to commands, while
-             * "event" is used for messages that are the result of entity
-             * values changing.
-             * 
-             * Responses to commands (result) also have an "id" field that matches
-             * them to the command that was sent. There is a better way to handle
-             * these, see documentation on this method for details.
-             */
             if (resp_type == "result") {
-                switch (id) {
-                    case 0: {
-                        // response to auth command, if it were to reach this state
-                        break;
-                    }
-                    case 1: {
-                        // response to subscribe_events command
-                        break;
-                    }
-                    case 2: {
-                        // response to get_states command
-                        auto result = m.value("result").toList();
-                        const int beforeCount = m_entities.size();
-                        for (const auto &item : result) {
-                            QVariantMap itemMap = item.toMap();
-                            QString entity_id = itemMap.value("entity_id").toString();
-                            handleNewStateData(entity_id, itemMap, true);
-                        }
-                        if (m_entities.size() != beforeCount) {
-                            m_entities.sort();
-                            qInfo(homeassistant) << "Loaded" << m_entities.size() << "Home Assistant entities";
-                            Q_EMIT entitiesChanged(m_entities);
-                        }
-                        m_initial_states_loaded = true;
-                        syncCameraOptionsLocked();
-                        requestWeatherForecast();
-                        break;
-                    }
-                    default: {
-                        if (id == m_forecast_request_id && m_forecast_request_id >= 0) {
-                            if (m.value("success").toBool()) {
-                                handleWeatherForecastResponse(m.value("result").toMap());
-                            }
-                        }
-                        break;
+                auto it = m_pendingRequests.find(id);
+                if (it != m_pendingRequests.end()) {
+                    auto cb = std::move(it.value());
+                    m_pendingRequests.erase(it);
+                    if (cb) {
+                        cb(m);
                     }
                 }
-
                 return;
             }
 

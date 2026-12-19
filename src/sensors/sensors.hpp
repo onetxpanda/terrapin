@@ -70,9 +70,6 @@ public:
     Q_PROPERTY(int heaterPowerMin MEMBER m_heater_power_min NOTIFY heaterPowerMinChanged)
     Q_PROPERTY(int heaterPowerMax MEMBER m_heater_power_max NOTIFY heaterPowerMaxChanged)
 
-    Q_PROPERTY(QString currentMessage MEMBER m_current_message NOTIFY currentMessageChanged)
-    Q_PROPERTY(QStringList messageOptions MEMBER m_message_options NOTIFY messageOptionsChanged)
-
     Q_PROPERTY(QString currentCamera MEMBER m_current_camera NOTIFY currentCameraChanged)
     Q_PROPERTY(QStringList cameraOptions MEMBER m_camera_options NOTIFY cameraOptionsChanged)
 
@@ -108,6 +105,17 @@ public:
     Q_PROPERTY(double houseBoxH MEMBER m_house_box_h NOTIFY hudTelemetryChanged)
     Q_PROPERTY(double houseBoxScore MEMBER m_house_box_score NOTIFY hudTelemetryChanged)
     Q_PROPERTY(QString houseBoxCamera MEMBER m_house_box_camera NOTIFY hudTelemetryChanged)
+    Q_PROPERTY(bool hasYardBox MEMBER m_has_yard_box NOTIFY hudTelemetryChanged)
+    Q_PROPERTY(double yardBoxX1 MEMBER m_yard_box_x1 NOTIFY hudTelemetryChanged)
+    Q_PROPERTY(double yardBoxY1 MEMBER m_yard_box_y1 NOTIFY hudTelemetryChanged)
+    Q_PROPERTY(double yardBoxX2 MEMBER m_yard_box_x2 NOTIFY hudTelemetryChanged)
+    Q_PROPERTY(double yardBoxY2 MEMBER m_yard_box_y2 NOTIFY hudTelemetryChanged)
+    Q_PROPERTY(double yardBoxCx MEMBER m_yard_box_cx NOTIFY hudTelemetryChanged)
+    Q_PROPERTY(double yardBoxCy MEMBER m_yard_box_cy NOTIFY hudTelemetryChanged)
+    Q_PROPERTY(double yardBoxW MEMBER m_yard_box_w NOTIFY hudTelemetryChanged)
+    Q_PROPERTY(double yardBoxH MEMBER m_yard_box_h NOTIFY hudTelemetryChanged)
+    Q_PROPERTY(double yardBoxScore MEMBER m_yard_box_score NOTIFY hudTelemetryChanged)
+    Q_PROPERTY(QString yardBoxCamera MEMBER m_yard_box_camera NOTIFY hudTelemetryChanged)
     Q_PROPERTY(bool hasThermalPosition MEMBER m_has_thermal_pos NOTIFY hudTelemetryChanged)
     Q_PROPERTY(double thermalPosX MEMBER m_thermal_pos_x NOTIFY hudTelemetryChanged)
     Q_PROPERTY(double thermalPosY MEMBER m_thermal_pos_y NOTIFY hudTelemetryChanged)
@@ -197,9 +205,6 @@ Q_SIGNALS:
     void humidifierStateChanged();
     void cameraStateChanged();
 
-    void currentMessageChanged();
-    void messageOptionsChanged();
-
     void currentCameraChanged();
     void cameraOptionsChanged();
     void hudTelemetryChanged();
@@ -266,9 +271,6 @@ private:
     QString m_current_camera;
     QStringList m_camera_options;
 
-    QString m_current_message;
-    QStringList m_message_options;
-
     QDateTime m_lastHeaterPowerUpdate;
     QDateTime m_lastLightPowerUpdate;
     QDateTime m_lastTemperatureUpdate;
@@ -314,6 +316,19 @@ private:
     double m_house_box_score = 0.0;
     QString m_house_box_camera = QStringLiteral("tortoise_camera");
     double m_house_box_ts = 0.0;
+    bool m_yard_box_raw_valid = false;
+    bool m_has_yard_box = false;
+    double m_yard_box_x1 = 0.0;
+    double m_yard_box_y1 = 0.0;
+    double m_yard_box_x2 = 0.0;
+    double m_yard_box_y2 = 0.0;
+    double m_yard_box_cx = 0.0;
+    double m_yard_box_cy = 0.0;
+    double m_yard_box_w = 0.0;
+    double m_yard_box_h = 0.0;
+    double m_yard_box_score = 0.0;
+    QString m_yard_box_camera = QStringLiteral("yard_camera");
+    double m_yard_box_ts = 0.0;
     bool m_has_thermal_pos = false;
     double m_thermal_pos_x = 0.0;
     double m_thermal_pos_y = 0.0;

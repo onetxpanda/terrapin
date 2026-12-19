@@ -5,7 +5,6 @@
 #include <condition_variable>
 #include <cstdint>
 #include <functional>
-#include <future>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -14,13 +13,15 @@
 #include <QHash>
 #include <QImage>
 #include <QJsonObject>
-#include <QNetworkAccessManager>
 #include <QObject>
 #include <QPointer>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QStringList>
 #include <QTimer>
+
+#include "diagnostics_service.hpp"
+#include "overlay_store.hpp"
 
 class Go2RtcClient;
 class MaskManager;
@@ -67,22 +68,11 @@ private:
     QJsonObject buildCamerasConfigJson() const;
     QJsonObject buildSettingsJson() const;
     QJsonObject buildMaskJson(const QString &cameraKey) const;
-    QJsonObject buildBreakingNewsJson() const;
-    QJsonObject buildChannelOverlaysJson() const;
     QJsonObject buildDiagnosticsJson(int maxLogLines = 80) const;
-    void publishDiagnosticsToHa();
-    void startDiagServer();
-    void loadBreakingNews();
-    void saveBreakingNews() const;
     void applyBreakingNewsToQml();
-    void checkBreakingNewsExpiry();
-    void loadChannelOverlays();
-    void saveChannelOverlays() const;
     void applyChannelOverlaysToQml();
-    QString findOverlayZoneConflict(const QString &excludeKey,
-                                    const QString &desiredZone,
-                                    const QString &cameraKey,
-                                    const QJsonObject *candidateWidgets = nullptr) const;
+    void checkBreakingNewsExpiry();
+    void currentPipOccupancy(const QString &camKey, bool &pipOnOut, QString &pipCornerOut) const;
 
     QString renderHtmlPage(const QString &ingressPath, bool embed) const;
     QByteArray loadResourceBytes(const QString &qrcPath) const;
@@ -99,19 +89,17 @@ private:
     QPointer<QObject> m_cameraManager;
     QPointer<QObject> m_reTerminal;
     QPointer<QTimer> m_captureTimer;
-    QPointer<QTimer> m_diagPubTimer;
-    QPointer<QNetworkAccessManager> m_diagNam;
+
     bool m_enforceIngress = false;
     bool m_headless = false;
-    bool m_diagPubErrLogged = false;
     int m_port = 8080;
     int m_wsPort = 8081;
     int m_diagPort = 0;
     int64_t m_startedMs = 0;
 
     std::unique_ptr<httplib::Server> m_server;
-    std::unique_ptr<httplib::Server> m_diagServer;
-    std::thread m_diagThread;
+    OverlayStore m_overlays;
+    DiagnosticsService m_diagnostics;
 
     std::atomic<bool> m_running{true};
     std::atomic<bool> m_grabInFlight{false};
@@ -140,29 +128,6 @@ private:
     QString m_cachedGo2rtcHost = QStringLiteral("127.0.0.1");
     int m_cachedGo2rtcApiPort = 1984;
     QHash<QString, RawFrameCacheEntry> m_rawFrameCache;
-
-    struct BreakingNewsItem {
-        QString headline;
-        QString kicker;
-        QString subline;
-        QString style;
-        QString icon;
-    };
-
-    bool m_bnEnabled = false;
-    QString m_bnStyle = QStringLiteral("breaking");
-    QString m_bnIcon = QStringLiteral("hibiscus");
-    QString m_bnSize = QStringLiteral("normal");
-    QString m_bnKicker = QStringLiteral("BREAKING NEWS");
-    QString m_bnHeadline;
-    QString m_bnSubline;
-    QString m_bnDefaultPosition = QStringLiteral("bottom-full");
-    QVariantMap m_bnCameraPositions;
-    QList<BreakingNewsItem> m_bnHistory;
-    int m_bnDurationMinutes = 0;
-    int64_t m_bnExpiresAtEpochMs = 0;
-
-    QJsonObject m_channelOverlays;
 };
 
 #endif // WEB_H

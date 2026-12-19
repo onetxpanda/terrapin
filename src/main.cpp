@@ -15,8 +15,8 @@
 #include "camera/cameramanager.hpp"
 #include "util.hpp"
 #include "uiwatchdog.h"
+#include "web/overlay_layout.hpp"
 #include "web/web.hpp"
-#include "openweather.hpp"
 
 #include <QApplication>
 #include <QQmlApplicationEngine>
@@ -120,15 +120,16 @@ int main(int argc, char *argv[]) {
     MaskManager::declareQML();
     SensorTypes::declareQML();
     Sensors::declareQML();
-    OpenWeather::declareQML();
 
     QQmlApplicationEngine engine;
+    OverlayLayout overlayLayout;
 
     int headlessW = qEnvironmentVariableIntValue("TERRAPIN_WIDTH");
     int headlessH = qEnvironmentVariableIntValue("TERRAPIN_HEIGHT");
     engine.rootContext()->setContextProperty(QStringLiteral("headlessMode"), headless);
     engine.rootContext()->setContextProperty(QStringLiteral("headlessStreamWidth"), headlessW);
     engine.rootContext()->setContextProperty(QStringLiteral("headlessStreamHeight"), headlessH);
+    engine.rootContext()->setContextProperty(QStringLiteral("overlayLayout"), &overlayLayout);
 
     engine.load(QUrl(QStringLiteral("qrc:/qml/main.qml")));
     if (engine.rootObjects().isEmpty()) {

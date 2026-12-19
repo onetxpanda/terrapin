@@ -126,6 +126,18 @@ void Sensors::stateCheck() {
         Q_EMIT hudTelemetryChanged();
     }
 
+    if (m_yard_box_raw_valid) {
+        const double nowSec = QDateTime::currentMSecsSinceEpoch() / 1000.0;
+        const bool fresh = (m_yard_box_ts > 0.0) && ((nowSec - m_yard_box_ts) <= 30.0);
+        if (fresh != m_has_yard_box) {
+            m_has_yard_box = fresh;
+            Q_EMIT hudTelemetryChanged();
+        }
+    } else if (m_has_yard_box) {
+        m_has_yard_box = false;
+        Q_EMIT hudTelemetryChanged();
+    }
+
     if (m_boot_time.isValid() && m_boot_time.msecsTo(_date) >= oneMinute) {        
         if (!m_lastLightPowerUpdate.isValid() || m_lastLightPowerUpdate.msecsTo(_date) >= twentySeconds) {
             m_lightPowerState = SensorTypes::State::Missing;
@@ -195,6 +207,9 @@ void Sensors::reloadEntityMappings() {
     m_house_box_raw_valid = false;
     m_has_house_box = false;
     m_house_box_ts = 0.0;
+    m_yard_box_raw_valid = false;
+    m_has_yard_box = false;
+    m_yard_box_ts = 0.0;
     m_has_thermal_pos = false;
     Q_EMIT hudTelemetryChanged();
     if (m_home_assistant) {
@@ -278,6 +293,7 @@ void Sensors::process(SensorValue sensorValue) {
         const QString shellTempEnt = configuredEntity(HAShellTempEntityKey, "sensor.tortoise_shell_temperature");
         const QString shellValidEnt = configuredEntity(HAShellValidEntityKey, "binary_sensor.tortoise_shell_valid");
         const QString houseBoxEnt = configuredEntity(HAHouseBoxEntityKey, "sensor.tortoise_house_box");
+        const QString yardBoxEnt = configuredEntity(HAYardBoxEntityKey, "sensor.tortoise_yard_box");
         const QString thermalPosEnt = configuredEntity(HAThermalPositionEntityKey, "sensor.tortoise_thermal_position");
         const QString thermalCamEnt = configuredEntity(HAThermalCameraInUseEntityKey, "sensor.esp32_p4_dev_kit_thermal_camera_in_use");
         const QString yardTempEnt = configuredEntity(HAYardTempEntityKey, "sensor.back_porch_sensor_temperature");
@@ -391,6 +407,30 @@ void Sensors::process(SensorValue sensorValue) {
                 m_has_house_box = (nowSec - m_house_box_ts) <= 30.0;
             } else {
                 m_has_house_box = false;
+            }
+            hudChanged = true;
+        }
+        if (sensorValue.sensor_type == SensorTypes::SensorType::YardBox && idLower == yardBoxEnt) {
+            const bool valid = sensorValue.box_valid.value_or(false) &&
+                               sensorValue.box_cx_pct.has_value() &&
+                               sensorValue.box_cy_pct.has_value();
+            m_yard_box_raw_valid = valid;
+            if (valid) {
+                m_yard_box_cx = sensorValue.box_cx_pct.value();
+                m_yard_box_cy = sensorValue.box_cy_pct.value();
+                m_yard_box_x1 = sensorValue.box_x1_pct.value_or(m_yard_box_cx);
+                m_yard_box_y1 = sensorValue.box_y1_pct.value_or(m_yard_box_cy);
+                m_yard_box_x2 = sensorValue.box_x2_pct.value_or(m_yard_box_cx);
+                m_yard_box_y2 = sensorValue.box_y2_pct.value_or(m_yard_box_cy);
+                m_yard_box_w = sensorValue.box_w_pct.value_or(std::max(0.0, m_yard_box_x2 - m_yard_box_x1));
+                m_yard_box_h = sensorValue.box_h_pct.value_or(std::max(0.0, m_yard_box_y2 - m_yard_box_y1));
+                m_yard_box_score = sensorValue.box_score.value_or(0.0);
+                m_yard_box_camera = sensorValue.box_camera.value_or(QStringLiteral("yard_camera"));
+                const double nowSec = QDateTime::currentMSecsSinceEpoch() / 1000.0;
+                m_yard_box_ts = sensorValue.box_ts.value_or(nowSec);
+                m_has_yard_box = (nowSec - m_yard_box_ts) <= 30.0;
+            } else {
+                m_has_yard_box = false;
             }
             hudChanged = true;
         }
@@ -702,38 +742,6 @@ void Sensors::process(SensorValue sensorValue) {
                 }
 
                 Q_EMIT humidifierStateChanged();
-            }
-            break;
-        }
-        case SensorTypes::SensorType::TextSelection: {
-            if (haEnabled /*&& sensorValue.id.toLower() == m_settings.value(HAMessageEntityKey, "").toString().toLower()*/) {
-                if (sensorValue.current_message) {
-                    m_current_message = sensorValue.current_message.value();
-                    Q_EMIT currentMessageChanged();
-
-                    #if defined(QT_DEBUG)
-                    //qDebug(sensors) << "current message: " << m_current_message;
-                    #endif
-                }
-
-                if (sensorValue.message_options) {
-                    m_message_options = sensorValue.message_options.value();
-                    Q_EMIT messageOptionsChanged();
-
-                    #if defined(QT_DEBUG)
-                    //qDebug(sensors) << "message options: " << m_message_options;
-                    #endif
-                }
-
-                m_lastMessageUpdate = sensorValue.last_update;
-
-                if (!m_lastMessageUpdate.isValid()) {
-                    m_lastMessageUpdate = QDateTime::currentDateTime();
-                }
-
-                m_messageState = SensorTypes::State::Normal;
-
-                Q_EMIT messageStateChanged();
             }
             break;
         }

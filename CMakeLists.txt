@@ -50,8 +50,6 @@ set(SRC_LIST
     src/constants.cpp
     src/constants.hpp
     src/main.cpp
-    src/openweather.hpp
-    src/openweather.cpp
     src/util.cpp
     src/util.hpp
     src/platform/reterminal.cpp
@@ -97,6 +95,12 @@ set(SRC_LIST
     src/streaming/v4l2_capture.cpp
     src/streaming/renderstream.hpp
     src/streaming/renderstream.cpp
+    src/web/diagnostics_service.hpp
+    src/web/diagnostics_service.cpp
+    src/web/overlay_layout.hpp
+    src/web/overlay_layout.cpp
+    src/web/overlay_store.hpp
+    src/web/overlay_store.cpp
     src/web/web.hpp
     src/web/web.cpp
     )

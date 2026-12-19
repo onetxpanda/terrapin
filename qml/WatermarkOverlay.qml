@@ -9,9 +9,9 @@ Item {
     property string title: "PICKLE CAM"
     property string subtitle: "LIVE TORTOISE HABITAT"
     property bool showStatus: true
+    property string activityStatus: ""
     property bool tortoiseInYard: false
     property bool uvOn: false
-    property string thermostatPreset: ""
     property int bottomOffset: 0
     property real customMidY: -1
     property real customMidH: -1
@@ -21,16 +21,18 @@ Item {
 
     readonly property bool alignRight: corner === "top-right" || corner === "mid-right" || corner === "bottom-right"
     readonly property string autoStatusLabel: {
-        if (tortoiseInYard) return "OUTSIDE"
-        var p = String(thermostatPreset || "").toLowerCase()
-        if (p.indexOf("night") >= 0) return "NIGHT"
+        var st = String(activityStatus || "").toLowerCase()
+        if (st.indexOf("sleep") >= 0 || st.indexOf("bed") >= 0) return "SLEEPING"
+        if (st.indexOf("nap") >= 0) return "NAPPING"
+        if (st.indexOf("yard") >= 0 || st.indexOf("outside") >= 0 || tortoiseInYard) return "OUTSIDE"
         if (uvOn) return "BASKING"
         return "LIVE"
     }
     readonly property color statusDotColor: {
-        if (tortoiseInYard) return "#A3E635"
-        var p = String(thermostatPreset || "").toLowerCase()
-        if (p.indexOf("night") >= 0) return "#818CF8"
+        var st = String(activityStatus || "").toLowerCase()
+        if (st.indexOf("sleep") >= 0 || st.indexOf("bed") >= 0) return "#818CF8"
+        if (st.indexOf("nap") >= 0) return "#C4B5FD"
+        if (st.indexOf("yard") >= 0 || st.indexOf("outside") >= 0 || tortoiseInYard) return "#A3E635"
         if (uvOn) return "#FBBF24"
         return "#34D399"
     }

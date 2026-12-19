@@ -28,11 +28,11 @@ public:
         Power,
         Bot,
         ThermalImage,
-        TextSelection,
         CameraSwitcher,
         Climate,
         Weather,
         HouseBox,
+        YardBox,
         ThermalPosition,
         TextValue,
         ActivityLog,
@@ -78,8 +78,6 @@ public:
     std::optional<double> temperature;
     std::optional<double> humidity;
     std::optional<double> current_power;
-    std::optional<QString> current_message;
-    std::optional<QList<QString> > message_options;
     std::optional<QString> current_camera;
     std::optional<QList<QString> > camera_options;
     std::optional<QString> hvac_action;

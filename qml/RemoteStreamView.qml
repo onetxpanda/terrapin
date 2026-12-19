@@ -154,24 +154,35 @@ Item {
         return sn === target || gk === target || sn.indexOf(target) >= 0
     }
 
+    readonly property bool matchesYardBoxCamera: {
+        if (!streamName || streamName.length === 0) return false
+        var target = (sensors.yardBoxCamera || "yard_camera").toLowerCase()
+        if (target.length === 0) return false
+        var sn = streamName.toLowerCase()
+        var gk = (go2rtc.groupKeyFor(streamName) || "").toLowerCase()
+        return sn === target || gk === target || sn.indexOf(target) >= 0
+    }
+
+    readonly property bool useHouseBoxHere: matchesHouseBoxCamera && sensors.hasHouseBox
+    readonly property bool useYardBoxHere: !useHouseBoxHere && matchesYardBoxCamera && sensors.hasYardBox
+
     TortoiseTempOverlay {
         anchors.fill: parent
         z: 3
-        readonly property bool tagWanted: settings.showTortoiseTag && sensors.hasShellTemp
-        readonly property bool boxWanted: settings.showTortoiseBox
+        // Shell Temp Tag is house-only (thermal camera is in the house); debug box works on house or yard.
+        readonly property bool tagWanted: _root.useHouseBoxHere && settings.showTortoiseTag && sensors.hasShellTemp
+        readonly property bool boxWanted: (_root.useHouseBoxHere || _root.useYardBoxHere) && settings.showTortoiseBox
         active: _root.enableTortoiseTag &&
                 _root.isActive &&
-                _root.matchesHouseBoxCamera &&
-                sensors.hasHouseBox &&
                 (tagWanted || boxWanted)
         showTag: tagWanted
         showBox: boxWanted
-        x1Pct: sensors.houseBoxX1
-        y1Pct: sensors.houseBoxY1
-        x2Pct: sensors.houseBoxX2
-        y2Pct: sensors.houseBoxY2
-        cxPct: sensors.houseBoxCx
-        cyPct: sensors.houseBoxCy
+        x1Pct: _root.useHouseBoxHere ? sensors.houseBoxX1 : sensors.yardBoxX1
+        y1Pct: _root.useHouseBoxHere ? sensors.houseBoxY1 : sensors.yardBoxY1
+        x2Pct: _root.useHouseBoxHere ? sensors.houseBoxX2 : sensors.yardBoxX2
+        y2Pct: _root.useHouseBoxHere ? sensors.houseBoxY2 : sensors.yardBoxY2
+        cxPct: _root.useHouseBoxHere ? sensors.houseBoxCx : sensors.yardBoxCx
+        cyPct: _root.useHouseBoxHere ? sensors.houseBoxCy : sensors.yardBoxCy
         shellTemp: sensors.shellTemp
         videoWidth: _root.videoWidth
         videoHeight: _root.videoHeight

@@ -1,6 +1,5 @@
 <RCC>
     <qresource prefix="/">
-        <file>qml/EnvironmentalOverlay.qml</file>
         <file>qml/PlcCornerHud.qml</file>
         <file>qml/PipOverlay.qml</file>
         <file>qml/TortoiseTempOverlay.qml</file>
@@ -13,7 +12,6 @@
         <file>qml/CountdownOverlay.qml</file>
         <file>qml/WatermarkOverlay.qml</file>
         <file>qml/StatsOverlay.qml</file>
-        <file>qml/TimeOverlay.qml</file>
         <file>qml/WarningOverlay.qml</file>
         <file>qml/AlertSettings.qml</file>
         <file>qml/BLESettings.qml</file>
@@ -39,6 +37,11 @@
         <file>fonts/Phosphor.ttf</file>
         <file>web/index.html</file>
         <file>web/style.css</file>
+        <file>web/core.js</file>
+        <file>web/masks.js</file>
+        <file>web/inspector.js</file>
+        <file>web/youtube.js</file>
+        <file>web/settings.js</file>
         <file>web/app.js</file>
     </qresource>
 </RCC>

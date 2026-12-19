@@ -2,31 +2,27 @@
 
 #include <algorithm>
 #include <chrono>
-#include <cmath>
 #include <cstdlib>
+#include <future>
 
 #include <QBuffer>
 #include <QCoreApplication>
-#include <QDateTime>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QKeyEvent>
 #include <QMouseEvent>
-#include <QNetworkAccessManager>
-#include <QNetworkReply>
-#include <QNetworkRequest>
 #include <QQuickItemGrabResult>
 #include <QSettings>
-#include <QUrl>
 #include <QString>
+#include <QUrl>
 #include <QVariantList>
 #include <QVariantMap>
 
 #include "../httplib.h"
-#include "../util.hpp"
 #include "../sensors/sensors.hpp"
+#include "../sensors/sensortypes.hpp"
 #include "../streaming/go2rtc_client.hpp"
 #include "../streaming/maskmanager.hpp"
 #include "../streaming/renderstream.hpp"
@@ -34,6 +30,27 @@
 
 Q_DECLARE_LOGGING_CATEGORY(web)
 Q_LOGGING_CATEGORY(web, "web")
+
+namespace {
+
+constexpr const char *kHaMappingKeys[] = {
+    "houseTempEntity", "houseHumidityEntity", "thermostatEntity", "uvSwitchEntity",
+    "fanEntity", "floorTempEntity", "shellTempEntity", "shellValidEntity",
+    "houseBoxEntity", "yardBoxEntity", "thermalPositionEntity", "thermalCameraInUseEntity",
+    "yardTempEntity", "yardHumidityEntity",
+    "weatherEntity",
+    "heaterPowerEntity", "heaterSwitchEntity", "lightPowerEntity", "lightSwitchEntity",
+    "temperatureEntity", "humidityEntity", "indoorTemperatureEntity", "indoorHumidityEntity"
+};
+
+void sendJson(httplib::Response &res, const QJsonObject &obj, int status = 200) {
+    const QByteArray bytes = QJsonDocument(obj).toJson(QJsonDocument::Compact);
+    res.status = status;
+    res.set_header("Cache-Control", "no-store, no-cache, must-revalidate");
+    res.set_content(bytes.constData(), bytes.size(), "application/json");
+}
+
+} // namespace
 
 Web::Web(QQuickWindow *window,
          QQuickItem *rootItem,
@@ -49,9 +66,9 @@ Web::Web(QQuickWindow *window,
     m_startedMs = nowMs();
     m_enforceIngress = !qEnvironmentVariable("SUPERVISOR_TOKEN").trimmed().isEmpty();
     m_headless = m_enforceIngress || qEnvironmentVariableIntValue("TERRAPIN_HEADLESS") != 0;
-    int envPort = qEnvironmentVariableIntValue("TERRAPIN_WEB_PORT");
+    const int envPort = qEnvironmentVariableIntValue("TERRAPIN_WEB_PORT");
     m_port = (envPort > 0) ? envPort : (m_enforceIngress ? 8099 : 8080);
-    int envWsPort = qEnvironmentVariableIntValue("TERRAPIN_WS_PORT");
+    const int envWsPort = qEnvironmentVariableIntValue("TERRAPIN_WS_PORT");
     m_wsPort = (envWsPort > 0) ? envWsPort : 8081;
     if (qEnvironmentVariableIsSet("TERRAPIN_DIAG_PORT")) {
         m_diagPort = std::max(0, qEnvironmentVariableIntValue("TERRAPIN_DIAG_PORT"));
@@ -106,542 +123,24 @@ void Web::startCaptureLoop() {
             }
         });
         timer->start();
-        loadBreakingNews();
-        loadChannelOverlays();
+
+        m_overlays.load(m_appSettings);
+        applyBreakingNewsToQml();
+        applyChannelOverlaysToQml();
         refreshStateCache();
 
-        if (!qEnvironmentVariable("SUPERVISOR_TOKEN").trimmed().isEmpty()) {
-            m_diagNam = new QNetworkAccessManager(m_window);
-            QTimer *diagTimer = new QTimer(m_window);
-            m_diagPubTimer = diagTimer;
-            diagTimer->setSingleShot(false);
-            diagTimer->setInterval(10000);
-            QObject::connect(diagTimer, &QTimer::timeout, m_window, [this]() {
-                if (m_running.load()) {
-                    publishDiagnosticsToHa();
-                }
-            });
-            diagTimer->start();
-            QTimer::singleShot(3000, m_window, [this]() {
-                if (m_running.load()) {
-                    publishDiagnosticsToHa();
-                }
-            });
-        }
+        m_diagnostics.startHaPublisher(m_window, [this](int lines) {
+            return buildDiagnosticsJson(lines);
+        });
     }, Qt::QueuedConnection);
-}
-
-static QString sanitizeBnStyle(const QString &s) {
-    const QString v = s.trimmed().toLower();
-    if (v == QStringLiteral("glass") || v == QStringLiteral("alert") ||
-        v == QStringLiteral("classic") || v == QStringLiteral("occasion")) {
-        return v;
-    }
-    return QStringLiteral("breaking");
-}
-
-static QString sanitizeBnIcon(const QString &s) {
-    const QString v = s.trimmed().toLower();
-    if (v == QStringLiteral("clover") || v == QStringLiteral("lettuce") ||
-        v == QStringLiteral("cactus") || v == QStringLiteral("hibiscus") ||
-        v == QStringLiteral("tortoise") || v == QStringLiteral("sun") ||
-        v == QStringLiteral("bath") || v == QStringLiteral("moon") ||
-        v == QStringLiteral("strawberry")) {
-        return v;
-    }
-    return QStringLiteral("hibiscus");
-}
-
-static QString sanitizeBnPosition(const QString &p) {
-    const QString v = p.trimmed().toLower();
-    if (v == QStringLiteral("top-full") || v == QStringLiteral("top-left") ||
-        v == QStringLiteral("top-center") || v == QStringLiteral("top-right") ||
-        v == QStringLiteral("mid-left") || v == QStringLiteral("mid-right") ||
-        v == QStringLiteral("bottom-left") || v == QStringLiteral("bottom-center") ||
-        v == QStringLiteral("bottom-right")) {
-        return v;
-    }
-    return QStringLiteral("bottom-full");
-}
-
-static QString sanitizeBnSize(const QString &s) {
-    const QString v = s.trimmed().toLower();
-    if (v == QStringLiteral("small") || v == QStringLiteral("large")) {
-        return v;
-    }
-    return QStringLiteral("normal");
-}
-
-static bool overlayZonesConflict(const QString &a, const QString &b) {
-    if (a.isEmpty() || b.isEmpty()) {
-        return false;
-    }
-    if (a == b) {
-        return true;
-    }
-    auto isTopRow = [](const QString &z) {
-        return z == QStringLiteral("top-left") || z == QStringLiteral("top-center") || z == QStringLiteral("top-right");
-    };
-    auto isBottomRow = [](const QString &z) {
-        return z == QStringLiteral("bottom-left") || z == QStringLiteral("bottom-center") || z == QStringLiteral("bottom-right");
-    };
-    if ((a == QStringLiteral("top-full") && isTopRow(b)) || (b == QStringLiteral("top-full") && isTopRow(a))) {
-        return true;
-    }
-    if ((a == QStringLiteral("bottom-full") && isBottomRow(b)) || (b == QStringLiteral("bottom-full") && isBottomRow(a))) {
-        return true;
-    }
-    return false;
-}
-
-static QString prettyZoneLabel(const QString &z) {
-    if (z == QStringLiteral("top-left")) return QStringLiteral("Top-Left");
-    if (z == QStringLiteral("top-center")) return QStringLiteral("Top-Center");
-    if (z == QStringLiteral("top-right")) return QStringLiteral("Top-Right");
-    if (z == QStringLiteral("mid-left")) return QStringLiteral("Mid-Left");
-    if (z == QStringLiteral("mid-right")) return QStringLiteral("Mid-Right");
-    if (z == QStringLiteral("bottom-left")) return QStringLiteral("Bottom-Left");
-    if (z == QStringLiteral("bottom-center")) return QStringLiteral("Bottom-Center");
-    if (z == QStringLiteral("bottom-right")) return QStringLiteral("Bottom-Right");
-    if (z == QStringLiteral("top-full")) return QStringLiteral("Top Full-Width");
-    if (z == QStringLiteral("bottom-full")) return QStringLiteral("Bottom Full-Width");
-    return z;
-}
-
-void Web::loadBreakingNews() {
-    QSettings qs;
-    m_bnEnabled = qs.value(QStringLiteral("breakingNews/enabled"), false).toBool();
-    m_bnStyle = sanitizeBnStyle(qs.value(QStringLiteral("breakingNews/style"), QStringLiteral("breaking")).toString());
-    m_bnIcon = sanitizeBnIcon(qs.value(QStringLiteral("breakingNews/icon"), QStringLiteral("hibiscus")).toString());
-    m_bnSize = sanitizeBnSize(qs.value(QStringLiteral("breakingNews/size"), QStringLiteral("normal")).toString());
-    if (m_appSettings && !qs.contains(QStringLiteral("avoidTortoiseOverlays")) &&
-        qs.value(QStringLiteral("breakingNews/avoidTortoise"), false).toBool()) {
-        m_appSettings->setProperty("avoidTortoiseOverlays", true);
-    }
-    m_bnKicker = qs.value(QStringLiteral("breakingNews/kicker"), QStringLiteral("BREAKING NEWS")).toString().trimmed();
-    m_bnHeadline = qs.value(QStringLiteral("breakingNews/headline"), QString()).toString().trimmed();
-    m_bnSubline = qs.value(QStringLiteral("breakingNews/subline"), QString()).toString().trimmed();
-    m_bnDefaultPosition = sanitizeBnPosition(qs.value(QStringLiteral("breakingNews/defaultPosition"), QStringLiteral("bottom-full")).toString());
-    m_bnDurationMinutes = qs.value(QStringLiteral("breakingNews/durationMinutes"), 0).toInt();
-    m_bnExpiresAtEpochMs = qs.value(QStringLiteral("breakingNews/expiresAtMs"), 0).toLongLong();
-
-    m_bnCameraPositions.clear();
-    const QByteArray rawPos = qs.value(QStringLiteral("breakingNews/cameraPositions")).toByteArray();
-    if (!rawPos.isEmpty()) {
-        QJsonDocument doc = QJsonDocument::fromJson(rawPos);
-        if (doc.isObject()) {
-            const QJsonObject obj = doc.object();
-            for (auto it = obj.constBegin(); it != obj.constEnd(); ++it) {
-                if (!it.key().isEmpty()) {
-                    if (it.value().isString()) {
-                        m_bnCameraPositions.insert(it.key(), sanitizeBnPosition(it.value().toString()));
-                    } else if (it.value().isObject()) {
-                        m_bnCameraPositions.insert(it.key(), sanitizeBnPosition(it.value().toObject().value(QStringLiteral("mode")).toString()));
-                    }
-                }
-            }
-        }
-    }
-
-    m_bnHistory.clear();
-    const bool initialized = qs.value(QStringLiteral("breakingNews/historyInitialized"), false).toBool();
-    const QByteArray rawHist = qs.value(QStringLiteral("breakingNews/history")).toByteArray();
-    auto hasHeadline = [this](const QString &h) {
-        for (const auto &it : m_bnHistory) {
-            if (it.headline.compare(h, Qt::CaseInsensitive) == 0) return true;
-        }
-        return false;
-    };
-    if (!rawHist.isEmpty()) {
-        QJsonDocument doc = QJsonDocument::fromJson(rawHist);
-        if (doc.isArray()) {
-            for (const QJsonValue &v : doc.array()) {
-                BreakingNewsItem item;
-                if (v.isObject()) {
-                    QJsonObject o = v.toObject();
-                    item.headline = o.value("headline").toString().trimmed();
-                    item.kicker = o.value("kicker").toString().trimmed();
-                    item.subline = o.value("subline").toString().trimmed();
-                    item.style = sanitizeBnStyle(o.value("style").toString(QStringLiteral("breaking")));
-                    item.icon = sanitizeBnIcon(o.value("icon").toString(QStringLiteral("hibiscus")));
-                } else if (v.isString()) {
-                    item.headline = v.toString().trimmed();
-                    item.style = QStringLiteral("breaking");
-                    item.icon = QStringLiteral("hibiscus");
-                }
-                if (!item.headline.isEmpty() && !hasHeadline(item.headline)) {
-                    m_bnHistory.append(item);
-                }
-            }
-        }
-    }
-    if (!initialized) {
-        static const char *kDefaultHeadlines[] = {
-            "Local Tortoise Takes Nap",
-            "Local Tortoise Has Food Delivered",
-            "Local Tortoise Takes Bath",
-            "Local Tortoise Takes Vacation",
-            "Local Tortoise Enjoys The Heat",
-            "Pickle went outside to play"
-        };
-        for (const char *h : kDefaultHeadlines) {
-            QString s = QString::fromLatin1(h);
-            if (!hasHeadline(s)) {
-                m_bnHistory.append(BreakingNewsItem{s, QStringLiteral("BREAKING NEWS"), QString(), QStringLiteral("breaking"), QStringLiteral("tortoise")});
-            }
-        }
-        qs.setValue(QStringLiteral("breakingNews/historyInitialized"), true);
-        saveBreakingNews();
-    }
-
-    const int64_t nowEpoch = QDateTime::currentMSecsSinceEpoch();
-    if (m_bnEnabled && (m_bnHeadline.isEmpty() || (m_bnExpiresAtEpochMs > 0 && nowEpoch >= m_bnExpiresAtEpochMs))) {
-        m_bnEnabled = false;
-        m_bnExpiresAtEpochMs = 0;
-        saveBreakingNews();
-    }
-    applyBreakingNewsToQml();
-}
-
-void Web::saveBreakingNews() const {
-    QSettings qs;
-    qs.setValue(QStringLiteral("breakingNews/enabled"), m_bnEnabled);
-    qs.setValue(QStringLiteral("breakingNews/style"), m_bnStyle);
-    qs.setValue(QStringLiteral("breakingNews/icon"), m_bnIcon);
-    qs.setValue(QStringLiteral("breakingNews/size"), m_bnSize);
-    qs.setValue(QStringLiteral("breakingNews/kicker"), m_bnKicker);
-    qs.setValue(QStringLiteral("breakingNews/headline"), m_bnHeadline);
-    qs.setValue(QStringLiteral("breakingNews/subline"), m_bnSubline);
-    qs.setValue(QStringLiteral("breakingNews/defaultPosition"), m_bnDefaultPosition);
-    qs.setValue(QStringLiteral("breakingNews/cameraPositions"),
-                QJsonDocument(QJsonObject::fromVariantMap(m_bnCameraPositions)).toJson(QJsonDocument::Compact));
-    qs.setValue(QStringLiteral("breakingNews/durationMinutes"), m_bnDurationMinutes);
-    qs.setValue(QStringLiteral("breakingNews/expiresAtMs"), static_cast<qint64>(m_bnExpiresAtEpochMs));
-    QJsonArray arr;
-    for (const auto &it : m_bnHistory) {
-        QJsonObject o;
-        o.insert("headline", it.headline);
-        o.insert("kicker", it.kicker);
-        o.insert("subline", it.subline);
-        o.insert("style", it.style);
-        o.insert("icon", it.icon);
-        arr.append(o);
-    }
-    qs.setValue(QStringLiteral("breakingNews/history"), QJsonDocument(arr).toJson(QJsonDocument::Compact));
-    qs.setValue(QStringLiteral("breakingNews/historyInitialized"), true);
-    qs.sync();
 }
 
 void Web::applyBreakingNewsToQml() {
     if (!m_window) {
         return;
     }
-    QVariantMap cfg;
-    cfg.insert(QStringLiteral("enabled"), m_bnEnabled);
-    cfg.insert(QStringLiteral("style"), m_bnStyle);
-    cfg.insert(QStringLiteral("icon"), m_bnIcon);
-    cfg.insert(QStringLiteral("size"), m_bnSize);
-    cfg.insert(QStringLiteral("kicker"), m_bnKicker);
-    cfg.insert(QStringLiteral("headline"), m_bnHeadline);
-    cfg.insert(QStringLiteral("subline"), m_bnSubline);
-    cfg.insert(QStringLiteral("defaultPosition"), m_bnDefaultPosition);
-    cfg.insert(QStringLiteral("cameraPositions"), m_bnCameraPositions);
-    cfg.insert(QStringLiteral("expiresAtMs"), static_cast<double>(m_bnExpiresAtEpochMs));
     QMetaObject::invokeMethod(m_window, "applyBreakingNews", Qt::DirectConnection,
-                              Q_ARG(QVariant, QVariant::fromValue(cfg)));
-}
-
-void Web::checkBreakingNewsExpiry() {
-    if (!m_bnEnabled || m_bnExpiresAtEpochMs <= 0) {
-        return;
-    }
-    if (QDateTime::currentMSecsSinceEpoch() >= m_bnExpiresAtEpochMs) {
-        m_bnEnabled = false;
-        m_bnExpiresAtEpochMs = 0;
-        saveBreakingNews();
-        applyBreakingNewsToQml();
-        refreshStateCache();
-        requestGrab();
-    }
-}
-
-QJsonObject Web::buildBreakingNewsJson() const {
-    QJsonObject bn;
-    bn.insert("enabled", m_bnEnabled);
-    bn.insert("style", m_bnStyle);
-    bn.insert("icon", m_bnIcon);
-    bn.insert("size", m_bnSize);
-    bn.insert("kicker", m_bnKicker);
-    bn.insert("headline", m_bnHeadline);
-    bn.insert("subline", m_bnSubline);
-    bn.insert("defaultPosition", m_bnDefaultPosition);
-    bn.insert("cameraPositions", QJsonObject::fromVariantMap(m_bnCameraPositions));
-    bn.insert("durationMinutes", m_bnDurationMinutes);
-    bn.insert("expiresAtMs", static_cast<qint64>(m_bnExpiresAtEpochMs));
-    int64_t remSec = 0;
-    if (m_bnEnabled && m_bnExpiresAtEpochMs > 0) {
-        remSec = std::max<int64_t>(0, (m_bnExpiresAtEpochMs - QDateTime::currentMSecsSinceEpoch()) / 1000);
-    }
-    bn.insert("remainingSeconds", static_cast<qint64>(remSec));
-    QJsonArray hist;
-    for (const auto &it : m_bnHistory) {
-        QJsonObject o;
-        o.insert("headline", it.headline);
-        o.insert("kicker", it.kicker);
-        o.insert("subline", it.subline);
-        o.insert("style", it.style);
-        o.insert("icon", it.icon);
-        hist.append(o);
-    }
-    bn.insert("history", hist);
-    return bn;
-}
-
-static QString sanitizeCorner4(const QString &c, const QString &fallback) {
-    const QString v = c.trimmed().toLower();
-    if (v == QStringLiteral("top-left") || v == QStringLiteral("top-right") ||
-        v == QStringLiteral("mid-left") || v == QStringLiteral("mid-right") ||
-        v == QStringLiteral("bottom-left") || v == QStringLiteral("bottom-right")) {
-        return v;
-    }
-    return fallback;
-}
-
-static QString sanitizeCountdownPos(const QString &p) {
-    const QString v = p.trimmed().toLower();
-    if (v == QStringLiteral("top-center") || v == QStringLiteral("top-right") ||
-        v == QStringLiteral("mid-left") || v == QStringLiteral("mid-right") ||
-        v == QStringLiteral("bottom-left") || v == QStringLiteral("bottom-center") ||
-        v == QStringLiteral("bottom-right")) {
-        return v;
-    }
-    return QStringLiteral("top-center");
-}
-
-static QString sanitizeTargetTime(const QString &t) {
-    const QString s = t.trimmed();
-    const QStringList parts = s.split(QLatin1Char(':'));
-    if (parts.size() == 2) {
-        bool okH = false, okM = false;
-        const int hh = parts[0].toInt(&okH);
-        const int mm = parts[1].toInt(&okM);
-        if (okH && okM && hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59) {
-            return QStringLiteral("%1:%2").arg(hh, 2, 10, QLatin1Char('0')).arg(mm, 2, 10, QLatin1Char('0'));
-        }
-    }
-    return QStringLiteral("16:30");
-}
-
-static QJsonObject defaultChannelOverlaysJson() {
-    QJsonObject root;
-
-    QJsonObject bubble;
-    bubble.insert("enabled", false);
-    bubble.insert("mode", QStringLiteral("thought"));
-    bubble.insert("text", QStringLiteral("Wonder if there's hibiscus today..."));
-    bubble.insert("presets", QJsonArray{
-        QStringLiteral("Wonder if there's hibiscus today..."),
-        QStringLiteral("Just five more minutes of basking..."),
-        QStringLiteral("Is that fresh lettuce I hear?"),
-        QStringLiteral("Nap time is sacred."),
-        QStringLiteral("Plotting my next yard adventure...")
-    });
-    root.insert("bubble", bubble);
-
-    QJsonObject ticker;
-    ticker.insert("enabled", false);
-    ticker.insert("badge", QStringLiteral("PICKLE LIVE"));
-    ticker.insert("speed", QStringLiteral("normal"));
-    ticker.insert("items", QJsonArray{
-        QStringLiteral("Sulcata Tortoise · Hatched 2019 · Lives in Texas"),
-        QStringLiteral("Thermal cam tracks basking floor & shell temperature live"),
-        QStringLiteral("Camera switches automatically when Pickle roams outside"),
-        QStringLiteral("Say hi in chat! New viewers welcome")
-    });
-    root.insert("ticker", ticker);
-
-    QJsonObject bio;
-    bio.insert("enabled", false);
-    bio.insert("corner", QStringLiteral("bottom-right"));
-    bio.insert("cadenceMinutes", 10);
-    bio.insert("showSeconds", 20);
-    bio.insert("slides", QJsonArray{
-        QJsonObject{
-            {"kicker", QStringLiteral("MEET THE TORTOISE")},
-            {"title", QStringLiteral("Pickle the Sulcata")},
-            {"body", QStringLiteral("African Spurred Tortoise (Centrochelys sulcata). Lives in a heated & cooled smart house with a backyard roam.")}
-        },
-        QJsonObject{
-            {"kicker", QStringLiteral("THERMAL CAMERA")},
-            {"title", QStringLiteral("Reading the Heat Map")},
-            {"body", QStringLiteral("Warm oranges & yellows show basking zones (~85–95°F). Cooler purples show shaded rest spots.")}
-        },
-        QJsonObject{
-            {"kicker", QStringLiteral("SULCATA FACT")},
-            {"title", QStringLiteral("3rd Largest Tortoise")},
-            {"body", QStringLiteral("Sulcatas can live 70+ years and graze mostly on grasses, weeds, cactus pads, and hibiscus flowers.")}
-        }
-    });
-    root.insert("bio", bio);
-
-    QJsonObject activity;
-    activity.insert("enabled", false);
-    activity.insert("corner", QStringLiteral("bottom-left"));
-    activity.insert("maxItems", 4);
-    activity.insert("showHeader", true);
-    root.insert("activity", activity);
-
-    QJsonObject countdown;
-    countdown.insert("enabled", false);
-    countdown.insert("position", QStringLiteral("top-center"));
-    countdown.insert("icon", QStringLiteral("lettuce"));
-    countdown.insert("label", QStringLiteral("Next Feeding"));
-    countdown.insert("targetTime", QStringLiteral("16:30"));
-    root.insert("countdown", countdown);
-
-    QJsonObject watermark;
-    watermark.insert("enabled", false);
-    watermark.insert("corner", QStringLiteral("top-right"));
-    watermark.insert("title", QStringLiteral("PICKLE CAM"));
-    watermark.insert("subtitle", QStringLiteral("LIVE TORTOISE HABITAT"));
-    watermark.insert("showStatus", true);
-    root.insert("watermark", watermark);
-
-    return root;
-}
-
-static QJsonObject mergeSanitizeChannelOverlays(const QJsonObject &base, const QJsonObject &patch) {
-    QJsonObject out = base;
-
-    if (patch.contains("bubble") && patch.value("bubble").isObject()) {
-        QJsonObject cur = out.value("bubble").toObject();
-        const QJsonObject p = patch.value("bubble").toObject();
-        if (p.contains("enabled")) cur.insert("enabled", p.value("enabled").toBool());
-        if (p.contains("mode")) {
-            const QString m = p.value("mode").toString().trimmed().toLower();
-            cur.insert("mode", m == QStringLiteral("speech") ? QStringLiteral("speech") : QStringLiteral("thought"));
-        }
-        if (p.contains("text")) cur.insert("text", p.value("text").toString().trimmed().left(140));
-        if (p.contains("presets") && p.value("presets").isArray()) {
-            QJsonArray clean;
-            for (const QJsonValue &v : p.value("presets").toArray()) {
-                const QString s = v.toString().trimmed().left(140);
-                if (!s.isEmpty() && clean.size() < 12) clean.append(s);
-            }
-            if (!clean.isEmpty()) cur.insert("presets", clean);
-        }
-        out.insert("bubble", cur);
-    }
-
-    if (patch.contains("ticker") && patch.value("ticker").isObject()) {
-        QJsonObject cur = out.value("ticker").toObject();
-        const QJsonObject p = patch.value("ticker").toObject();
-        if (p.contains("enabled")) cur.insert("enabled", p.value("enabled").toBool());
-        if (p.contains("badge")) {
-            const QString b = p.value("badge").toString().trimmed().left(28);
-            cur.insert("badge", b.isEmpty() ? QStringLiteral("PICKLE LIVE") : b);
-        }
-        if (p.contains("speed")) {
-            const QString sp = p.value("speed").toString().trimmed().toLower();
-            cur.insert("speed", (sp == QStringLiteral("slow") || sp == QStringLiteral("fast")) ? sp : QStringLiteral("normal"));
-        }
-        if (p.contains("items") && p.value("items").isArray()) {
-            QJsonArray clean;
-            for (const QJsonValue &v : p.value("items").toArray()) {
-                const QString s = v.toString().trimmed().left(160);
-                if (!s.isEmpty() && clean.size() < 16) clean.append(s);
-            }
-            if (!clean.isEmpty()) cur.insert("items", clean);
-        }
-        out.insert("ticker", cur);
-    }
-
-    if (patch.contains("bio") && patch.value("bio").isObject()) {
-        QJsonObject cur = out.value("bio").toObject();
-        const QJsonObject p = patch.value("bio").toObject();
-        if (p.contains("enabled")) cur.insert("enabled", p.value("enabled").toBool());
-        if (p.contains("corner")) cur.insert("corner", sanitizeCorner4(p.value("corner").toString(), QStringLiteral("bottom-right")));
-        if (p.contains("cadenceMinutes")) cur.insert("cadenceMinutes", std::max(0, std::min(60, p.value("cadenceMinutes").toInt(10))));
-        if (p.contains("showSeconds")) cur.insert("showSeconds", std::max(5, std::min(120, p.value("showSeconds").toInt(20))));
-        if (p.contains("slides") && p.value("slides").isArray()) {
-            QJsonArray clean;
-            for (const QJsonValue &v : p.value("slides").toArray()) {
-                if (!v.isObject()) continue;
-                const QJsonObject so = v.toObject();
-                const QString title = so.value("title").toString().trimmed().left(60);
-                const QString body = so.value("body").toString().trimmed().left(220);
-                if (title.isEmpty() && body.isEmpty()) continue;
-                QJsonObject c;
-                c.insert("kicker", so.value("kicker").toString().trimmed().left(32));
-                c.insert("title", title);
-                c.insert("body", body);
-                clean.append(c);
-                if (clean.size() >= 100) break;
-            }
-            if (!clean.isEmpty()) cur.insert("slides", clean);
-        }
-        out.insert("bio", cur);
-    }
-
-    if (patch.contains("activity") && patch.value("activity").isObject()) {
-        QJsonObject cur = out.value("activity").toObject();
-        const QJsonObject p = patch.value("activity").toObject();
-        if (p.contains("enabled")) cur.insert("enabled", p.value("enabled").toBool());
-        if (p.contains("corner")) cur.insert("corner", sanitizeCorner4(p.value("corner").toString(), QStringLiteral("bottom-left")));
-        if (p.contains("maxItems")) cur.insert("maxItems", std::max(2, std::min(6, p.value("maxItems").toInt(4))));
-        if (p.contains("showHeader")) cur.insert("showHeader", p.value("showHeader").toBool());
-        out.insert("activity", cur);
-    }
-
-    if (patch.contains("countdown") && patch.value("countdown").isObject()) {
-        QJsonObject cur = out.value("countdown").toObject();
-        const QJsonObject p = patch.value("countdown").toObject();
-        if (p.contains("enabled")) cur.insert("enabled", p.value("enabled").toBool());
-        if (p.contains("position")) cur.insert("position", sanitizeCountdownPos(p.value("position").toString()));
-        if (p.contains("icon")) cur.insert("icon", sanitizeBnIcon(p.value("icon").toString()));
-        if (p.contains("label")) {
-            const QString lbl = p.value("label").toString().trimmed().left(40);
-            cur.insert("label", lbl.isEmpty() ? QStringLiteral("Next Event") : lbl);
-        }
-        if (p.contains("targetTime")) cur.insert("targetTime", sanitizeTargetTime(p.value("targetTime").toString()));
-        out.insert("countdown", cur);
-    }
-
-    if (patch.contains("watermark") && patch.value("watermark").isObject()) {
-        QJsonObject cur = out.value("watermark").toObject();
-        const QJsonObject p = patch.value("watermark").toObject();
-        if (p.contains("enabled")) cur.insert("enabled", p.value("enabled").toBool());
-        if (p.contains("corner")) cur.insert("corner", sanitizeCorner4(p.value("corner").toString(), QStringLiteral("top-right")));
-        if (p.contains("title")) {
-            const QString t = p.value("title").toString().trimmed().left(36);
-            cur.insert("title", t.isEmpty() ? QStringLiteral("PICKLE CAM") : t);
-        }
-        if (p.contains("subtitle")) cur.insert("subtitle", p.value("subtitle").toString().trimmed().left(48));
-        if (p.contains("showStatus")) cur.insert("showStatus", p.value("showStatus").toBool());
-        out.insert("watermark", cur);
-    }
-
-    return out;
-}
-
-void Web::loadChannelOverlays() {
-    m_channelOverlays = defaultChannelOverlaysJson();
-    QSettings qs;
-    const QByteArray raw = qs.value(QStringLiteral("channelOverlays/json")).toByteArray();
-    if (!raw.isEmpty()) {
-        const QJsonDocument doc = QJsonDocument::fromJson(raw);
-        if (doc.isObject()) {
-            m_channelOverlays = mergeSanitizeChannelOverlays(m_channelOverlays, doc.object());
-        }
-    }
-    applyChannelOverlaysToQml();
-}
-
-void Web::saveChannelOverlays() const {
-    QSettings qs;
-    qs.setValue(QStringLiteral("channelOverlays/json"),
-                QJsonDocument(m_channelOverlays).toJson(QJsonDocument::Compact));
-    qs.sync();
+                              Q_ARG(QVariant, QVariant::fromValue(m_overlays.breakingNewsQmlMap())));
 }
 
 void Web::applyChannelOverlaysToQml() {
@@ -649,74 +148,26 @@ void Web::applyChannelOverlaysToQml() {
         return;
     }
     QMetaObject::invokeMethod(m_window, "applyChannelOverlays", Qt::DirectConnection,
-                              Q_ARG(QVariant, QVariant::fromValue(m_channelOverlays.toVariantMap())));
+                              Q_ARG(QVariant, QVariant::fromValue(m_overlays.channelOverlaysQmlMap())));
 }
 
-QJsonObject Web::buildChannelOverlaysJson() const {
-    return m_channelOverlays;
+void Web::checkBreakingNewsExpiry() {
+    if (m_overlays.checkBreakingNewsExpiry()) {
+        applyBreakingNewsToQml();
+        refreshStateCache();
+        requestGrab();
+    }
 }
 
-QString Web::findOverlayZoneConflict(const QString &excludeKey,
-                                     const QString &desiredZone,
-                                     const QString &cameraKey,
-                                     const QJsonObject *candidateWidgets) const {
-    if (desiredZone.isEmpty()) {
-        return {};
+void Web::currentPipOccupancy(const QString &camKey, bool &pipOnOut, QString &pipCornerOut) const {
+    pipOnOut = false;
+    pipCornerOut.clear();
+    if (!m_go2rtc || camKey.trimmed().isEmpty()) {
+        return;
     }
-    QString camKey = cameraKey.trimmed();
-    if (camKey.isEmpty() && m_window) {
-        camKey = m_window->property("activeCameraKey").toString().trimmed();
-    }
-
-    if (excludeKey != QStringLiteral("hud")) {
-        const bool hudOn = !m_appSettings || m_appSettings->property("showEnvironmentalOverlay").toBool();
-        if (hudOn && overlayZonesConflict(desiredZone, QStringLiteral("top-left"))) {
-            return QStringLiteral("%1 is occupied by Habitat HUD").arg(prettyZoneLabel(desiredZone));
-        }
-    }
-
-    if (excludeKey != QStringLiteral("pip") && m_go2rtc && !camKey.isEmpty()) {
-        const QVariantMap pip = m_go2rtc->pipConfigFor(camKey);
-        const bool pipOn = pip.value("enabled").toBool() && !pip.value("sourceStream").toString().trimmed().isEmpty();
-        const QString pipCorner = pip.value("corner").toString().trimmed();
-        if (pipOn && overlayZonesConflict(desiredZone, pipCorner)) {
-            return QStringLiteral("%1 is occupied by PiP overlay").arg(prettyZoneLabel(desiredZone));
-        }
-    }
-
-    if (excludeKey != QStringLiteral("banner") && m_bnEnabled) {
-        const QString bnPos = (!camKey.isEmpty() && m_bnCameraPositions.contains(camKey))
-            ? m_bnCameraPositions.value(camKey).toString()
-            : m_bnDefaultPosition;
-        if (overlayZonesConflict(desiredZone, bnPos)) {
-            return QStringLiteral("%1 is occupied by Banner").arg(prettyZoneLabel(desiredZone));
-        }
-    }
-
-    const QJsonObject &co = candidateWidgets ? *candidateWidgets : m_channelOverlays;
-    struct WidgetSlot {
-        const char *key;
-        const char *posField;
-        const char *label;
-    };
-    static const WidgetSlot kWidgets[] = {
-        { "bio", "corner", "Fact Card" },
-        { "activity", "corner", "Activity Log" },
-        { "countdown", "position", "Countdown" },
-        { "watermark", "corner", "Watermark" },
-    };
-    for (const auto &ws : kWidgets) {
-        const QString k = QLatin1String(ws.key);
-        if (excludeKey == k) continue;
-        const QJsonObject wObj = co.value(k).toObject();
-        if (!wObj.value("enabled").toBool()) continue;
-        const QString wPos = wObj.value(QLatin1String(ws.posField)).toString().trimmed();
-        if (!wPos.isEmpty() && overlayZonesConflict(desiredZone, wPos)) {
-            return QStringLiteral("%1 is occupied by %2").arg(prettyZoneLabel(desiredZone), QLatin1String(ws.label));
-        }
-    }
-
-    return {};
+    const QVariantMap pip = m_go2rtc->pipConfigFor(camKey.trimmed());
+    pipOnOut = pip.value("enabled").toBool() && !pip.value("sourceStream").toString().trimmed().isEmpty();
+    pipCornerOut = pip.value("corner").toString().trimmed();
 }
 
 void Web::refreshStateCache() {
@@ -724,12 +175,12 @@ void Web::refreshStateCache() {
         return;
     }
 
-    int activeIdx = m_window->property("activeCameraIndex").toInt();
-    QVariantList cams = m_window->property("activeCameras").toList();
+    const int activeIdx = m_window->property("activeCameraIndex").toInt();
+    const QVariantList cams = m_window->property("activeCameras").toList();
 
     QJsonArray arr;
     for (const QVariant &v : cams) {
-        QVariantMap m = v.toMap();
+        const QVariantMap m = v.toMap();
         QJsonObject o;
         const QString name = m.value("name").toString();
         o.insert("index", m.value("index").toInt());
@@ -743,8 +194,8 @@ void Web::refreshStateCache() {
             o.insert("maskSummary", m_maskManager->summary(name));
         }
         if (m_go2rtc && !name.isEmpty()) {
-            QVariantMap pip = m_go2rtc->pipConfigFor(name);
-            bool pipOn = pip.value("enabled").toBool() && !pip.value("sourceStream").toString().isEmpty();
+            const QVariantMap pip = m_go2rtc->pipConfigFor(name);
+            const bool pipOn = pip.value("enabled").toBool() && !pip.value("sourceStream").toString().isEmpty();
             o.insert("pipEnabled", pipOn);
             o.insert("pipSummary", pip.value("summary").toString());
             o.insert("pipSource", pip.value("sourceStream").toString());
@@ -761,10 +212,10 @@ void Web::refreshStateCache() {
     root.insert("wsPort", m_wsPort);
     root.insert("headless", m_headless);
     root.insert("screenSeq", static_cast<qint64>(m_screenSeq.load()));
-    int64_t updatedMs = m_screenUpdatedMs.load();
+    const int64_t updatedMs = m_screenUpdatedMs.load();
     root.insert("screenAgeMs", updatedMs > 0 ? static_cast<qint64>(std::max<int64_t>(0, nowMs() - updatedMs)) : -1);
     if (m_sensors) {
-        int connState = m_sensors->property("connectionState").toInt();
+        const int connState = m_sensors->property("connectionState").toInt();
         root.insert("haConnected", connState == static_cast<int>(SensorTypes::Connection::Connected));
     }
     if (m_renderStream) {
@@ -789,8 +240,8 @@ void Web::refreshStateCache() {
     root.insert("cameraFps", camFpsVar.toDouble());
     root.insert("showEnvironmentalOverlay", m_appSettings ? m_appSettings->property("showEnvironmentalOverlay").toBool() : true);
     root.insert("avoidTortoiseOverlays", m_appSettings ? m_appSettings->property("avoidTortoiseOverlays").toBool() : false);
-    root.insert("breakingNews", buildBreakingNewsJson());
-    root.insert("channelOverlays", buildChannelOverlaysJson());
+    root.insert("breakingNews", m_overlays.breakingNewsJson());
+    root.insert("channelOverlays", m_overlays.channelOverlaysJson());
 
     if (m_go2rtc) {
         {
@@ -799,8 +250,7 @@ void Web::refreshStateCache() {
             m_cachedGo2rtcApiPort = m_go2rtc->apiPort();
         }
         QJsonArray allArr;
-        const QVariantList allList = m_go2rtc->allStreamsInfo();
-        for (const QVariant &sv : allList) {
+        for (const QVariant &sv : m_go2rtc->allStreamsInfo()) {
             const QVariantMap sm = sv.toMap();
             QJsonObject so;
             so.insert("name", sm.value("name").toString());
@@ -854,6 +304,14 @@ void Web::refreshStateCache() {
         hud.insert("houseBoxX2", m_sensors->property("houseBoxX2").toDouble());
         hud.insert("houseBoxY2", m_sensors->property("houseBoxY2").toDouble());
         hud.insert("houseBoxCamera", m_sensors->property("houseBoxCamera").toString());
+        hud.insert("hasYardBox", m_sensors->property("hasYardBox").toBool());
+        hud.insert("yardBoxCx", m_sensors->property("yardBoxCx").toDouble());
+        hud.insert("yardBoxCy", m_sensors->property("yardBoxCy").toDouble());
+        hud.insert("yardBoxX1", m_sensors->property("yardBoxX1").toDouble());
+        hud.insert("yardBoxY1", m_sensors->property("yardBoxY1").toDouble());
+        hud.insert("yardBoxX2", m_sensors->property("yardBoxX2").toDouble());
+        hud.insert("yardBoxY2", m_sensors->property("yardBoxY2").toDouble());
+        hud.insert("yardBoxCamera", m_sensors->property("yardBoxCamera").toString());
 
         QJsonArray actArr;
         for (const QVariant &av : m_sensors->activityLog()) {
@@ -880,7 +338,7 @@ void Web::requestGrab(bool force) {
         return;
     }
 
-    int64_t now = nowMs();
+    const int64_t now = nowMs();
     if (!force && (now - m_lastGrabMs.load() < 750)) {
         return;
     }
@@ -971,18 +429,16 @@ void Web::dispatchPointer(const QString &action, double nx, double ny) {
         return;
     }
 
-    if (nx < 0.0) nx = 0.0;
-    if (nx > 1.0) nx = 1.0;
-    if (ny < 0.0) ny = 0.0;
-    if (ny > 1.0) ny = 1.0;
+    nx = std::clamp(nx, 0.0, 1.0);
+    ny = std::clamp(ny, 0.0, 1.0);
 
     QMetaObject::invokeMethod(m_window, [this, action, nx, ny]() {
         if (!m_window || !m_rootItem || !m_running.load()) {
             return;
         }
 
-        QPointF localPos(nx * m_rootItem->width(), ny * m_rootItem->height());
-        QPointF scenePos = m_rootItem->mapToScene(localPos);
+        const QPointF localPos(nx * m_rootItem->width(), ny * m_rootItem->height());
+        const QPointF scenePos = m_rootItem->mapToScene(localPos);
 
         if (action == "press") {
             auto *ev = new QMouseEvent(QEvent::MouseButtonPress, scenePos, scenePos, scenePos, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
@@ -1060,24 +516,14 @@ void Web::stop() {
     if (m_server) {
         m_server->stop();
     }
-    if (m_diagServer) {
-        m_diagServer->stop();
-    }
-    if (m_diagThread.joinable()) {
-        m_diagThread.join();
-    }
+    m_diagnostics.stop();
 
-    if (m_window && (m_captureTimer || m_diagPubTimer)) {
+    if (m_window && m_captureTimer) {
         QPointer<QTimer> t = m_captureTimer;
-        QPointer<QTimer> dt = m_diagPubTimer;
-        QMetaObject::invokeMethod(m_window, [t, dt]() {
+        QMetaObject::invokeMethod(m_window, [t]() {
             if (t) {
                 t->stop();
                 t->deleteLater();
-            }
-            if (dt) {
-                dt->stop();
-                dt->deleteLater();
             }
         }, Qt::QueuedConnection);
     }
@@ -1094,7 +540,7 @@ bool Web::runOnUiThread(std::function<void()> fn) const {
     }
     auto done = std::make_shared<std::promise<void>>();
     std::future<void> fut = done->get_future();
-    bool queued = QMetaObject::invokeMethod(m_window, [fn = std::move(fn), done]() {
+    const bool queued = QMetaObject::invokeMethod(m_window, [fn = std::move(fn), done]() {
         try {
             fn();
         } catch (...) {
@@ -1108,200 +554,18 @@ bool Web::runOnUiThread(std::function<void()> fn) const {
 }
 
 QJsonObject Web::buildDiagnosticsJson(int maxLogLines) const {
-    QJsonObject out;
-    const int64_t now = nowMs();
-    out.insert("uptimeSec", static_cast<qint64>(std::max<int64_t>(0, (now - m_startedMs) / 1000)));
-    out.insert("headless", m_headless);
-
-    int activeIdx = m_window ? m_window->property("activeCameraIndex").toInt() : -1;
-    QString activeKey = m_window ? m_window->property("activeCameraKey").toString() : QString();
-    QString activeTitle = activeKey;
-    QVariantList cams = m_window ? m_window->property("activeCameras").toList() : QVariantList();
-    QJsonArray camArr;
-    for (const QVariant &v : cams) {
-        QVariantMap m = v.toMap();
-        const QString name = m.value("name").toString();
-        const QString title = m.value("title").toString();
-        if (m.value("index").toInt() == activeIdx && !title.isEmpty()) {
-            activeTitle = title;
-        }
-        QJsonObject c;
-        c.insert("index", m.value("index").toInt());
-        c.insert("name", name);
-        c.insert("title", title);
-        c.insert("detail", m.value("detail").toString());
-        if (m_go2rtc && !name.isEmpty()) {
-            QVariantMap pip = m_go2rtc->pipConfigFor(name);
-            bool pipOn = pip.value("enabled").toBool() && !pip.value("sourceStream").toString().isEmpty();
-            c.insert("pipEnabled", pipOn);
-            c.insert("pipSummary", pip.value("summary").toString());
-        }
-        if (m_maskManager && !name.isEmpty()) {
-            c.insert("maskEnabled", m_maskManager->isEnabled(name));
-        }
-        camArr.append(c);
-    }
-    out.insert("activeIndex", activeIdx);
-    out.insert("activeCameraKey", activeKey);
-    out.insert("activeCamera", activeTitle);
-    QVariant diagCamFps;
-    QVariant diagDecInFps;
-    QVariant diagDecOutFps;
-    if (m_window) {
-        QMetaObject::invokeMethod(m_window, "getActiveCameraFps", Qt::DirectConnection, Q_RETURN_ARG(QVariant, diagCamFps));
-        QMetaObject::invokeMethod(m_window, "getActiveCameraDecInFps", Qt::DirectConnection, Q_RETURN_ARG(QVariant, diagDecInFps));
-        QMetaObject::invokeMethod(m_window, "getActiveCameraDecOutFps", Qt::DirectConnection, Q_RETURN_ARG(QVariant, diagDecOutFps));
-    }
-    out.insert("cameraFps", std::round(diagCamFps.toDouble() * 10.0) / 10.0);
-    out.insert("cameraDecInFps", std::round(diagDecInFps.toDouble() * 10.0) / 10.0);
-    out.insert("cameraDecOutFps", std::round(diagDecOutFps.toDouble() * 10.0) / 10.0);
-    out.insert("cameras", camArr);
-
-    int64_t updatedMs = m_screenUpdatedMs.load();
-    out.insert("screenSeq", static_cast<qint64>(m_screenSeq.load()));
-    out.insert("screenAgeMs", updatedMs > 0 ? static_cast<qint64>(std::max<int64_t>(0, now - updatedMs)) : -1);
-
-    if (m_renderStream) {
-        const int w = m_renderStream->outputWidth();
-        const int h = m_renderStream->outputHeight();
-        const int fps = m_renderStream->outputFramerate();
-        out.insert("encoderBackend", m_renderStream->encoderBackend());
-        out.insert("encoderZeroCopy", m_renderStream->encoderZeroCopy());
-        out.insert("outputWidth", w);
-        out.insert("outputHeight", h);
-        out.insert("outputFramerate", fps);
-        out.insert("outputResolution", (w > 0 && h > 0) ? QStringLiteral("%1x%2@%3").arg(w).arg(h).arg(fps) : QString());
-        out.insert("bitrateKbps", m_renderStream->rtmpBitrateKbps());
-        out.insert("renderFps", std::round(m_renderStream->measuredRenderFps() * 10.0) / 10.0);
-        out.insert("encodeFps", std::round(m_renderStream->measuredEncodeFps() * 10.0) / 10.0);
-        out.insert("maxFrameGapMs", static_cast<qint64>(m_renderStream->measuredMaxFrameGapMs()));
-        out.insert("droppedBusyFrames", static_cast<qint64>(m_renderStream->droppedBusyFrames()));
-        out.insert("nativeFenceActive", m_renderStream->nativeFenceActive());
-        out.insert("rtmpEnabled", m_renderStream->rtmpEnabled());
-        out.insert("rtmpStatus", m_renderStream->rtmpStatus());
-        out.insert("rtmpSending", m_renderStream->rtmpSendingActive());
-        out.insert("rtmpStableSec", std::round(m_renderStream->rtmpStableSec() * 10.0) / 10.0);
-    }
-    if (m_go2rtc) {
-        out.insert("go2rtcOnline", m_go2rtc->online());
-        out.insert("hwDecodeSummary", m_go2rtc->hwDecodeSummary());
-    }
-    if (m_sensors) {
-        int connState = m_sensors->property("connectionState").toInt();
-        out.insert("haConnected", connState == static_cast<int>(SensorTypes::Connection::Connected));
-    }
-
-    QJsonArray logs;
-    const QStringList lines = getRecentLogLines(std::max(0, std::min(120, maxLogLines)));
-    for (const QString &l : lines) {
-        logs.append(l);
-    }
-    out.insert("recentLogs", logs);
-    return out;
-}
-
-void Web::publishDiagnosticsToHa() {
-    if (!m_diagNam || !m_running.load()) {
-        return;
-    }
-    const QString token = qEnvironmentVariable("SUPERVISOR_TOKEN").trimmed();
-    if (token.isEmpty()) {
-        return;
-    }
-
-    QJsonObject d = buildDiagnosticsJson(25);
-    const double encodeFps = d.value("encodeFps").toDouble(0.0);
-
-    QJsonObject attrs;
-    attrs.insert("friendly_name", QStringLiteral("Terrapin Diagnostics"));
-    attrs.insert("unit_of_measurement", QStringLiteral("fps"));
-    attrs.insert("state_class", QStringLiteral("measurement"));
-    attrs.insert("icon", QStringLiteral("mdi:video-check"));
-    attrs.insert("camera_fps", d.value("cameraFps"));
-    attrs.insert("camera_dec_in_fps", d.value("cameraDecInFps"));
-    attrs.insert("camera_dec_out_fps", d.value("cameraDecOutFps"));
-    attrs.insert("render_fps", d.value("renderFps"));
-    attrs.insert("encode_fps", d.value("encodeFps"));
-    attrs.insert("target_fps", d.value("outputFramerate"));
-    attrs.insert("max_frame_gap_ms", d.value("maxFrameGapMs"));
-    attrs.insert("dropped_frames", d.value("droppedBusyFrames"));
-    attrs.insert("native_fence", d.value("nativeFenceActive"));
-    attrs.insert("encoder_backend", d.value("encoderBackend"));
-    attrs.insert("encoder_zero_copy", d.value("encoderZeroCopy"));
-    attrs.insert("output_resolution", d.value("outputResolution"));
-    attrs.insert("bitrate_kbps", d.value("bitrateKbps"));
-    attrs.insert("rtmp_enabled", d.value("rtmpEnabled"));
-    attrs.insert("rtmp_status", d.value("rtmpStatus"));
-    attrs.insert("rtmp_sending", d.value("rtmpSending"));
-    attrs.insert("rtmp_stable_sec", d.value("rtmpStableSec"));
-    attrs.insert("active_camera", d.value("activeCamera"));
-    attrs.insert("active_camera_key", d.value("activeCameraKey"));
-    attrs.insert("screen_age_ms", d.value("screenAgeMs"));
-    attrs.insert("uptime_sec", d.value("uptimeSec"));
-    attrs.insert("go2rtc_online", d.value("go2rtcOnline"));
-    attrs.insert("hw_decode_summary", d.value("hwDecodeSummary"));
-
-    QJsonArray compactLogs;
-    for (const QJsonValue &v : d.value("recentLogs").toArray()) {
-        QString s = v.toString();
-        if (s.size() > 200) s = s.left(197) + QStringLiteral("...");
-        compactLogs.append(s);
-    }
-    attrs.insert("recent_logs", compactLogs);
-
-    QJsonObject payload;
-    payload.insert("state", QString::number(encodeFps, 'f', 1));
-    payload.insert("attributes", attrs);
-
-    QNetworkRequest req(QUrl(QStringLiteral("http://supervisor/core/api/states/sensor.terrapin_diagnostics")));
-    req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
-    req.setRawHeader("Authorization", QByteArray("Bearer ") + token.toUtf8());
-    req.setTransferTimeout(5000);
-
-    QPointer<Web> self(this);
-    QNetworkReply *reply = m_diagNam->post(req, QJsonDocument(payload).toJson(QJsonDocument::Compact));
-    QObject::connect(reply, &QNetworkReply::finished, reply, [self, reply]() {
-        if (reply->error() != QNetworkReply::NoError) {
-            if (self && !self->m_diagPubErrLogged) {
-                self->m_diagPubErrLogged = true;
-                qWarning(web) << "Failed to publish sensor.terrapin_diagnostics:" << reply->errorString();
-            }
-        } else if (self) {
-            self->m_diagPubErrLogged = false;
-        }
-        reply->deleteLater();
-    });
-}
-
-void Web::startDiagServer() {
-    if (m_diagPort <= 0 || m_diagServer) {
-        return;
-    }
-    m_diagServer = std::make_unique<httplib::Server>();
-    auto sendDiagJson = [](httplib::Response &res, const QJsonObject &obj, int status = 200) {
-        res.status = status;
-        res.set_header("Cache-Control", "no-store");
-        res.set_content(QJsonDocument(obj).toJson(QJsonDocument::Compact).toStdString(), "application/json");
-    };
-    m_diagServer->Get("/api/health", [sendDiagJson](const httplib::Request &, httplib::Response &res) {
-        sendDiagJson(res, QJsonObject{{"ok", true}});
-    });
-    m_diagServer->Get("/api/diagnostics", [this, sendDiagJson](const httplib::Request &req, httplib::Response &res) {
-        int lines = 80;
-        if (req.has_param("lines")) {
-            lines = std::max(0, std::min(120, std::atoi(req.get_param_value("lines").c_str())));
-        }
-        QJsonObject out;
-        if (!runOnUiThread([&]() { out = buildDiagnosticsJson(lines); })) {
-            sendDiagJson(res, QJsonObject{{"error", "UI thread timeout"}}, 503);
-            return;
-        }
-        sendDiagJson(res, out);
-    });
-    m_diagThread = std::thread([this]() {
-        qInfo(web) << "Read-only diagnostics server listening on 0.0.0.0:" << m_diagPort;
-        m_diagServer->listen("0.0.0.0", m_diagPort);
-    });
+    DiagnosticsService::Sources src;
+    src.window = m_window;
+    src.renderStream = m_renderStream;
+    src.go2rtc = m_go2rtc;
+    src.maskManager = m_maskManager;
+    src.sensors = m_sensors;
+    src.headless = m_headless;
+    src.startedMs = m_startedMs;
+    src.nowMs = nowMs();
+    src.screenSeq = m_screenSeq.load();
+    src.screenUpdatedMs = m_screenUpdatedMs.load();
+    return DiagnosticsService::buildSnapshot(src, maxLogLines);
 }
 
 QByteArray Web::loadResourceBytes(const QString &qrcPath) const {
@@ -1326,9 +590,9 @@ QJsonObject Web::buildCamerasConfigJson() const {
 
         QJsonArray groups;
         for (const QVariant &gv : m_go2rtc->cameraGroups()) {
-            QVariantMap gm = gv.toMap();
+            const QVariantMap gm = gv.toMap();
             QJsonObject gObj = QJsonObject::fromVariantMap(gm);
-            QString gKey = gm.value("groupKey").toString();
+            const QString gKey = gm.value("groupKey").toString();
             if (m_maskManager && !gKey.isEmpty()) {
                 gObj.insert("maskEnabled", m_maskManager->isEnabled(gKey));
                 gObj.insert("maskInverted", m_maskManager->isInverted(gKey));
@@ -1350,10 +614,10 @@ QJsonObject Web::buildCamerasConfigJson() const {
 
     QJsonArray locals;
     if (m_cameraManager) {
-        QStringList avail = m_cameraManager->property("availableCameras").toStringList();
+        const QStringList avail = m_cameraManager->property("availableCameras").toStringList();
         for (int i = 0; i < avail.size(); ++i) {
             QJsonObject lo;
-            QString key = QStringLiteral("local_%1").arg(i);
+            const QString key = QStringLiteral("local_%1").arg(i);
             lo.insert("index", i);
             lo.insert("key", key);
             lo.insert("title", QStringLiteral("Local Camera %1").arg(i));
@@ -1448,22 +712,13 @@ QJsonObject Web::buildSettingsJson() const {
         ha.insert("enabled", m_haSettings->property("enabled").toBool());
         ha.insert("mdns", m_haSettings->property("mdns").toBool());
         QJsonObject mapping;
-        static const char *kMapKeys[] = {
-            "houseTempEntity", "houseHumidityEntity", "thermostatEntity", "uvSwitchEntity",
-            "fanEntity", "floorTempEntity", "shellTempEntity", "shellValidEntity",
-            "houseBoxEntity", "thermalPositionEntity", "thermalCameraInUseEntity",
-            "yardTempEntity", "yardHumidityEntity",
-            "weatherEntity", "messageEntity",
-            "heaterPowerEntity", "heaterSwitchEntity", "lightPowerEntity", "lightSwitchEntity",
-            "temperatureEntity", "humidityEntity", "indoorTemperatureEntity", "indoorHumidityEntity"
-        };
-        for (const char *k : kMapKeys) {
+        for (const char *k : kHaMappingKeys) {
             mapping.insert(QString::fromLatin1(k), m_haSettings->property(k).toString());
         }
         ha.insert("mapping", mapping);
     }
     if (m_sensors) {
-        int connState = m_sensors->property("connectionState").toInt();
+        const int connState = m_sensors->property("connectionState").toInt();
         ha.insert("connected", connState == static_cast<int>(SensorTypes::Connection::Connected));
         QJsonArray ents;
         for (const QString &e : m_sensors->property("homeAssistantEntities").toStringList()) {
@@ -1488,6 +743,13 @@ QJsonObject Web::buildSettingsJson() const {
         tel.insert("houseBoxH", m_sensors->property("houseBoxH").toDouble());
         tel.insert("houseBoxScore", m_sensors->property("houseBoxScore").toDouble());
         tel.insert("houseBoxCamera", m_sensors->property("houseBoxCamera").toString());
+        tel.insert("hasYardBox", m_sensors->property("hasYardBox").toBool());
+        tel.insert("yardBoxCx", m_sensors->property("yardBoxCx").toDouble());
+        tel.insert("yardBoxCy", m_sensors->property("yardBoxCy").toDouble());
+        tel.insert("yardBoxW", m_sensors->property("yardBoxW").toDouble());
+        tel.insert("yardBoxH", m_sensors->property("yardBoxH").toDouble());
+        tel.insert("yardBoxScore", m_sensors->property("yardBoxScore").toDouble());
+        tel.insert("yardBoxCamera", m_sensors->property("yardBoxCamera").toString());
         tel.insert("hasThermalPosition", m_sensors->property("hasThermalPosition").toBool());
         tel.insert("thermalPosX", m_sensors->property("thermalPosX").toDouble());
         tel.insert("thermalPosY", m_sensors->property("thermalPosY").toDouble());
@@ -1539,21 +801,14 @@ QString Web::renderHtmlPage(const QString &ingressPath, bool embed) const {
     }
     QString escapedPath = QString::fromUtf8(QJsonDocument(QJsonArray{cleanPath}).toJson(QJsonDocument::Compact));
     escapedPath = escapedPath.mid(1, escapedPath.size() - 2);
-    QString boot = QStringLiteral("<script>window.INGRESS_PATH=%1;window.EMBED_MODE=%2;</script>")
-                       .arg(escapedPath, embed ? QStringLiteral("true") : QStringLiteral("false"));
+    const QString boot = QStringLiteral("<script>window.INGRESS_PATH=%1;window.EMBED_MODE=%2;</script>")
+                             .arg(escapedPath, embed ? QStringLiteral("true") : QStringLiteral("false"));
     html.replace(QStringLiteral("<!--TERRAPIN_BOOT-->"), boot);
     html.replace(QStringLiteral("<!--TERRAPIN_CSS-->"),
                  QStringLiteral("<link rel=\"stylesheet\" href=\"%1/style.css\">").arg(cleanPath));
     html.replace(QStringLiteral("<!--TERRAPIN_JS-->"),
-                 QStringLiteral("<script src=\"%1/app.js\" defer></script>").arg(cleanPath));
+                 QStringLiteral("<script type=\"module\" src=\"%1/app.js\"></script>").arg(cleanPath));
     return html;
-}
-
-static void sendJson(httplib::Response &res, const QJsonObject &obj, int status = 200) {
-    QByteArray bytes = QJsonDocument(obj).toJson(QJsonDocument::Compact);
-    res.status = status;
-    res.set_header("Cache-Control", "no-store, no-cache, must-revalidate");
-    res.set_content(bytes.constData(), bytes.size(), "application/json");
 }
 
 void Web::serve() {
@@ -1581,7 +836,7 @@ void Web::serve() {
             if (req.has_header("X-Ingress-Path")) {
                 ingressPath = QString::fromStdString(req.get_header_value("X-Ingress-Path"));
             }
-            QByteArray html = renderHtmlPage(ingressPath, embed).toUtf8();
+            const QByteArray html = renderHtmlPage(ingressPath, embed).toUtf8();
             res.set_header("Cache-Control", "no-cache");
             res.set_content(html.constData(), html.size(), "text/html; charset=utf-8");
         };
@@ -1591,13 +846,20 @@ void Web::serve() {
     m_server->Get("/embed", servePage(true));
 
     m_server->Get("/style.css", [this](const httplib::Request &, httplib::Response &res) {
-        QByteArray data = loadResourceBytes(QStringLiteral(":/web/style.css"));
+        const QByteArray data = loadResourceBytes(QStringLiteral(":/web/style.css"));
         res.set_header("Cache-Control", "no-cache");
         res.set_content(data.constData(), data.size(), "text/css; charset=utf-8");
     });
 
-    m_server->Get("/app.js", [this](const httplib::Request &, httplib::Response &res) {
-        QByteArray data = loadResourceBytes(QStringLiteral(":/web/app.js"));
+    // Serve ES modules from qrc:/web/*.js (strict filename whitelist, no path traversal)
+    m_server->Get(R"(/([a-zA-Z0-9_-]+\.js))", [this](const httplib::Request &req, httplib::Response &res) {
+        const QString name = QString::fromStdString(req.matches[1].str());
+        const QByteArray data = loadResourceBytes(QStringLiteral(":/web/") + name);
+        if (data.isEmpty()) {
+            res.status = 404;
+            res.set_content("Not found", "text/plain");
+            return;
+        }
         res.set_header("Cache-Control", "no-cache");
         res.set_content(data.constData(), data.size(), "application/javascript; charset=utf-8");
     });
@@ -1614,12 +876,12 @@ void Web::serve() {
 
     m_server->Post("/api/cameras/config", [this](const httplib::Request &req, httplib::Response &res) {
         m_lastViewerMs.store(nowMs());
-        QJsonDocument doc = QJsonDocument::fromJson(QByteArray::fromStdString(req.body));
+        const QJsonDocument doc = QJsonDocument::fromJson(QByteArray::fromStdString(req.body));
         if (!doc.isObject()) {
             sendJson(res, QJsonObject{{"error", "invalid body"}}, 400);
             return;
         }
-        QJsonObject obj = doc.object();
+        const QJsonObject obj = doc.object();
         QJsonObject out;
         if (!runOnUiThread([&]() {
             if (m_go2rtc) {
@@ -1629,15 +891,15 @@ void Web::serve() {
                 if (obj.contains("minResolutionHeight")) m_go2rtc->setMinResolutionHeight(obj.value("minResolutionHeight").toInt());
                 if (obj.contains("decodePolicy")) m_go2rtc->setDecodePolicy(obj.value("decodePolicy").toInt());
                 if (obj.contains("setCameraEnabled") && obj.value("setCameraEnabled").isObject()) {
-                    QJsonObject s = obj.value("setCameraEnabled").toObject();
+                    const QJsonObject s = obj.value("setCameraEnabled").toObject();
                     m_go2rtc->setCameraEnabled(s.value("groupKey").toString(), s.value("enabled").toBool());
                 }
                 if (obj.contains("selectVariant") && obj.value("selectVariant").isObject()) {
-                    QJsonObject s = obj.value("selectVariant").toObject();
+                    const QJsonObject s = obj.value("selectVariant").toObject();
                     m_go2rtc->selectCameraVariant(s.value("groupKey").toString(), s.value("streamName").toString());
                 }
                 if (obj.contains("setCameraTitle") && obj.value("setCameraTitle").isObject()) {
-                    QJsonObject s = obj.value("setCameraTitle").toObject();
+                    const QJsonObject s = obj.value("setCameraTitle").toObject();
                     m_go2rtc->setCameraTitle(s.value("groupKey").toString(), s.value("title").toString());
                 }
                 if (obj.value("refresh").toBool(false)) {
@@ -1645,8 +907,8 @@ void Web::serve() {
                 }
             }
             if (m_appSettings && obj.contains("setLocalCameraEnabled") && obj.value("setLocalCameraEnabled").isObject()) {
-                QJsonObject s = obj.value("setLocalCameraEnabled").toObject();
-                int idx = s.value("index").toInt(-1);
+                const QJsonObject s = obj.value("setLocalCameraEnabled").toObject();
+                const int idx = s.value("index").toInt(-1);
                 if (idx == 0) m_appSettings->setProperty("localCamera0Enabled", s.value("enabled").toBool());
                 else if (idx == 1) m_appSettings->setProperty("localCamera1Enabled", s.value("enabled").toBool());
             }
@@ -1661,7 +923,7 @@ void Web::serve() {
 
     m_server->Get("/api/masks", [this](const httplib::Request &req, httplib::Response &res) {
         m_lastViewerMs.store(nowMs());
-        QString camKey = req.has_param("camera") ? QString::fromStdString(req.get_param_value("camera")) : QString();
+        const QString camKey = req.has_param("camera") ? QString::fromStdString(req.get_param_value("camera")) : QString();
         QJsonObject out;
         if (!runOnUiThread([&]() { out = buildMaskJson(camKey); })) {
             sendJson(res, QJsonObject{{"error", "UI thread timeout"}}, 503);
@@ -1672,13 +934,13 @@ void Web::serve() {
 
     m_server->Post("/api/masks", [this](const httplib::Request &req, httplib::Response &res) {
         m_lastViewerMs.store(nowMs());
-        QJsonDocument doc = QJsonDocument::fromJson(QByteArray::fromStdString(req.body));
+        const QJsonDocument doc = QJsonDocument::fromJson(QByteArray::fromStdString(req.body));
         if (!doc.isObject()) {
             sendJson(res, QJsonObject{{"error", "invalid body"}}, 400);
             return;
         }
-        QJsonObject obj = doc.object();
-        QString camKey = obj.value("cameraKey").toString();
+        const QJsonObject obj = doc.object();
+        const QString camKey = obj.value("cameraKey").toString();
         QJsonObject out;
         if (!runOnUiThread([&]() {
             if (obj.contains("peek") && m_window) {
@@ -1711,7 +973,7 @@ void Web::serve() {
 
     m_server->Get("/api/pip", [this](const httplib::Request &req, httplib::Response &res) {
         m_lastViewerMs.store(nowMs());
-        QString camKey = req.has_param("camera") ? QString::fromStdString(req.get_param_value("camera")) : QString();
+        const QString camKey = req.has_param("camera") ? QString::fromStdString(req.get_param_value("camera")) : QString();
         QJsonObject out;
         if (!runOnUiThread([&]() {
             if (m_go2rtc) {
@@ -1732,13 +994,13 @@ void Web::serve() {
 
     m_server->Post("/api/pip", [this](const httplib::Request &req, httplib::Response &res) {
         m_lastViewerMs.store(nowMs());
-        QJsonDocument doc = QJsonDocument::fromJson(QByteArray::fromStdString(req.body));
+        const QJsonDocument doc = QJsonDocument::fromJson(QByteArray::fromStdString(req.body));
         if (!doc.isObject()) {
             sendJson(res, QJsonObject{{"error", "invalid body"}}, 400);
             return;
         }
-        QJsonObject obj = doc.object();
-        QString camKey = obj.value("cameraKey").toString().trimmed();
+        const QJsonObject obj = doc.object();
+        const QString camKey = obj.value("cameraKey").toString().trimmed();
         if (camKey.isEmpty()) {
             sendJson(res, QJsonObject{{"error", "missing cameraKey"}}, 400);
             return;
@@ -1747,7 +1009,7 @@ void Web::serve() {
         QString conflictErr;
         if (!runOnUiThread([&]() {
             if (m_go2rtc) {
-                QVariantMap cur = m_go2rtc->pipConfigFor(camKey);
+                const QVariantMap cur = m_go2rtc->pipConfigFor(camKey);
                 const bool wantEnabled = obj.contains("enabled") ? obj.value("enabled").toBool() : cur.value("enabled").toBool();
                 const QString wantSource = obj.contains("sourceStream")
                     ? obj.value("sourceStream").toString().trimmed()
@@ -1756,7 +1018,8 @@ void Web::serve() {
                     ? obj.value("corner").toString().trimmed()
                     : cur.value("corner").toString().trimmed();
                 if (wantEnabled && !wantSource.isEmpty() && !wantCorner.isEmpty()) {
-                    conflictErr = findOverlayZoneConflict(QStringLiteral("pip"), wantCorner, camKey);
+                    const bool hudOn = !m_appSettings || m_appSettings->property("showEnvironmentalOverlay").toBool();
+                    conflictErr = m_overlays.checkPipConflict(wantCorner, camKey, hudOn);
                     if (!conflictErr.isEmpty()) {
                         return;
                     }
@@ -1790,16 +1053,16 @@ void Web::serve() {
 
     m_server->Post("/api/settings", [this](const httplib::Request &req, httplib::Response &res) {
         m_lastViewerMs.store(nowMs());
-        QJsonDocument doc = QJsonDocument::fromJson(QByteArray::fromStdString(req.body));
+        const QJsonDocument doc = QJsonDocument::fromJson(QByteArray::fromStdString(req.body));
         if (!doc.isObject()) {
             sendJson(res, QJsonObject{{"error", "invalid body"}}, 400);
             return;
         }
-        QJsonObject obj = doc.object();
+        const QJsonObject obj = doc.object();
         QJsonObject out;
         if (!runOnUiThread([&]() {
             if (m_appSettings && obj.contains("overlays") && obj.value("overlays").isObject()) {
-                QJsonObject ov = obj.value("overlays").toObject();
+                const QJsonObject ov = obj.value("overlays").toObject();
                 if (ov.contains("showTimeOverlay")) m_appSettings->setProperty("showTimeOverlay", ov.value("showTimeOverlay").toBool());
                 if (ov.contains("showEnvironmentalOverlay")) m_appSettings->setProperty("showEnvironmentalOverlay", ov.value("showEnvironmentalOverlay").toBool());
                 if (ov.contains("showHudHeader")) m_appSettings->setProperty("showHudHeader", ov.value("showHudHeader").toBool());
@@ -1811,7 +1074,7 @@ void Web::serve() {
                 if (ov.contains("showStatsOverlay")) m_appSettings->setProperty("showStatsOverlay", ov.value("showStatsOverlay").toBool());
             }
             if (m_appSettings && obj.contains("alerts") && obj.value("alerts").isObject()) {
-                QJsonObject al = obj.value("alerts").toObject();
+                const QJsonObject al = obj.value("alerts").toObject();
                 if (al.contains("notificationsEnabled")) m_appSettings->setProperty("notificationsEnabled", al.value("notificationsEnabled").toBool());
                 if (al.contains("buzzerEnabled")) m_appSettings->setProperty("buzzerEnabled", al.value("buzzerEnabled").toBool());
                 static const char *kIntAlertKeys[] = {
@@ -1825,13 +1088,13 @@ void Web::serve() {
                 }
             }
             if (m_reTerminal && obj.contains("display") && obj.value("display").isObject()) {
-                QJsonObject d = obj.value("display").toObject();
+                const QJsonObject d = obj.value("display").toObject();
                 if (d.contains("backlightLevel")) {
                     m_reTerminal->setProperty("backlightLevel", d.value("backlightLevel").toInt());
                 }
             }
             if (obj.contains("homeassistant") && obj.value("homeassistant").isObject()) {
-                QJsonObject ha = obj.value("homeassistant").toObject();
+                const QJsonObject ha = obj.value("homeassistant").toObject();
                 QSettings qs;
                 if (ha.contains("cameraSelectEntity")) {
                     qs.setValue(QStringLiteral("homeassistant/cameraSelectEntity"), ha.value("cameraSelectEntity").toString().trimmed());
@@ -1840,7 +1103,7 @@ void Web::serve() {
                     qs.setValue(QStringLiteral("homeassistant/url"), ha.value("url").toString().trimmed());
                 }
                 if (ha.contains("token")) {
-                    QString tok = ha.value("token").toString().trimmed();
+                    const QString tok = ha.value("token").toString().trimmed();
                     if (!tok.isEmpty()) {
                         qs.setValue(QStringLiteral("homeassistant/token"), tok);
                     }
@@ -1849,19 +1112,10 @@ void Web::serve() {
                     if (ha.contains("enabled")) m_haSettings->setProperty("enabled", ha.value("enabled").toBool());
                     if (ha.contains("mdns")) m_haSettings->setProperty("mdns", ha.value("mdns").toBool());
                     if (ha.contains("mapping") && ha.value("mapping").isObject()) {
-                        QJsonObject mp = ha.value("mapping").toObject();
-                        static const char *kMapKeys[] = {
-                            "houseTempEntity", "houseHumidityEntity", "thermostatEntity", "uvSwitchEntity",
-                            "fanEntity", "floorTempEntity", "shellTempEntity", "shellValidEntity",
-                            "houseBoxEntity", "thermalPositionEntity", "thermalCameraInUseEntity",
-                            "yardTempEntity", "yardHumidityEntity",
-                            "weatherEntity", "messageEntity",
-                            "heaterPowerEntity", "heaterSwitchEntity", "lightPowerEntity", "lightSwitchEntity",
-                            "temperatureEntity", "humidityEntity", "indoorTemperatureEntity", "indoorHumidityEntity"
-                        };
-                        for (const char *k : kMapKeys) {
+                        const QJsonObject mp = ha.value("mapping").toObject();
+                        for (const char *k : kHaMappingKeys) {
                             if (mp.contains(QLatin1String(k))) {
-                                QString v = mp.value(QLatin1String(k)).toString().trimmed();
+                                const QString v = mp.value(QLatin1String(k)).toString().trimmed();
                                 m_haSettings->setProperty(k, v);
                                 qs.setValue(QStringLiteral("homeassistant/") + QString::fromLatin1(k), v);
                             }
@@ -1888,7 +1142,7 @@ void Web::serve() {
         QJsonObject out;
         if (!runOnUiThread([&]() {
             checkBreakingNewsExpiry();
-            out = buildBreakingNewsJson();
+            out = m_overlays.breakingNewsJson();
         })) {
             sendJson(res, QJsonObject{{"error", "UI thread timeout"}}, 503);
             return;
@@ -1898,131 +1152,42 @@ void Web::serve() {
 
     m_server->Post("/api/breaking-news", [this](const httplib::Request &req, httplib::Response &res) {
         m_lastViewerMs.store(nowMs());
-        QJsonDocument doc = QJsonDocument::fromJson(QByteArray::fromStdString(req.body));
+        const QJsonDocument doc = QJsonDocument::fromJson(QByteArray::fromStdString(req.body));
         if (!doc.isObject()) {
             sendJson(res, QJsonObject{{"error", "invalid body"}}, 400);
             return;
         }
-        QJsonObject obj = doc.object();
+        const QJsonObject obj = doc.object();
         QJsonObject out;
         QString err;
+        int status = 200;
         if (!runOnUiThread([&]() {
-            if (obj.contains("deleteHistory")) {
-                const QString target = obj.value("deleteHistory").toString().trimmed();
-                if (!target.isEmpty()) {
-                    for (int i = m_bnHistory.size() - 1; i >= 0; --i) {
-                        if (m_bnHistory[i].headline.compare(target, Qt::CaseInsensitive) == 0) {
-                            m_bnHistory.removeAt(i);
-                        }
-                    }
-                    saveBreakingNews();
-                }
-            }
-            if (obj.value("clearHistory").toBool(false)) {
-                m_bnHistory.clear();
-                saveBreakingNews();
-            }
+            const QString activeCam = m_window ? m_window->property("activeCameraKey").toString().trimmed() : QString();
+            const QString checkCam = obj.value("cameraKey").toString().trimmed().isEmpty()
+                ? activeCam
+                : obj.value("cameraKey").toString().trimmed();
+            const bool hudOn = !m_appSettings || m_appSettings->property("showEnvironmentalOverlay").toBool();
+            bool pipOn = false;
+            QString pipCorner;
+            currentPipOccupancy(checkCam, pipOn, pipCorner);
+
             bool dirty = false;
-            if (obj.contains("style")) {
-                m_bnStyle = sanitizeBnStyle(obj.value("style").toString());
-                dirty = true;
-            }
-            if (obj.contains("icon")) {
-                m_bnIcon = sanitizeBnIcon(obj.value("icon").toString());
-                dirty = true;
-            }
-            if (obj.contains("size")) {
-                m_bnSize = sanitizeBnSize(obj.value("size").toString());
-                dirty = true;
-            }
-            if (obj.contains("kicker")) {
-                m_bnKicker = obj.value("kicker").toString().trimmed();
-                dirty = true;
-            }
-            if (obj.contains("subline")) {
-                m_bnSubline = obj.value("subline").toString().trimmed();
-                dirty = true;
-            }
-            const bool wantEnabledNow = obj.contains("enabled") ? obj.value("enabled").toBool() : m_bnEnabled;
-            if (wantEnabledNow) {
-                QString checkCam = obj.value("cameraKey").toString().trimmed();
-                if (checkCam.isEmpty() && m_window) {
-                    checkCam = m_window->property("activeCameraKey").toString().trimmed();
-                }
-                QString checkPos = m_bnDefaultPosition;
-                if (obj.contains("cameraKey") && obj.contains("position")) {
-                    checkPos = sanitizeBnPosition(obj.value("position").toString());
-                } else if (obj.contains("defaultPosition")) {
-                    checkPos = sanitizeBnPosition(obj.value("defaultPosition").toString());
-                } else if (!checkCam.isEmpty() && m_bnCameraPositions.contains(checkCam)) {
-                    checkPos = m_bnCameraPositions.value(checkCam).toString();
-                }
-                err = findOverlayZoneConflict(QStringLiteral("banner"), checkPos, checkCam);
-                if (!err.isEmpty()) {
-                    out = buildBreakingNewsJson();
-                    return;
-                }
-            }
-            if (obj.contains("defaultPosition")) {
-                m_bnDefaultPosition = sanitizeBnPosition(obj.value("defaultPosition").toString());
-                dirty = true;
-            }
-            if (obj.contains("cameraKey") && obj.contains("position")) {
-                const QString camKey = obj.value("cameraKey").toString().trimmed();
-                const QString pos = sanitizeBnPosition(obj.value("position").toString());
-                if (!camKey.isEmpty()) {
-                    m_bnCameraPositions.insert(camKey, pos);
-                } else {
-                    m_bnDefaultPosition = pos;
-                }
-                dirty = true;
-            }
-            if (obj.contains("enabled") || obj.contains("headline") || obj.contains("durationMinutes")) {
-                if (obj.contains("headline")) {
-                    m_bnHeadline = obj.value("headline").toString().trimmed();
-                }
-                if (obj.contains("durationMinutes")) {
-                    m_bnDurationMinutes = std::max(0, std::min(1440, obj.value("durationMinutes").toInt(0)));
-                }
-                const bool wantEnabled = obj.contains("enabled") ? obj.value("enabled").toBool() : m_bnEnabled;
-                if (wantEnabled) {
-                    if (m_bnHeadline.isEmpty()) {
-                        err = QStringLiteral("Headline cannot be empty");
-                        out = buildBreakingNewsJson();
-                        return;
-                    }
-                    m_bnEnabled = true;
-                    m_bnExpiresAtEpochMs = (m_bnDurationMinutes > 0)
-                        ? (QDateTime::currentMSecsSinceEpoch() + static_cast<int64_t>(m_bnDurationMinutes) * 60000LL)
-                        : 0;
-                    for (int i = m_bnHistory.size() - 1; i >= 0; --i) {
-                        if (m_bnHistory[i].headline.compare(m_bnHeadline, Qt::CaseInsensitive) == 0) {
-                            m_bnHistory.removeAt(i);
-                        }
-                    }
-                    m_bnHistory.prepend(BreakingNewsItem{m_bnHeadline, m_bnKicker, m_bnSubline, m_bnStyle, m_bnIcon});
-                    while (m_bnHistory.size() > 25) {
-                        m_bnHistory.removeLast();
-                    }
-                } else {
-                    m_bnEnabled = false;
-                    m_bnExpiresAtEpochMs = 0;
-                }
-                dirty = true;
+            if (!m_overlays.updateBreakingNews(obj, activeCam, hudOn, pipOn, pipCorner, dirty, err, status)) {
+                out = m_overlays.breakingNewsJson();
+                return;
             }
             if (dirty) {
-                saveBreakingNews();
                 applyBreakingNewsToQml();
             }
             refreshStateCache();
             scheduleLiveGrab();
-            out = buildBreakingNewsJson();
+            out = m_overlays.breakingNewsJson();
         })) {
             sendJson(res, QJsonObject{{"error", "UI thread timeout"}}, 503);
             return;
         }
         if (!err.isEmpty()) {
-            sendJson(res, QJsonObject{{"error", err}}, 400);
+            sendJson(res, QJsonObject{{"error", err}}, status);
             return;
         }
         sendJson(res, out);
@@ -2031,7 +1196,7 @@ void Web::serve() {
     m_server->Get("/api/channel-overlays", [this](const httplib::Request &, httplib::Response &res) {
         m_lastViewerMs.store(nowMs());
         QJsonObject out;
-        if (!runOnUiThread([&]() { out = buildChannelOverlaysJson(); })) {
+        if (!runOnUiThread([&]() { out = m_overlays.channelOverlaysJson(); })) {
             sendJson(res, QJsonObject{{"error", "UI thread timeout"}}, 503);
             return;
         }
@@ -2047,41 +1212,28 @@ void Web::serve() {
         }
         const QJsonObject patch = doc.object();
         QJsonObject out;
-        QString conflictErr;
+        QString err;
+        int status = 200;
         if (!runOnUiThread([&]() {
-            const QJsonObject candidate = mergeSanitizeChannelOverlays(m_channelOverlays, patch);
             const QString activeCam = m_window ? m_window->property("activeCameraKey").toString().trimmed() : QString();
-            struct CheckSpec { const char *key; const char *posField; };
-            static const CheckSpec kChecks[] = {
-                { "bio", "corner" },
-                { "activity", "corner" },
-                { "countdown", "position" },
-                { "watermark", "corner" },
-            };
-            for (const auto &c : kChecks) {
-                const QString k = QLatin1String(c.key);
-                if (!patch.contains(k)) continue;
-                const QJsonObject wObj = candidate.value(k).toObject();
-                if (!wObj.value("enabled").toBool()) continue;
-                const QString pos = wObj.value(QLatin1String(c.posField)).toString().trimmed();
-                const QString err = findOverlayZoneConflict(k, pos, activeCam, &candidate);
-                if (!err.isEmpty()) {
-                    conflictErr = err;
-                    return;
-                }
+            const bool hudOn = !m_appSettings || m_appSettings->property("showEnvironmentalOverlay").toBool();
+            bool pipOn = false;
+            QString pipCorner;
+            currentPipOccupancy(activeCam, pipOn, pipCorner);
+
+            if (!m_overlays.updateChannelOverlays(patch, activeCam, hudOn, pipOn, pipCorner, err, status)) {
+                return;
             }
-            m_channelOverlays = candidate;
-            saveChannelOverlays();
             applyChannelOverlaysToQml();
             refreshStateCache();
             scheduleLiveGrab();
-            out = buildChannelOverlaysJson();
+            out = m_overlays.channelOverlaysJson();
         })) {
             sendJson(res, QJsonObject{{"error", "UI thread timeout"}}, 503);
             return;
         }
-        if (!conflictErr.isEmpty()) {
-            sendJson(res, QJsonObject{{"error", conflictErr}}, 409);
+        if (!err.isEmpty()) {
+            sendJson(res, QJsonObject{{"error", err}}, status);
             return;
         }
         sendJson(res, out);
@@ -2106,12 +1258,12 @@ void Web::serve() {
 
     m_server->Post("/api/camera", [this](const httplib::Request &req, httplib::Response &res) {
         m_lastViewerMs.store(nowMs());
-        QJsonDocument doc = QJsonDocument::fromJson(QByteArray::fromStdString(req.body));
+        const QJsonDocument doc = QJsonDocument::fromJson(QByteArray::fromStdString(req.body));
         if (!doc.isObject() || !doc.object().contains("index")) {
             res.status = 400;
             return;
         }
-        int idx = doc.object().value("index").toInt(-1);
+        const int idx = doc.object().value("index").toInt(-1);
         if (idx < 0) {
             res.status = 400;
             return;
@@ -2147,7 +1299,7 @@ void Web::serve() {
         }
         if (src.startsWith(QStringLiteral("rtsp://"), Qt::CaseInsensitive) ||
             src.startsWith(QStringLiteral("rtsps://"), Qt::CaseInsensitive)) {
-            QUrl u(src);
+            const QUrl u(src);
             QString p = u.path();
             while (p.startsWith(QLatin1Char('/'))) p.remove(0, 1);
             if (!p.isEmpty()) {
@@ -2182,7 +1334,7 @@ void Web::serve() {
             res.status = 204;
             return;
         }
-        QByteArray jpeg(r->body.data(), static_cast<qsizetype>(r->body.size()));
+        const QByteArray jpeg(r->body.data(), static_cast<qsizetype>(r->body.size()));
         {
             std::lock_guard<std::mutex> lock(m_rawFrameMutex);
             if (m_rawFrameCache.size() > 12) {
@@ -2196,15 +1348,15 @@ void Web::serve() {
 
     m_server->Post("/api/pointer", [this](const httplib::Request &req, httplib::Response &res) {
         m_lastViewerMs.store(nowMs());
-        QJsonDocument doc = QJsonDocument::fromJson(QByteArray::fromStdString(req.body));
+        const QJsonDocument doc = QJsonDocument::fromJson(QByteArray::fromStdString(req.body));
         if (!doc.isObject()) {
             res.status = 400;
             return;
         }
-        QJsonObject obj = doc.object();
-        QString action = obj.value("action").toString();
-        double x = obj.value("x").toDouble(-1.0);
-        double y = obj.value("y").toDouble(-1.0);
+        const QJsonObject obj = doc.object();
+        const QString action = obj.value("action").toString();
+        const double x = obj.value("x").toDouble(-1.0);
+        const double y = obj.value("y").toDouble(-1.0);
         if (action.isEmpty() || x < 0.0 || y < 0.0) {
             res.status = 400;
             return;
@@ -2215,12 +1367,12 @@ void Web::serve() {
 
     m_server->Post("/api/key", [this](const httplib::Request &req, httplib::Response &res) {
         m_lastViewerMs.store(nowMs());
-        QJsonDocument doc = QJsonDocument::fromJson(QByteArray::fromStdString(req.body));
+        const QJsonDocument doc = QJsonDocument::fromJson(QByteArray::fromStdString(req.body));
         if (!doc.isObject()) {
             res.status = 400;
             return;
         }
-        QString key = doc.object().value("key").toString();
+        const QString key = doc.object().value("key").toString();
         if (key.isEmpty()) {
             res.status = 400;
             return;
@@ -2254,45 +1406,27 @@ void Web::serve() {
             sendJson(res, QJsonObject{{"error", "RenderStream unavailable"}}, 503);
             return;
         }
-        QJsonDocument doc = QJsonDocument::fromJson(QByteArray::fromStdString(req.body));
+        const QJsonDocument doc = QJsonDocument::fromJson(QByteArray::fromStdString(req.body));
         if (!doc.isObject()) {
             sendJson(res, QJsonObject{{"error", "invalid body"}}, 400);
             return;
         }
-        QJsonObject obj = doc.object();
+        const QJsonObject obj = doc.object();
         QPointer<RenderStream> rs = m_renderStream;
         QMetaObject::invokeMethod(rs, [this, rs, obj]() {
             if (!rs) return;
-            if (obj.contains("url")) {
-                rs->setRtmpUrl(obj.value("url").toString());
-            }
+            if (obj.contains("url")) rs->setRtmpUrl(obj.value("url").toString());
             if (obj.contains("stream_key")) {
-                QString key = obj.value("stream_key").toString().trimmed();
-                if (!key.isEmpty()) {
-                    rs->setRtmpStreamKey(key);
-                }
+                const QString key = obj.value("stream_key").toString().trimmed();
+                if (!key.isEmpty()) rs->setRtmpStreamKey(key);
             }
-            if (obj.contains("audio_mode")) {
-                rs->setRtmpAudioMode(obj.value("audio_mode").toInt());
-            }
-            if (obj.contains("bitrate_kbps")) {
-                rs->setRtmpBitrateKbps(obj.value("bitrate_kbps").toInt());
-            }
-            if (obj.contains("output_width")) {
-                rs->setOutputWidth(obj.value("output_width").toInt());
-            }
-            if (obj.contains("output_height")) {
-                rs->setOutputHeight(obj.value("output_height").toInt());
-            }
-            if (obj.contains("output_framerate")) {
-                rs->setOutputFramerate(obj.value("output_framerate").toInt());
-            }
-            if (obj.contains("enabled")) {
-                rs->setRtmpEnabled(obj.value("enabled").toBool());
-            }
-            if (obj.value("restart").toBool(false)) {
-                rs->restartRtmp();
-            }
+            if (obj.contains("audio_mode")) rs->setRtmpAudioMode(obj.value("audio_mode").toInt());
+            if (obj.contains("bitrate_kbps")) rs->setRtmpBitrateKbps(obj.value("bitrate_kbps").toInt());
+            if (obj.contains("output_width")) rs->setOutputWidth(obj.value("output_width").toInt());
+            if (obj.contains("output_height")) rs->setOutputHeight(obj.value("output_height").toInt());
+            if (obj.contains("output_framerate")) rs->setOutputFramerate(obj.value("output_framerate").toInt());
+            if (obj.contains("enabled")) rs->setRtmpEnabled(obj.value("enabled").toBool());
+            if (obj.value("restart").toBool(false)) rs->restartRtmp();
             refreshStateCache();
         }, Qt::QueuedConnection);
         sendJson(res, QJsonObject{{"ok", true}});
@@ -2300,7 +1434,7 @@ void Web::serve() {
 
     m_server->Post("/api/import", [this](const httplib::Request &req, httplib::Response &res) {
         m_lastViewerMs.store(nowMs());
-        QJsonDocument doc = QJsonDocument::fromJson(QByteArray::fromStdString(req.body));
+        const QJsonDocument doc = QJsonDocument::fromJson(QByteArray::fromStdString(req.body));
         if (!doc.isObject()) {
             sendJson(res, QJsonObject{{"error", "Invalid JSON object"}}, 400);
             return;
@@ -2318,13 +1452,13 @@ void Web::serve() {
         if (!runOnUiThread([&]() {
             if (m_renderStream) {
                 if (obj.contains("rtmp") && obj.value("rtmp").isObject()) {
-                    QJsonObject r = obj.value("rtmp").toObject();
+                    const QJsonObject r = obj.value("rtmp").toObject();
                     QString url = r.value("url").toString().trimmed();
                     QString key = r.value("streamKey").toString().trimmed();
                     if (key.isEmpty()) key = r.value("stream_key").toString().trimmed();
                     if (url.isEmpty() && r.contains("rtmp_url")) {
-                        QString full = r.value("rtmp_url").toString().trimmed();
-                        int slash = full.lastIndexOf('/');
+                        const QString full = r.value("rtmp_url").toString().trimmed();
+                        const int slash = full.lastIndexOf('/');
                         if (slash > 7 && slash < full.length() - 1) {
                             url = full.left(slash);
                             if (key.isEmpty()) key = full.mid(slash + 1);
@@ -2339,7 +1473,7 @@ void Web::serve() {
                     }
                 }
                 if (obj.contains("output") && obj.value("output").isObject()) {
-                    QJsonObject o = obj.value("output").toObject();
+                    const QJsonObject o = obj.value("output").toObject();
                     if (o.contains("output_width")) m_renderStream->setOutputWidth(o.value("output_width").toInt());
                     if (o.contains("output_height")) m_renderStream->setOutputHeight(o.value("output_height").toInt());
                     if (o.contains("output_framerate")) m_renderStream->setOutputFramerate(o.value("output_framerate").toInt());
@@ -2349,7 +1483,7 @@ void Web::serve() {
             }
 
             if (obj.contains("homeassistant") && obj.value("homeassistant").isObject()) {
-                QJsonObject ha = obj.value("homeassistant").toObject();
+                const QJsonObject ha = obj.value("homeassistant").toObject();
                 QString camEnt = ha.value("cameraSelectEntity").toString().trimmed();
                 if (camEnt.isEmpty()) camEnt = ha.value("ha_entity_id").toString().trimmed();
                 if (!camEnt.isEmpty()) {
@@ -2362,17 +1496,16 @@ void Web::serve() {
 
             if (m_go2rtc && obj.value("importStreams").toBool(false) && obj.contains("streams") && obj.value("streams").isArray()) {
                 QStringList enabledList;
-                const QJsonArray arr = obj.value("streams").toArray();
-                for (const QJsonValue &sv : arr) {
+                for (const QJsonValue &sv : obj.value("streams").toArray()) {
                     if (!sv.isObject()) continue;
-                    QJsonObject so = sv.toObject();
+                    const QJsonObject so = sv.toObject();
                     QString title = so.value("stream_name").toString().trimmed();
                     if (title.isEmpty()) title = so.value("name").toString().trimmed();
                     QString urlStr = so.value("stream_url").toString().trimmed();
                     if (urlStr.isEmpty()) urlStr = so.value("url").toString().trimmed();
                     if (urlStr.isEmpty()) continue;
 
-                    QUrl u(urlStr);
+                    const QUrl u(urlStr);
                     QString streamName = u.path();
                     while (streamName.startsWith('/')) streamName.remove(0, 1);
                     if (streamName.isEmpty()) continue;
@@ -2433,7 +1566,7 @@ void Web::serve() {
             sendJson(res, QJsonObject{{"error", "YouTubeManager unavailable"}}, 503);
             return;
         }
-        QJsonDocument doc = QJsonDocument::fromJson(QByteArray::fromStdString(req.body));
+        const QJsonDocument doc = QJsonDocument::fromJson(QByteArray::fromStdString(req.body));
         if (!doc.isObject()) {
             sendJson(res, QJsonObject{{"error", "invalid body"}}, 400);
             return;
@@ -2489,7 +1622,7 @@ void Web::serve() {
             return;
         }
         QString msg;
-        bool ok = m_youtubeManager->restartBroadcast(msg);
+        const bool ok = m_youtubeManager->restartBroadcast(msg);
         sendJson(res, QJsonObject{{"ok", ok}, {"message", msg}}, ok ? 200 : 409);
     });
 
@@ -2507,8 +1640,8 @@ void Web::serve() {
             sendJson(res, QJsonObject{{"error", "YouTubeManager unavailable"}}, 503);
             return;
         }
-        QJsonDocument doc = QJsonDocument::fromJson(QByteArray::fromStdString(req.body));
-        bool enabled = doc.isObject() && doc.object().value("enabled").toBool(false);
+        const QJsonDocument doc = QJsonDocument::fromJson(QByteArray::fromStdString(req.body));
+        const bool enabled = doc.isObject() && doc.object().value("enabled").toBool(false);
         m_youtubeManager->setAutoRestart(enabled);
         sendJson(res, QJsonObject{{"ok", true}});
     });
@@ -2526,7 +1659,11 @@ void Web::serve() {
         sendJson(res, out);
     });
 
-    startDiagServer();
+    m_diagnostics.startHttpServer(
+        m_diagPort,
+        [this](std::function<void()> fn) { return runOnUiThread(std::move(fn)); },
+        [this](int lines) { return buildDiagnosticsJson(lines); }
+    );
 
     qInfo(web) << "Web server listening on 0.0.0.0:" << m_port << "(ingressOnly=" << m_enforceIngress << ")";
     m_server->listen("0.0.0.0", m_port);

@@ -1,6 +1,8 @@
 #ifndef HOMEASSISTANT_H
 #define HOMEASSISTANT_H
 
+#include <functional>
+
 #include <QObject>
 #include <QUuid>
 #include <QUrl>
@@ -80,21 +82,25 @@ private:
     bool mdnsEnabled();
     bool usingSupervisor() const;
     void syncCameraOptionsLocked();
+    void rebuildWatchedEntities();
+    void requestAllStates(bool initialSync);
     void handleWeatherForecastResponse(const QVariantMap &resultObj);
     
     void reconnect();
 
     void sendCommand(QVariantMap commandData);
+    long long sendRequest(QVariantMap commandData, std::function<void(const QVariantMap &)> onResult = nullptr);
 
 
     QWebSocket *m_websocket = nullptr;
     //QThread m_websocket_thread;
 
     long long m_last_ha_request = 0;
-    long long m_forecast_request_id = -1;
     bool m_initial_states_loaded = false;
     QString m_forecast_entity;
     QSet<QString> m_hourlyWeatherEntities;
+    QSet<QString> m_watchedEntities;
+    QHash<long long, std::function<void(const QVariantMap &)>> m_pendingRequests;
 
     HAConnectionState m_ha_connection_state = HAConnectionState::Disconnected;
 

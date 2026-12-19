@@ -135,15 +135,4 @@ SettingsPanel {
             homeAssistantSettings.indoorHumidityEntity = value
         }
     }
-
-    ComboBoxRow {
-        title: qsTr("Message")
-        model: sensors.homeAssistantEntities
-        selectionTargetValue: homeAssistantSettings.messageEntity
-        enabled: homeAssistantSettings.enabled
-
-        onComboBoxValueChanged: {
-            homeAssistantSettings.messageEntity = value
-        }
-    }
 }
