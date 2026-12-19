@@ -29,10 +29,10 @@ QString sanitizeCorner4(const QString &c, const QString &fallback) {
 
 QString sanitizeCountdownPos(const QString &p) {
     const QString v = p.trimmed().toLower();
-    if (v == QStringLiteral("top-center") || v == QStringLiteral("top-right") ||
-        v == QStringLiteral("mid-left") || v == QStringLiteral("mid-right") ||
-        v == QStringLiteral("bottom-left") || v == QStringLiteral("bottom-center") ||
-        v == QStringLiteral("bottom-right")) {
+    if (v == QStringLiteral("top-left") || v == QStringLiteral("top-center") ||
+        v == QStringLiteral("top-right") || v == QStringLiteral("mid-left") ||
+        v == QStringLiteral("mid-right") || v == QStringLiteral("bottom-left") ||
+        v == QStringLiteral("bottom-center") || v == QStringLiteral("bottom-right")) {
         return v;
     }
     return QStringLiteral("top-center");
@@ -104,6 +104,10 @@ QString OverlayStore::sanitizeBnSize(const QString &s) {
         return v;
     }
     return QStringLiteral("normal");
+}
+
+QString OverlayStore::sanitizeHudCorner(const QString &c) {
+    return sanitizeCorner4(c, QStringLiteral("top-left"));
 }
 
 QJsonObject OverlayStore::defaultChannelOverlaysJson() {
@@ -626,13 +630,14 @@ QVariantMap OverlayStore::breakingNewsQmlMap() const {
 
 QList<OverlayLayout::ZoneOccupancy> OverlayStore::zoneOccupancies(
     bool hudOn,
+    const QString &hudCorner,
     bool pipOn,
     const QString &pipCorner,
     const QString &cameraKey,
     const QJsonObject *candidateWidgets) const
 {
     QList<OverlayLayout::ZoneOccupancy> list;
-    list.append({QStringLiteral("hud"), QStringLiteral("Habitat HUD"), QStringLiteral("top-left"), hudOn});
+    list.append({QStringLiteral("hud"), QStringLiteral("Habitat HUD"), sanitizeHudCorner(hudCorner), hudOn});
     list.append({QStringLiteral("pip"), QStringLiteral("PiP overlay"), pipCorner.trimmed(), pipOn});
     list.append({QStringLiteral("banner"), QStringLiteral("Banner"), breakingNewsZoneForCamera(cameraKey), m_bnEnabled});
 
@@ -663,17 +668,30 @@ QList<OverlayLayout::ZoneOccupancy> OverlayStore::zoneOccupancies(
 
 QString OverlayStore::checkPipConflict(const QString &desiredCorner,
                                        const QString &cameraKey,
-                                       bool hudOn) const {
+                                       bool hudOn,
+                                       const QString &hudCorner) const {
     return OverlayLayout::findZoneConflict(
         QStringLiteral("pip"),
         desiredCorner,
-        zoneOccupancies(hudOn, false, QString(), cameraKey)
+        zoneOccupancies(hudOn, hudCorner, false, QString(), cameraKey)
+    );
+}
+
+QString OverlayStore::checkHudConflict(const QString &desiredCorner,
+                                       const QString &cameraKey,
+                                       bool pipOn,
+                                       const QString &pipCorner) const {
+    return OverlayLayout::findZoneConflict(
+        QStringLiteral("hud"),
+        sanitizeHudCorner(desiredCorner),
+        zoneOccupancies(false, QString(), pipOn, pipCorner, cameraKey)
     );
 }
 
 bool OverlayStore::updateBreakingNews(const QJsonObject &obj,
                                       const QString &activeCamKey,
                                       bool hudOn,
+                                      const QString &hudCorner,
                                       bool pipOn,
                                       const QString &pipCorner,
                                       bool &dirtyOut,
@@ -717,7 +735,7 @@ bool OverlayStore::updateBreakingNews(const QJsonObject &obj,
         const QString conflict = OverlayLayout::findZoneConflict(
             QStringLiteral("banner"),
             checkPos,
-            zoneOccupancies(hudOn, pipOn, pipCorner, checkCam)
+            zoneOccupancies(hudOn, hudCorner, pipOn, pipCorner, checkCam)
         );
         if (!conflict.isEmpty()) {
             errorOut = conflict;
@@ -804,6 +822,7 @@ bool OverlayStore::updateBreakingNews(const QJsonObject &obj,
 bool OverlayStore::updateChannelOverlays(const QJsonObject &patch,
                                          const QString &activeCamKey,
                                          bool hudOn,
+                                         const QString &hudCorner,
                                          bool pipOn,
                                          const QString &pipCorner,
                                          QString &errorOut,
@@ -813,7 +832,7 @@ bool OverlayStore::updateChannelOverlays(const QJsonObject &patch,
     httpStatusOut = 200;
 
     const QJsonObject candidate = mergeSanitizeChannelOverlays(m_channelOverlays, patch);
-    const QList<OverlayLayout::ZoneOccupancy> occ = zoneOccupancies(hudOn, pipOn, pipCorner, activeCamKey, &candidate);
+    const QList<OverlayLayout::ZoneOccupancy> occ = zoneOccupancies(hudOn, hudCorner, pipOn, pipCorner, activeCamKey, &candidate);
 
     struct CheckSpec {
         const char *key;

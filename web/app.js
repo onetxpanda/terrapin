@@ -1,11 +1,11 @@
 import {
-  ICONS, state, dom, apiJson, showToast,
+  EMBED, ICONS, state, dom, esc, apiJson, showToast,
   updateConnBanner, renderYtStrip, fetchScreenFrame, appActions,
 } from "./core.js";
 import {
   renderCamerasTab, scaleStyleThumbs, hasPendingLiveSave,
   syncSceneFromLive, updateCameraListDom, updatePreviewOverlayDom,
-  updateActivityLogPanelDom, selectCamera,
+  updateActivityLogPanelDom, refreshEditRefFrame, selectCamera,
 } from "./inspector.js";
 import { renderYouTubeTab } from "./youtube.js";
 import {
@@ -18,9 +18,20 @@ root.innerHTML = `
   <div id="connBanner" class="conn-banner" style="display:none;"></div>
   <div id="connStale" class="conn-stale">
     <div class="tabbar" role="tablist">
-      <button type="button" class="tab active" data-tab="cameras" title="Cameras">${ICONS.camera}<span>Cameras</span></button>
-      <button type="button" class="tab" data-tab="youtube" title="YouTube">${ICONS.youtube}<span>YouTube</span></button>
-      <button type="button" class="tab" data-tab="settings" title="Settings">${ICONS.settings}<span>Settings</span></button>
+      <div class="tabbar-nav">
+        <button type="button" class="tab active" data-tab="cameras" title="Layout">${ICONS.layout}<span>Layout</span></button>
+        <button type="button" class="tab" data-tab="youtube" title="Stream">${ICONS.youtube}<span>Stream</span></button>
+        <button type="button" class="tab" data-tab="settings" title="Settings">${ICONS.settings}<span>Settings</span></button>
+      </div>
+      ${!EMBED ? `
+        <div class="onair-control" title="Switches the live YouTube broadcast camera">
+          <span class="onair-dot"></span>
+          <span class="onair-label">On Air</span>
+          <select id="liveCamSelect" class="onair-select" aria-label="On Air live camera">
+            <option value="">Loading…</option>
+          </select>
+        </div>
+      ` : ''}
     </div>
     <div id="ytStrip" class="yt-strip s-idle"></div>
     <div id="content" class="content"></div>
@@ -31,10 +42,39 @@ root.innerHTML = `
 
 dom.connBanner = document.getElementById('connBanner');
 dom.connStale = document.getElementById('connStale');
+dom.liveCamSelect = document.getElementById('liveCamSelect');
 dom.ytStrip = document.getElementById('ytStrip');
 dom.content = document.getElementById('content');
 dom.modalRoot = document.getElementById('modalRoot');
 dom.toastRoot = document.getElementById('toastRoot');
+
+if (dom.liveCamSelect) {
+  dom.liveCamSelect.addEventListener('change', () => {
+    const idx = parseInt(dom.liveCamSelect.value, 10);
+    if (!isNaN(idx)) selectCamera(idx);
+  });
+}
+
+function updateLiveCamSelectDom() {
+  const sel = dom.liveCamSelect;
+  if (!sel) return;
+  const cams = state.live?.cameras || [];
+  if (!cams.length) {
+    sel.innerHTML = '<option value="">No cameras</option>';
+    sel.disabled = true;
+    return;
+  }
+  sel.disabled = false;
+  const liveIdx = state.pendingCamIndex ?? state.live?.activeIndex;
+  const sig = cams.map(c => `${c.index}:${c.title || c.name}`).join('|');
+  if (sel.dataset.sig !== sig) {
+    sel.dataset.sig = sig;
+    sel.innerHTML = cams.map(c => `<option value="${c.index}">${esc(c.title || c.name)}</option>`).join('');
+  }
+  if (document.activeElement !== sel && liveIdx !== undefined && liveIdx !== null) {
+    sel.value = String(liveIdx);
+  }
+}
 
 document.querySelectorAll('.tabbar .tab').forEach(btn => {
   btn.addEventListener('click', () => switchTab(btn.dataset.tab));
@@ -95,10 +135,11 @@ async function loadState() {
         state.live = d;
       }
       renderYtStrip();
+      updateLiveCamSelectDom();
       if (state.tab === 'cameras') {
         updateCameraListDom();
         updatePreviewOverlayDom();
-        if (state.sceneTool === 'activity') updateActivityLogPanelDom();
+        updateActivityLogPanelDom();
       }
       return;
     }
@@ -107,11 +148,12 @@ async function loadState() {
       state.pendingCamIndex = null;
     }
     renderYtStrip();
+    updateLiveCamSelectDom();
     if (state.tab === 'cameras') {
       updateCameraListDom();
       syncSceneFromLive(pollGen);
       updatePreviewOverlayDom();
-      if (state.sceneTool === 'activity') updateActivityLogPanelDom();
+      updateActivityLogPanelDom();
     } else if (state.tab === 'settings' && state.settingsSub === 'diagnostics') {
       const ta = document.getElementById('inImportJson');
       const editingImport = ta && (document.activeElement === ta || ta.value.trim().length > 0);
@@ -175,7 +217,8 @@ function refreshAll() {
   loadYouTubeStatus();
   if (state.tab === 'youtube') { loadYouTubeConfig(); loadRtmpConfig(); }
   if (state.tab === 'settings') { loadCamerasConfig(); loadSettings(); loadRtmpConfig(); }
-  fetchScreenFrame();
+  if (EMBED) fetchScreenFrame();
+  else refreshEditRefFrame(true);
 }
 
 // ── Page Visibility & Timers ───────────────────────────────────────────────
@@ -190,7 +233,7 @@ for (const ev of ['focus', 'pageshow', 'pointerdown', 'keydown']) {
 }
 window.addEventListener('resize', () => {
   if (state.tab === 'cameras') {
-    scaleStyleThumbs(document.getElementById('sceneInspector'));
+    scaleStyleThumbs(document.getElementById('slotEditorPanel'));
   }
 });
 
@@ -212,7 +255,17 @@ refreshAll();
 
 setInterval(() => { if (!state.hidden) loadState(); }, 2500);
 setInterval(() => { if (!state.hidden) loadYouTubeStatus(); }, 3000);
-setInterval(() => { if (!state.hidden) fetchScreenFrame(); }, 900);
+setInterval(() => {
+  if (state.hidden) return;
+  if (EMBED || (state.maskModal && !state.maskModal.streamName)) {
+    fetchScreenFrame();
+  }
+}, 900);
+setInterval(() => {
+  if (!state.hidden && !EMBED && state.tab === 'cameras') {
+    refreshEditRefFrame(false);
+  }
+}, 5000);
 setInterval(() => {
   if (!state.hidden) {
     renderYtStrip();

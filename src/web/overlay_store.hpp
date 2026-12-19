@@ -32,6 +32,7 @@ public:
     static QString sanitizeBnIcon(const QString &s);
     static QString sanitizeBnPosition(const QString &p);
     static QString sanitizeBnSize(const QString &s);
+    static QString sanitizeHudCorner(const QString &c);
 
     // Loads from overlays.json; migrates one-time from QSettings if file does not exist yet.
     void load(QObject *appSettings = nullptr);
@@ -49,6 +50,7 @@ public:
 
     QList<OverlayLayout::ZoneOccupancy> zoneOccupancies(
         bool hudOn,
+        const QString &hudCorner,
         bool pipOn,
         const QString &pipCorner,
         const QString &cameraKey,
@@ -56,12 +58,19 @@ public:
 
     QString checkPipConflict(const QString &desiredCorner,
                              const QString &cameraKey,
-                             bool hudOn) const;
+                             bool hudOn,
+                             const QString &hudCorner) const;
+
+    QString checkHudConflict(const QString &desiredCorner,
+                             const QString &cameraKey,
+                             bool pipOn,
+                             const QString &pipCorner) const;
 
     // Returns true on success (dirtyOut indicates whether QML should be updated).
     bool updateBreakingNews(const QJsonObject &patch,
                             const QString &activeCamKey,
                             bool hudOn,
+                            const QString &hudCorner,
                             bool pipOn,
                             const QString &pipCorner,
                             bool &dirtyOut,
@@ -72,6 +81,7 @@ public:
     bool updateChannelOverlays(const QJsonObject &patch,
                                const QString &activeCamKey,
                                bool hudOn,
+                               const QString &hudCorner,
                                bool pipOn,
                                const QString &pipCorner,
                                QString &errorOut,

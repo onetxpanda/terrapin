@@ -141,8 +141,9 @@ ApplicationWindow {
         avoidTortoise: window.avoidTortoiseOverlays,
         tickerActive: !!(typeof tickerOverlay !== "undefined" && tickerOverlay && tickerOverlay.shouldShow),
         hudVisible: settings.showEnvironmentalOverlay,
+        hudCorner: settings.hudCorner || "top-left",
         hudWidth: (typeof plcCornerHud !== "undefined" && plcCornerHud) ? plcCornerHud.width : 545,
-        hudHeight: (typeof plcCornerHud !== "undefined" && plcCornerHud) ? plcCornerHud.height : 240,
+        hudHeight: (typeof plcCornerHud !== "undefined" && plcCornerHud) ? plcCornerHud.naturalHeight : 240,
         warningVisible: !!(typeof warningPill !== "undefined" && warningPill && warningPill.visible),
         warningHeight: (typeof warningPill !== "undefined" && warningPill) ? warningPill.height : 0,
         newsSize: window.breakingNewsSize || "normal",
@@ -455,6 +456,7 @@ ApplicationWindow {
         property bool buzzerEnabled: false
         property bool showTimeOverlay: true
         property bool showEnvironmentalOverlay: true
+        property string hudCorner: "top-left"
         property bool showHudHeader: true
         property bool showYardTitleWeather: false
         property bool showYardForecast: true
@@ -1063,13 +1065,13 @@ ApplicationWindow {
 
             PlcCornerHud {
                 id: plcCornerHud
-                anchors.top: parent.top
-                anchors.left: parent.left
-                anchors.topMargin: 32
-                anchors.leftMargin: 32
                 z: 10
 
                 visible: settings.showEnvironmentalOverlay
+                corner: overlayLayout.resolvedHudCorner
+                bottomOffset: tickerOverlay.shouldShow ? 46 : 0
+                customMidY: overlayLayout.hudMidSlot.y
+                customMidH: overlayLayout.hudMidSlot.h
                 isYard: window.activeCameraIsYard
                 showHeader: settings.showHudHeader
                 showClock: settings.showTimeOverlay

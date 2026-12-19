@@ -239,6 +239,7 @@ void Web::refreshStateCache() {
     }
     root.insert("cameraFps", camFpsVar.toDouble());
     root.insert("showEnvironmentalOverlay", m_appSettings ? m_appSettings->property("showEnvironmentalOverlay").toBool() : true);
+    root.insert("hudCorner", m_appSettings ? OverlayStore::sanitizeHudCorner(m_appSettings->property("hudCorner").toString()) : QStringLiteral("top-left"));
     root.insert("avoidTortoiseOverlays", m_appSettings ? m_appSettings->property("avoidTortoiseOverlays").toBool() : false);
     root.insert("breakingNews", m_overlays.breakingNewsJson());
     root.insert("channelOverlays", m_overlays.channelOverlaysJson());
@@ -267,6 +268,7 @@ void Web::refreshStateCache() {
     hud.insert("isYard", m_window ? m_window->property("activeCameraIsYard").toBool() : false);
     if (m_appSettings) {
         hud.insert("showEnvironmentalOverlay", m_appSettings->property("showEnvironmentalOverlay").toBool());
+        hud.insert("hudCorner", OverlayStore::sanitizeHudCorner(m_appSettings->property("hudCorner").toString()));
         hud.insert("showHudHeader", m_appSettings->property("showHudHeader").toBool());
         hud.insert("showTimeOverlay", m_appSettings->property("showTimeOverlay").toBool());
         hud.insert("showYardTitleWeather", m_appSettings->property("showYardTitleWeather").toBool());
@@ -670,6 +672,7 @@ QJsonObject Web::buildSettingsJson() const {
     if (m_appSettings) {
         overlays.insert("showTimeOverlay", m_appSettings->property("showTimeOverlay").toBool());
         overlays.insert("showEnvironmentalOverlay", m_appSettings->property("showEnvironmentalOverlay").toBool());
+        overlays.insert("hudCorner", OverlayStore::sanitizeHudCorner(m_appSettings->property("hudCorner").toString()));
         overlays.insert("showHudHeader", m_appSettings->property("showHudHeader").toBool());
         overlays.insert("showYardTitleWeather", m_appSettings->property("showYardTitleWeather").toBool());
         overlays.insert("showYardForecast", m_appSettings->property("showYardForecast").toBool());
@@ -1028,7 +1031,10 @@ void Web::serve() {
                     : cur.value("corner").toString().trimmed();
                 if (wantEnabled && !wantSource.isEmpty() && !wantCorner.isEmpty()) {
                     const bool hudOn = !m_appSettings || m_appSettings->property("showEnvironmentalOverlay").toBool();
-                    conflictErr = m_overlays.checkPipConflict(wantCorner, camKey, hudOn);
+                    const QString hudCorner = m_appSettings
+                        ? OverlayStore::sanitizeHudCorner(m_appSettings->property("hudCorner").toString())
+                        : QStringLiteral("top-left");
+                    conflictErr = m_overlays.checkPipConflict(wantCorner, camKey, hudOn, hudCorner);
                     if (!conflictErr.isEmpty()) {
                         return;
                     }
@@ -1069,6 +1075,7 @@ void Web::serve() {
         }
         const QJsonObject obj = doc.object();
         QJsonObject out;
+        QString conflictErr;
         if (!runOnUiThread([&]() {
             bool appSettingsDirty = false;
             QSettings appQs;
@@ -1079,8 +1086,26 @@ void Web::serve() {
             };
             if (m_appSettings && obj.contains("overlays") && obj.value("overlays").isObject()) {
                 const QJsonObject ov = obj.value("overlays").toObject();
+                const bool curHudOn = m_appSettings->property("showEnvironmentalOverlay").toBool();
+                const QString curHudCorner = OverlayStore::sanitizeHudCorner(m_appSettings->property("hudCorner").toString());
+                const bool wantHudOn = ov.contains("showEnvironmentalOverlay") ? ov.value("showEnvironmentalOverlay").toBool() : curHudOn;
+                const QString wantHudCorner = ov.contains("hudCorner") ? OverlayStore::sanitizeHudCorner(ov.value("hudCorner").toString()) : curHudCorner;
+                if (wantHudOn && (ov.contains("showEnvironmentalOverlay") || ov.contains("hudCorner"))) {
+                    QString checkCam = obj.value("cameraKey").toString().trimmed();
+                    if (checkCam.isEmpty() && m_window) {
+                        checkCam = m_window->property("activeCameraKey").toString().trimmed();
+                    }
+                    bool pipOn = false;
+                    QString pipCorner;
+                    currentPipOccupancy(checkCam, pipOn, pipCorner);
+                    conflictErr = m_overlays.checkHudConflict(wantHudCorner, checkCam, pipOn, pipCorner);
+                    if (!conflictErr.isEmpty()) {
+                        return;
+                    }
+                }
                 if (ov.contains("showTimeOverlay")) setAppProp("showTimeOverlay", ov.value("showTimeOverlay").toBool());
                 if (ov.contains("showEnvironmentalOverlay")) setAppProp("showEnvironmentalOverlay", ov.value("showEnvironmentalOverlay").toBool());
+                if (ov.contains("hudCorner")) setAppProp("hudCorner", wantHudCorner);
                 if (ov.contains("showHudHeader")) setAppProp("showHudHeader", ov.value("showHudHeader").toBool());
                 if (ov.contains("showYardTitleWeather")) setAppProp("showYardTitleWeather", ov.value("showYardTitleWeather").toBool());
                 if (ov.contains("showYardForecast")) setAppProp("showYardForecast", ov.value("showYardForecast").toBool());
@@ -1154,6 +1179,10 @@ void Web::serve() {
             sendJson(res, QJsonObject{{"error", "UI thread timeout"}}, 503);
             return;
         }
+        if (!conflictErr.isEmpty()) {
+            sendJson(res, QJsonObject{{"error", conflictErr}}, 409);
+            return;
+        }
         sendJson(res, out);
     });
 
@@ -1187,12 +1216,15 @@ void Web::serve() {
                 ? activeCam
                 : obj.value("cameraKey").toString().trimmed();
             const bool hudOn = !m_appSettings || m_appSettings->property("showEnvironmentalOverlay").toBool();
+            const QString hudCorner = m_appSettings
+                ? OverlayStore::sanitizeHudCorner(m_appSettings->property("hudCorner").toString())
+                : QStringLiteral("top-left");
             bool pipOn = false;
             QString pipCorner;
             currentPipOccupancy(checkCam, pipOn, pipCorner);
 
             bool dirty = false;
-            if (!m_overlays.updateBreakingNews(obj, activeCam, hudOn, pipOn, pipCorner, dirty, err, status)) {
+            if (!m_overlays.updateBreakingNews(obj, activeCam, hudOn, hudCorner, pipOn, pipCorner, dirty, err, status)) {
                 out = m_overlays.breakingNewsJson();
                 return;
             }
@@ -1235,13 +1267,19 @@ void Web::serve() {
         QString err;
         int status = 200;
         if (!runOnUiThread([&]() {
-            const QString activeCam = m_window ? m_window->property("activeCameraKey").toString().trimmed() : QString();
+            QString checkCam = patch.value("cameraKey").toString().trimmed();
+            if (checkCam.isEmpty() && m_window) {
+                checkCam = m_window->property("activeCameraKey").toString().trimmed();
+            }
             const bool hudOn = !m_appSettings || m_appSettings->property("showEnvironmentalOverlay").toBool();
+            const QString hudCorner = m_appSettings
+                ? OverlayStore::sanitizeHudCorner(m_appSettings->property("hudCorner").toString())
+                : QStringLiteral("top-left");
             bool pipOn = false;
             QString pipCorner;
-            currentPipOccupancy(activeCam, pipOn, pipCorner);
+            currentPipOccupancy(checkCam, pipOn, pipCorner);
 
-            if (!m_overlays.updateChannelOverlays(patch, activeCam, hudOn, pipOn, pipCorner, err, status)) {
+            if (!m_overlays.updateChannelOverlays(patch, checkCam, hudOn, hudCorner, pipOn, pipCorner, err, status)) {
                 return;
             }
             applyChannelOverlaysToQml();

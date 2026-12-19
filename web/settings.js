@@ -9,11 +9,13 @@ import { openPipModal } from "./inspector.js";
 export function renderSettingsTab() {
   const subs = [
     { id: 'cameras', label: 'Cameras & go2rtc', icon: ICONS.camera },
-    { id: 'overlays', label: 'Overlays & Display', icon: ICONS.clock },
     { id: 'alerts', label: 'Alerts & Thresholds', icon: ICONS.bell },
     { id: 'homeassistant', label: 'Home Assistant', icon: ICONS.home },
     { id: 'diagnostics', label: 'Diagnostics', icon: ICONS.activity },
   ];
+  if (!subs.some(s => s.id === state.settingsSub)) {
+    state.settingsSub = 'cameras';
+  }
   dom.content.innerHTML = `
     <div class="page-wrap settings-content">
       <div class="subnav">
@@ -31,7 +33,6 @@ export function renderSettingsTab() {
 
   const body = document.getElementById('settingsBody');
   if (state.settingsSub === 'cameras') renderSettingsCameras(body);
-  else if (state.settingsSub === 'overlays') renderSettingsOverlays(body);
   else if (state.settingsSub === 'alerts') renderSettingsAlerts(body);
   else if (state.settingsSub === 'homeassistant') renderSettingsHA(body);
   else renderSettingsDiagnostics(body);
@@ -279,159 +280,6 @@ export function renderSettingsCameras(container) {
   });
 }
 
-function renderSettingsOverlays(container) {
-  const s = state.settings;
-  if (!s) { container.innerHTML = '<div class="loading-msg">Loading settings…</div>'; return; }
-  const ov = s.overlays || {};
-  const disp = s.display || {};
-  const bars = wifiBars(disp.wifiRSSI);
-  const barCls = bars >= 3 ? '' : (bars === 2 ? 'warn' : 'err');
-
-  container.innerHTML = `
-    <div class="section-label">Live Stream HUD Overlays</div>
-    <div class="tile-grid-3">
-      <button type="button" class="toggle-tile${ov.showTimeOverlay ? ' on' : ''}" data-ov="showTimeOverlay">
-        <div class="tile-icon">${ICONS.clock}</div>
-        <div class="tile-body">
-          <div class="tile-title">Clock</div>
-          <div class="tile-sub">Time in HUD header</div>
-        </div>
-        <span class="pill-badge${ov.showTimeOverlay ? ' on' : ''}">${ov.showTimeOverlay ? 'ON' : 'OFF'}</span>
-      </button>
-
-      <button type="button" class="toggle-tile${ov.showEnvironmentalOverlay ? ' on' : ''}" data-ov="showEnvironmentalOverlay">
-        <div class="tile-icon">${ICONS.thermometer}</div>
-        <div class="tile-body">
-          <div class="tile-title">Habitat HUD</div>
-          <div class="tile-sub">PLC corner thermostat card</div>
-        </div>
-        <span class="pill-badge${ov.showEnvironmentalOverlay ? ' on' : ''}">${ov.showEnvironmentalOverlay ? 'ON' : 'OFF'}</span>
-      </button>
-
-      <button type="button" class="toggle-tile${ov.showHudHeader !== false ? ' on' : ''}" data-ov="showHudHeader">
-        <div class="tile-icon">${ICONS.news}</div>
-        <div class="tile-body">
-          <div class="tile-title">HUD Title Row</div>
-          <div class="tile-sub">Location, mode &amp; clock header</div>
-        </div>
-        <span class="pill-badge${ov.showHudHeader !== false ? ' on' : ''}">${ov.showHudHeader !== false ? 'ON' : 'OFF'}</span>
-      </button>
-
-      <button type="button" class="toggle-tile${ov.showYardTitleWeather ? ' on' : ''}" data-ov="showYardTitleWeather">
-        <div class="tile-icon">${ICONS.thermometer}</div>
-        <div class="tile-body">
-          <div class="tile-title">Yard Title Weather</div>
-          <div class="tile-sub">Condition text in Yard HUD title bar</div>
-        </div>
-        <span class="pill-badge${ov.showYardTitleWeather ? ' on' : ''}">${ov.showYardTitleWeather ? 'ON' : 'OFF'}</span>
-      </button>
-
-      <button type="button" class="toggle-tile${ov.showYardForecast !== false ? ' on' : ''}" data-ov="showYardForecast">
-        <div class="tile-icon">${ICONS.activity}</div>
-        <div class="tile-body">
-          <div class="tile-title">Yard Weather Icons</div>
-          <div class="tile-sub">NOW, +3H &amp; +6H forecast tiles in Yard HUD</div>
-        </div>
-        <span class="pill-badge${ov.showYardForecast !== false ? ' on' : ''}">${ov.showYardForecast !== false ? 'ON' : 'OFF'}</span>
-      </button>
-
-      <button type="button" class="toggle-tile${ov.showTortoiseTag ? ' on' : ''}" data-ov="showTortoiseTag">
-        <div class="tile-icon">${ICONS.crosshair}</div>
-        <div class="tile-body">
-          <div class="tile-title">Tortoise Temp Tag</div>
-          <div class="tile-sub">Shell temp callout on house camera</div>
-        </div>
-        <span class="pill-badge${ov.showTortoiseTag ? ' on' : ''}">${ov.showTortoiseTag ? 'ON' : 'OFF'}</span>
-      </button>
-
-      <button type="button" class="toggle-tile${ov.showTortoiseBox ? ' on' : ''}" data-ov="showTortoiseBox">
-        <div class="tile-icon">${ICONS.mask}</div>
-        <div class="tile-body">
-          <div class="tile-title">Tortoise Bounding Box</div>
-          <div class="tile-sub">Corner brackets around house bbox</div>
-        </div>
-        <span class="pill-badge${ov.showTortoiseBox ? ' on' : ''}">${ov.showTortoiseBox ? 'ON' : 'OFF'}</span>
-      </button>
-
-      <button type="button" class="toggle-tile${ov.avoidTortoiseOverlays ? ' on' : ''}" data-ov="avoidTortoiseOverlays">
-        <div class="tile-icon">${ICONS.pip}</div>
-        <div class="tile-body">
-          <div class="tile-title">Auto-Move Overlays</div>
-          <div class="tile-sub">Move PiP, banners &amp; widgets to an empty corner away from Pickle</div>
-        </div>
-        <span class="pill-badge${ov.avoidTortoiseOverlays ? ' on' : ''}">${ov.avoidTortoiseOverlays ? 'ON' : 'OFF'}</span>
-      </button>
-
-      <button type="button" class="toggle-tile${ov.showStatsOverlay ? ' on' : ''}" data-ov="showStatsOverlay">
-        <div class="tile-icon">${ICONS.activity}</div>
-        <div class="tile-body">
-          <div class="tile-title">Stats</div>
-          <div class="tile-sub">Camera FPS HUD</div>
-        </div>
-        <span class="pill-badge${ov.showStatsOverlay ? ' on' : ''}">${ov.showStatsOverlay ? 'ON' : 'OFF'}</span>
-      </button>
-    </div>
-
-    ${!disp.headless ? `
-      <div class="section-label">Display Hardware (reTerminal)</div>
-      <div class="slider-card" style="margin-bottom:12px;">
-        <div class="slider-head">
-          <span class="slider-title">Backlight</span>
-          <span class="slider-val" id="valBacklight">${disp.backlightLevel || 20}</span>
-        </div>
-        <input type="range" id="rngBacklight" min="1" max="255" step="1" value="${disp.backlightLevel || 20}">
-      </div>
-      <div class="tile-grid-2">
-        <div class="status-tile">
-          <div class="tile-icon" style="color:var(--warn);">${ICONS.sun}</div>
-          <div class="tile-body">
-            <div class="tile-title">Ambient Light</div>
-            <div class="tile-sub">${luxLabel(disp.lux || 0)}</div>
-          </div>
-          <span class="status-val warn">${disp.lux || 0} lux</span>
-        </div>
-        <div class="status-tile">
-          <div class="tile-icon">${ICONS.wifi}</div>
-          <div class="tile-body">
-            <div class="tile-title">WiFi Signal</div>
-            <div class="tile-sub">${disp.wifiRSSI || 0} dBm · ${wifiLabel(bars)}</div>
-          </div>
-          <div class="wifi-bars ${barCls}">
-            ${[1, 2, 3, 4].map(n => `<span class="${n <= bars ? 'lit' : ''}"></span>`).join('')}
-          </div>
-        </div>
-      </div>
-    ` : '<div style="font-size:13px;color:var(--muted);margin-top:8px;">Running in headless compositor mode — overlays apply directly to the live stream.</div>'}
-  `;
-
-  container.querySelectorAll('[data-ov]').forEach(btn => {
-    btn.onclick = async () => {
-      const key = btn.dataset.ov;
-      const next = !ov[key];
-      try {
-        state.settings = await apiJson('/api/settings', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ overlays: { [key]: next } }),
-        });
-        renderSettingsOverlays(container);
-      } catch (e) { showToast(e.message || 'Update failed', false); }
-    };
-  });
-
-  const rng = document.getElementById('rngBacklight');
-  if (rng) {
-    rng.oninput = () => { document.getElementById('valBacklight').textContent = rng.value; };
-    rng.onchange = async () => {
-      await apiJson('/api/settings', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ display: { backlightLevel: parseInt(rng.value, 10) } }),
-      }).catch(() => {});
-    };
-  }
-}
-
 function renderSettingsAlerts(container) {
   const s = state.settings;
   if (!s) { container.innerHTML = '<div class="loading-msg">Loading alerts…</div>'; return; }
@@ -635,6 +483,7 @@ export function renderSettingsDiagnostics(container) {
   const rtmp = state.rtmp || {};
   const cfg = state.camsCfg || {};
   const s = state.settings || {};
+  const ov = s.overlays || {};
   const disp = s.display || {};
   const ha = s.homeassistant || {};
   const tel = s.telemetry || {};
@@ -647,7 +496,9 @@ export function renderSettingsDiagnostics(container) {
   const outFps = rtmp.output_framerate || 0;
   const outBr = rtmp.bitrate_kbps ? `${(rtmp.bitrate_kbps / 1000).toFixed(1)} Mbps` : '';
   const outFmt = (outW && outH) ? `${outW}×${outH} @ ${outFps} fps${outBr ? ' · ' + outBr : ''}` : 'Loading…';
-  const frameAge = state.lastScreenAt ? `${fmtDuration((Date.now() - state.lastScreenAt) / 1000)} ago` : 'Waiting…';
+  const frameAge = state.lastScreenAt ? `${fmtDuration((Date.now() - state.lastScreenAt) / 1000)} ago` : 'On demand';
+  const bars = wifiBars(disp.wifiRSSI);
+  const barCls = bars >= 3 ? '' : (bars === 2 ? 'warn' : 'err');
 
   container.innerHTML = `
     <div class="card">
@@ -703,6 +554,49 @@ export function renderSettingsDiagnostics(container) {
           <span class="diag-val">${esc(frameAge)}</span>
         </div>
       </div>
+    </div>
+
+    <div class="card">
+      <h2>Debug &amp; Display Hardware</h2>
+      <div class="tile-grid-2" style="margin-bottom:${!disp.headless ? '12px' : '0'};">
+        <button type="button" class="toggle-tile${ov.showStatsOverlay ? ' on' : ''}" id="btnDiagStatsOv">
+          <div class="tile-icon">${ICONS.activity}</div>
+          <div class="tile-body">
+            <div class="tile-title">Camera FPS Stats Overlay</div>
+            <div class="tile-sub">Show on-stream FPS debug readout</div>
+          </div>
+          <span class="pill-badge${ov.showStatsOverlay ? ' on' : ''}">${ov.showStatsOverlay ? 'ON' : 'OFF'}</span>
+        </button>
+      </div>
+      ${!disp.headless ? `
+        <div class="slider-card" style="margin-bottom:12px;">
+          <div class="slider-head">
+            <span class="slider-title">reTerminal Backlight</span>
+            <span class="slider-val" id="valBacklight">${disp.backlightLevel || 20}</span>
+          </div>
+          <input type="range" id="rngBacklight" min="1" max="255" step="1" value="${disp.backlightLevel || 20}">
+        </div>
+        <div class="tile-grid-2" style="margin-bottom:0;">
+          <div class="status-tile">
+            <div class="tile-icon" style="color:var(--warn);">${ICONS.sun}</div>
+            <div class="tile-body">
+              <div class="tile-title">Ambient Light</div>
+              <div class="tile-sub">${luxLabel(disp.lux || 0)}</div>
+            </div>
+            <span class="status-val warn">${disp.lux || 0} lux</span>
+          </div>
+          <div class="status-tile">
+            <div class="tile-icon">${ICONS.wifi}</div>
+            <div class="tile-body">
+              <div class="tile-title">WiFi Signal</div>
+              <div class="tile-sub">${disp.wifiRSSI || 0} dBm · ${wifiLabel(bars)}</div>
+            </div>
+            <div class="wifi-bars ${barCls}">
+              ${[1, 2, 3, 4].map(n => `<span class="${n <= bars ? 'lit' : ''}"></span>`).join('')}
+            </div>
+          </div>
+        </div>
+      ` : ''}
     </div>
 
     <div class="card">
@@ -791,6 +685,32 @@ export function renderSettingsDiagnostics(container) {
       btnImport.disabled = false;
     }
   };
+
+  const btnStatsOv = document.getElementById('btnDiagStatsOv');
+  if (btnStatsOv) {
+    btnStatsOv.onclick = async () => {
+      try {
+        state.settings = await apiJson('/api/settings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ overlays: { showStatsOverlay: !ov.showStatsOverlay } }),
+        });
+        renderSettingsDiagnostics(container);
+      } catch (e) { showToast(e.message || 'Update failed', false); }
+    };
+  }
+
+  const rngBl = document.getElementById('rngBacklight');
+  if (rngBl) {
+    rngBl.oninput = () => { document.getElementById('valBacklight').textContent = rngBl.value; };
+    rngBl.onchange = async () => {
+      await apiJson('/api/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ display: { backlightLevel: parseInt(rngBl.value, 10) } }),
+      }).catch(() => {});
+    };
+  }
 
   const btn = document.getElementById('btnDiagRefresh');
   if (btn) btn.onclick = async () => {

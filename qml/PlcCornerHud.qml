@@ -10,6 +10,10 @@ Item {
     }
 
     property bool isYard: false
+    property string corner: "top-left" // top-left | top-right | mid-left | mid-right | bottom-left | bottom-right
+    property int bottomOffset: 0
+    property real customMidY: -1
+    property real customMidH: -1
     property bool showHeader: true
     property bool showClock: true
     property bool showYardTitleWeather: false
@@ -51,9 +55,30 @@ Item {
 
     property string clockText: ""
 
+    readonly property bool isMid: corner === "mid-left" || corner === "mid-right"
+    readonly property int edgeMargin: 32
+    readonly property real parentW: parent ? parent.width : 1920
+    readonly property real parentH: parent ? parent.height : 1080
+    readonly property real naturalHeight: card.implicitHeight
+
     width: 545
     implicitHeight: card.implicitHeight
-    height: card.implicitHeight
+    height: (isMid && customMidH > 0) ? Math.round(customMidH) : Math.round(card.implicitHeight)
+
+    x: (corner === "top-left" || corner === "mid-left" || corner === "bottom-left")
+        ? edgeMargin
+        : Math.round(parentW - width - edgeMargin)
+    y: {
+        if (corner === "top-left" || corner === "top-right") return edgeMargin
+        if (isMid) {
+            return customMidY >= 0 ? Math.round(customMidY) : Math.round((parentH - bottomOffset - height) * 0.5)
+        }
+        return Math.round(parentH - height - edgeMargin - bottomOffset)
+    }
+
+    Behavior on x { NumberAnimation { duration: 300; easing.type: Easing.OutCubic } }
+    Behavior on y { NumberAnimation { duration: 300; easing.type: Easing.OutCubic } }
+    Behavior on height { NumberAnimation { duration: 300; easing.type: Easing.OutCubic } }
 
     function fmtTemp(val, hasVal, suffix) {
         if (!hasVal) return "--.-" + (suffix || "°")
@@ -156,7 +181,7 @@ Item {
         id: card
         width: parent.width
         implicitHeight: cardCol.implicitHeight + 44
-        height: implicitHeight
+        height: Math.max(implicitHeight, hud.height)
         radius: 25
         color: "#C20B0F17"
         border.color: "#22FFFFFF"

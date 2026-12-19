@@ -13,6 +13,7 @@ class OverlayLayout : public QObject
 {
     Q_OBJECT
 
+    Q_PROPERTY(QString resolvedHudCorner READ resolvedHudCorner NOTIFY layoutChanged)
     Q_PROPERTY(QString resolvedPipCorner READ resolvedPipCorner NOTIFY layoutChanged)
     Q_PROPERTY(QString resolvedNewsPlacement READ resolvedNewsPlacement NOTIFY layoutChanged)
     Q_PROPERTY(QString resolvedActivityCorner READ resolvedActivityCorner NOTIFY layoutChanged)
@@ -20,6 +21,7 @@ class OverlayLayout : public QObject
     Q_PROPERTY(QString resolvedCountdownPosition READ resolvedCountdownPosition NOTIFY layoutChanged)
     Q_PROPERTY(QString resolvedWatermarkCorner READ resolvedWatermarkCorner NOTIFY layoutChanged)
 
+    Q_PROPERTY(QVariantMap hudMidSlot READ hudMidSlot NOTIFY layoutChanged)
     Q_PROPERTY(QVariantMap pipMidSlot READ pipMidSlot NOTIFY layoutChanged)
     Q_PROPERTY(QVariantMap newsMidSlot READ newsMidSlot NOTIFY layoutChanged)
     Q_PROPERTY(QVariantMap activityMidSlot READ activityMidSlot NOTIFY layoutChanged)
@@ -84,6 +86,7 @@ public:
         bool avoidTortoise = false;
         bool tickerActive = false;
         bool hudVisible = true;
+        QString hudCorner = QStringLiteral("top-left");
         double hudWidth = 545.0;
         double hudHeight = 240.0;
         bool warningVisible = false;
@@ -121,6 +124,7 @@ public:
                                                const QString &itemKey,
                                                double overrideHeight = -1.0) const;
 
+    QString resolvedHudCorner() const { return m_resolvedHudCorner; }
     QString resolvedPipCorner() const { return m_resolved[ItemPip]; }
     QString resolvedNewsPlacement() const { return m_resolved[ItemNews]; }
     QString resolvedActivityCorner() const { return m_resolved[ItemActivity]; }
@@ -128,6 +132,7 @@ public:
     QString resolvedCountdownPosition() const { return m_resolved[ItemCountdown]; }
     QString resolvedWatermarkCorner() const { return m_resolved[ItemWatermark]; }
 
+    QVariantMap hudMidSlot() const { return m_hudMidSlot.toVariantMap(); }
     QVariantMap pipMidSlot() const { return m_midSlots[ItemPip].toVariantMap(); }
     QVariantMap newsMidSlot() const { return m_midSlots[ItemNews].toVariantMap(); }
     QVariantMap activityMidSlot() const { return m_midSlots[ItemActivity].toVariantMap(); }
@@ -135,6 +140,7 @@ public:
     QVariantMap countdownMidSlot() const { return m_midSlots[ItemCountdown].toVariantMap(); }
     QVariantMap watermarkMidSlot() const { return m_midSlots[ItemWatermark].toVariantMap(); }
 
+    MidSlot hudMidSlotStruct() const { return m_hudMidSlot; }
     MidSlot midSlotFor(ItemId id) const { return m_midSlots[id]; }
     QString resolvedZoneFor(ItemId id) const { return m_resolved[id]; }
 
@@ -153,6 +159,7 @@ private:
                                        int itemId,
                                        double overrideHeight,
                                        const std::array<QString, ItemCount> &zones) const;
+    Rect hudRect(const std::array<QString, ItemCount> &zones) const;
     Rect rectForItem(ItemId id,
                      const QString &zone,
                      bool hasTopRightPip,
@@ -189,6 +196,8 @@ private:
     std::array<QString, ItemCount> m_prevPreferred;
     std::array<bool, ItemCount> m_prevActive{};
 
+    QString m_resolvedHudCorner = QStringLiteral("top-left");
+    MidSlot m_hudMidSlot;
     std::array<QString, ItemCount> m_resolved;
     std::array<int64_t, ItemCount> m_returnClearSinceMs{};
     std::array<MidSlot, ItemCount> m_midSlots;

@@ -122,6 +122,7 @@ OverlayLayout::Rect OverlayLayout::paddedObstacle(const Rect &r, double pad) {
 }
 
 int OverlayLayout::itemIdFromKey(const QString &key) {
+    if (key == QStringLiteral("hud")) return -2;
     if (key == QStringLiteral("pip")) return ItemPip;
     if (key == QStringLiteral("news")) return ItemNews;
     if (key == QStringLiteral("activity")) return ItemActivity;
@@ -195,9 +196,19 @@ OverlayLayout::MidSlot OverlayLayout::computeMidSideSlotInternal(
         }
     };
 
-    // Fixed top-left HUD & top-right warning pill
-    if (isLeft && m_snap.hudVisible && m_snap.hudHeight > 0.0) {
-        considerTop(m_snap.hudHeight);
+    // Movable Habitat HUD & fixed top-right warning pill
+    const QString hudZone = m_snap.hudCorner.isEmpty() ? QStringLiteral("top-left") : m_snap.hudCorner;
+    if (m_snap.hudVisible && m_snap.hudHeight > 0.0) {
+        const double hudEffH = (itemId == -2 && overrideHeight > 0.0) ? overrideHeight : m_snap.hudHeight;
+        if (itemId == -2) {
+            midList.push_back(MidEntry{-2, hudEffH});
+        } else if (hudZone == topZone) {
+            considerTop(hudEffH);
+        } else if (hudZone == botZone) {
+            considerBottom(hudEffH);
+        } else if (hudZone == midZone) {
+            midList.push_back(MidEntry{-2, hudEffH});
+        }
     }
     if (!isLeft && m_snap.warningVisible && m_snap.warningHeight > 0.0) {
         considerTop(m_snap.warningHeight);
@@ -304,6 +315,29 @@ OverlayLayout::MidSlot OverlayLayout::computeMidSideSlotInternal(
         -1,
         static_cast<int>(std::lround(rawAvailSpan))
     };
+}
+
+OverlayLayout::Rect OverlayLayout::hudRect(const std::array<QString, ItemCount> &zones) const {
+    if (!m_snap.hudVisible) {
+        return Rect{};
+    }
+    const QString zone = m_snap.hudCorner.isEmpty() ? QStringLiteral("top-left") : m_snap.hudCorner;
+    const double w = std::max(kStdSideW, m_snap.hudWidth);
+    const double h = std::max(140.0, m_snap.hudHeight);
+    const double botOff = m_snap.tickerActive ? kTickerOffset : 0.0;
+    const double rx = (zone == QStringLiteral("top-left") || zone == QStringLiteral("mid-left") || zone == QStringLiteral("bottom-left"))
+        ? kEdge
+        : (kCanvasW - w - kEdge);
+    double ry = kEdge;
+    double rh = h;
+    if (isMidZone(zone)) {
+        const MidSlot slot = computeMidSideSlotInternal(zone == QStringLiteral("mid-left"), -2, h, zones);
+        ry = slot.y;
+        if (slot.h > 0) rh = slot.h;
+    } else if (isBottomRowZone(zone)) {
+        ry = kCanvasH - h - kEdge - botOff;
+    }
+    return Rect{rx, ry, w, rh, true};
 }
 
 OverlayLayout::Rect OverlayLayout::rectForItem(
@@ -575,9 +609,14 @@ void OverlayLayout::resolveInternal(bool forceImmediate, int64_t nowMs) {
             || (m_snap.items[i].active != m_prevActive[i]);
     }
 
+    const QString oldHudCorner = m_resolvedHudCorner;
+    const MidSlot oldHudMidSlot = m_hudMidSlot;
     const std::array<QString, ItemCount> oldResolved = m_resolved;
     const std::array<MidSlot, ItemCount> oldMidSlots = m_midSlots;
     const bool oldNeedsDwell = m_needsDwellTick;
+
+    const QString hudZone = m_snap.hudCorner.isEmpty() ? QStringLiteral("top-left") : m_snap.hudCorner;
+    m_resolvedHudCorner = hudZone;
 
     // Working zone table updated progressively as each item resolves
     std::array<QString, ItemCount> workingZones = m_resolved;
@@ -591,9 +630,7 @@ void OverlayLayout::resolveInternal(bool forceImmediate, int64_t nowMs) {
     const Rect tRect = hasBox ? tortoiseRectPadded(24.0) : Rect{};
     const Rect tHyst = hasBox ? tortoiseRectPadded(64.0) : Rect{};
 
-    const Rect hudObs = m_snap.hudVisible
-        ? Rect{16.0, 16.0, std::max(kStdSideW, m_snap.hudWidth) + 32.0, std::max(240.0, m_snap.hudHeight) + 32.0, true}
-        : Rect{};
+    const Rect hudObs = m_snap.hudVisible ? paddedObstacle(hudRect(workingZones)) : Rect{};
 
     // Initial obstacle hints from current/preferred positions
     std::array<Rect, ItemCount> obs{};
@@ -652,6 +689,11 @@ void OverlayLayout::resolveInternal(bool forceImmediate, int64_t nowMs) {
     }
 
     // Recompute mid-side slots using the final resolved zones
+    if (m_snap.hudVisible && isMidZone(m_resolvedHudCorner)) {
+        m_hudMidSlot = computeMidSideSlotInternal(m_resolvedHudCorner == QStringLiteral("mid-left"), -2, -1.0, m_resolved);
+    } else {
+        m_hudMidSlot = MidSlot{-1, -1, 0};
+    }
     for (int i = 0; i < ItemCount; ++i) {
         const QString &z = m_resolved[i];
         if (isMidZone(z)) {
@@ -678,7 +720,8 @@ void OverlayLayout::resolveInternal(bool forceImmediate, int64_t nowMs) {
         m_prevActive[i] = m_snap.items[i].active;
     }
 
-    if (m_resolved != oldResolved || m_midSlots != oldMidSlots || m_needsDwellTick != oldNeedsDwell) {
+    if (m_resolvedHudCorner != oldHudCorner || m_hudMidSlot != oldHudMidSlot ||
+        m_resolved != oldResolved || m_midSlots != oldMidSlots || m_needsDwellTick != oldNeedsDwell) {
         ++m_revision;
         Q_EMIT layoutChanged();
     }
@@ -695,6 +738,8 @@ void OverlayLayout::updateFromQml(const QVariantMap &m, bool immediate) {
     snap.avoidTortoise = m.value(QStringLiteral("avoidTortoise")).toBool();
     snap.tickerActive = m.value(QStringLiteral("tickerActive")).toBool();
     snap.hudVisible = m.value(QStringLiteral("hudVisible"), true).toBool();
+    const QString hc = m.value(QStringLiteral("hudCorner"), QStringLiteral("top-left")).toString().trimmed().toLower();
+    snap.hudCorner = hc.isEmpty() ? QStringLiteral("top-left") : hc;
     snap.hudWidth = m.value(QStringLiteral("hudWidth"), kStdSideW).toDouble();
     snap.hudHeight = m.value(QStringLiteral("hudHeight"), 240.0).toDouble();
     snap.warningVisible = m.value(QStringLiteral("warningVisible"), false).toBool();

@@ -1,21 +1,39 @@
 import {
-  ICONS, state, dom, esc, apiJson, showToast, fetchScreenFrame, appActions,
+  BASE, ICONS, state, dom, esc, apiJson, showToast, fetchScreenFrame, appActions,
 } from "./core.js";
 
-// ── Privacy Mask Modal (Terrapin MaskEditorOverlay design language) ────────
-export async function openMaskModal(cameraKey, title, camIndex) {
-  if (typeof camIndex === 'number' && !isNaN(camIndex) && camIndex >= 0) {
-    await appActions.selectCamera(camIndex);
+function resolveStreamNameForCamera(cameraKey) {
+  const cams = state.live?.cameras || [];
+  const c = cams.find(x => x.name === cameraKey || x.streamName === cameraKey);
+  if (c && c.streamName) return c.streamName;
+  const groups = state.camsCfg?.cameraGroups || [];
+  const g = groups.find(x => x.groupKey === cameraKey);
+  if (g) {
+    const sel = (g.variants || []).find(v => v.selected) || (g.variants || [])[0];
+    if (sel && sel.name) return sel.name;
   }
+  const all = state.live?.allStreams || [];
+  const s = all.find(x => x.name === cameraKey);
+  if (s && s.name) return s.name;
+  return '';
+}
+
+// ── Privacy Mask Modal (edits offline safely — NEVER switches live stream) ─
+export async function openMaskModal(cameraKey, title) {
+  const streamName = resolveStreamNameForCamera(cameraKey);
   try {
     const data = await apiJson(`/api/masks?camera=${encodeURIComponent(cameraKey)}`);
-    await apiJson('/api/masks', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ cameraKey, peek: true }),
-    }).catch(() => {});
+    // Only send compositor peek when editing a local camera that lacks a raw go2rtc stream.
+    if (!streamName) {
+      await apiJson('/api/masks', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ cameraKey, peek: true }),
+      }).catch(() => {});
+    }
     state.maskModal = {
       cameraKey,
+      streamName,
       title: title || cameraKey,
       enabled: !!data.enabled,
       inverted: !!data.inverted,
@@ -23,21 +41,21 @@ export async function openMaskModal(cameraKey, title, camIndex) {
       selectedIdx: (data.zones || []).length > 0 ? 0 : -1,
     };
     renderMaskModal();
-    fetchScreenFrame();
+    if (!streamName) fetchScreenFrame();
   } catch (e) {
     showToast(e.message || 'Failed to load mask', false);
   }
 }
 
 export async function closeMaskModal() {
-  const key = state.maskModal?.cameraKey;
+  const m = state.maskModal;
   state.maskModal = null;
   dom.modalRoot.innerHTML = '';
-  if (key) {
+  if (m && m.cameraKey && !m.streamName) {
     apiJson('/api/masks', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ cameraKey: key, peek: false }),
+      body: JSON.stringify({ cameraKey: m.cameraKey, peek: false }),
     }).catch(() => {});
   }
 }
@@ -103,7 +121,7 @@ function renderMaskModal() {
         </div>
 
         <div class="mask-stage" id="maskStage">
-          <img id="maskPreviewImg" alt="" ${state.lastScreenUrl ? `src="${state.lastScreenUrl}"` : ''}>
+          <img id="maskPreviewImg" alt="" ${m.streamName ? `src="${BASE}/api/raw-frame.jpg?src=${encodeURIComponent(m.streamName)}&t=${Date.now()}"` : (state.lastScreenUrl ? `src="${state.lastScreenUrl}"` : '')}>
           <div id="maskZonesLayer"></div>
         </div>
 
@@ -159,6 +177,14 @@ function renderMaskModal() {
 
   renderMaskZones();
   bindMaskStagePointer();
+  const maskImg = document.getElementById('maskPreviewImg');
+  if (maskImg && m.streamName) {
+    maskImg.onerror = () => {
+      if (state.lastScreenUrl && maskImg.src !== state.lastScreenUrl) {
+        maskImg.src = state.lastScreenUrl;
+      }
+    };
+  }
 }
 
 function renderMaskZones() {
