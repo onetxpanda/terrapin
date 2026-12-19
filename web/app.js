@@ -1696,7 +1696,7 @@
             <div class="chip-strip">
               ${[3, 4, 5].map(n => `<button type="button" class="chip-btn${Number(w.activity.maxItems) === n ? ' active' : ''}" data-w-act-max="${n}">${n} rows</button>`).join('')}
             </div>
-            <div class="insp-hint">Automatically records house/yard visits, UV lamp &amp; habitat mode changes from Home Assistant and resets at midnight.</div>
+            <div class="insp-hint">Automatically tracks Pickle waking up, going for walks, and returning inside from Home Assistant (resets at midnight).</div>
           </div>
         `,
       },

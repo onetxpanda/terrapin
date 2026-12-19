@@ -335,10 +335,16 @@ void HomeAssistant::handleNewStateData(QString entity_id, QVariantMap state, boo
         sensorValue.sensor_type = SensorTypes::SensorType::Power;
         if (stateStr == QStringLiteral("on")) {
             sensorValue.state = true;
-        } else if (stateStr == QStringLiteral("off") ||
-                   stateStr == QStringLiteral("unknown") ||
-                   stateStr == QStringLiteral("unavailable") ||
-                   stateStr.isEmpty()) {
+        } else if (stateStr == QStringLiteral("off")) {
+            sensorValue.state = false;
+        } else if ((stateStr == QStringLiteral("unknown") ||
+                    stateStr == QStringLiteral("unavailable") ||
+                    stateStr.isEmpty()) &&
+                   entity_id.compare(haEntityOrDefault(m_settings, HAShellValidEntityKey,
+                                         "binary_sensor.tortoise_shell_valid"),
+                                     Qt::CaseInsensitive) == 0) {
+            // Fail-safe for thermal shell validity only: hide shell temp if sensor goes unavailable.
+            // Other binary_sensors (in_house, in_yard, awake) ignore unavailable/unknown blips.
             sensorValue.state = false;
         }
     } else if (entity_id.compare(haEntityOrDefault(m_settings, HAHouseBoxEntityKey,
