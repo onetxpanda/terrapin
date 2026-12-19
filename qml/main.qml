@@ -1485,6 +1485,14 @@ ApplicationWindow {
                 fanOn: sensors.fanOn
                 uvOn: sensors.uvOn
                 weather: sensors.weatherCondition
+                forecast3hCondition: sensors.forecast3hCondition
+                forecast3hTemp: sensors.forecast3hTemp
+                hasForecast3hTemp: sensors.hasForecast3hTemp
+                hasForecast3h: sensors.hasForecast3h
+                forecast6hCondition: sensors.forecast6hCondition
+                forecast6hTemp: sensors.forecast6hTemp
+                hasForecast6hTemp: sensors.hasForecast6hTemp
+                hasForecast6h: sensors.hasForecast6h
             }
 
             Rectangle {

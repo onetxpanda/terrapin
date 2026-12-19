@@ -1,9 +1,12 @@
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <iostream>
+#include <limits>
 
 #include <QtEndian>
 #include <QDebug>
+#include <QDateTime>
 #include <QString>
 #include <QJsonObject>
 #include <QJsonArray>
@@ -101,6 +104,11 @@ void HomeAssistant::setup() {
     m_watchdog->setSingleShot(false);
     m_watchdog->start(1000);
     QObject::connect(m_watchdog, &QTimer::timeout, this, &HomeAssistant::watchdog);
+
+    m_forecast_timer = new QTimer(this);
+    m_forecast_timer->setSingleShot(false);
+    m_forecast_timer->start(15 * 60 * 1000); // refresh hourly forecast every 15 minutes
+    QObject::connect(m_forecast_timer, &QTimer::timeout, this, &HomeAssistant::requestWeatherForecast);
 }
 
 void HomeAssistant::onShouldReconnect() {
@@ -254,6 +262,110 @@ void HomeAssistant::reapplyCachedStates() {
     for (auto it = m_stateCache.constBegin(); it != m_stateCache.constEnd(); ++it) {
         handleNewStateData(it.key(), it.value(), true);
     }
+    requestWeatherForecast();
+}
+
+void HomeAssistant::requestWeatherForecast() {
+    if (m_ha_connection_state != HAConnectionState::Connected || !m_websocket) {
+        return;
+    }
+    if (m_hourlyWeatherEntities.isEmpty()) {
+        return;
+    }
+
+    m_settings.sync();
+    const QString configured = m_settings.value(HAWeatherEntityKey, QStringLiteral("weather.home")).toString().trimmed();
+    QString targetEnt;
+    if (!configured.isEmpty() && m_hourlyWeatherEntities.contains(configured)) {
+        targetEnt = configured;
+    } else if (m_hourlyWeatherEntities.contains(QStringLiteral("weather.forecast_home"))) {
+        targetEnt = QStringLiteral("weather.forecast_home");
+    } else {
+        QStringList sorted = m_hourlyWeatherEntities.values();
+        sorted.sort();
+        targetEnt = sorted.first();
+    }
+
+    m_forecast_request_id = m_last_ha_request;
+    m_forecast_entity = targetEnt;
+
+    QVariantMap svcData;
+    svcData.insert(QStringLiteral("type"), QStringLiteral("hourly"));
+    QVariantMap target;
+    target.insert(QStringLiteral("entity_id"), targetEnt);
+
+    QVariantMap req;
+    req.insert(QStringLiteral("id"), m_forecast_request_id);
+    req.insert(QStringLiteral("type"), QStringLiteral("call_service"));
+    req.insert(QStringLiteral("domain"), QStringLiteral("weather"));
+    req.insert(QStringLiteral("service"), QStringLiteral("get_forecasts"));
+    req.insert(QStringLiteral("return_response"), true);
+    req.insert(QStringLiteral("service_data"), svcData);
+    req.insert(QStringLiteral("target"), target);
+    sendCommand(req);
+}
+
+void HomeAssistant::handleWeatherForecastResponse(const QVariantMap &resultObj) {
+    const QVariantMap response = resultObj.value(QStringLiteral("response")).toMap();
+    if (response.isEmpty()) {
+        return;
+    }
+
+    QVariantMap entityObj = response.value(m_forecast_entity).toMap();
+    if (entityObj.isEmpty()) {
+        entityObj = response.constBegin().value().toMap();
+    }
+    const QVariantList forecast = entityObj.value(QStringLiteral("forecast")).toList();
+    if (forecast.isEmpty()) {
+        return;
+    }
+
+    const QDateTime nowUtc = QDateTime::currentDateTimeUtc();
+    auto pickTarget = [&](qint64 targetSec, qint64 minSec, qint64 maxSec,
+                          QString &outCond, double &outTemp, bool &outHasTemp, bool &outHas) {
+        qint64 bestDist = std::numeric_limits<qint64>::max();
+        for (const QVariant &itemVar : forecast) {
+            const QVariantMap item = itemVar.toMap();
+            const QString dtStr = item.value(QStringLiteral("datetime")).toString();
+            const QDateTime dt = QDateTime::fromString(dtStr, Qt::ISODate).toUTC();
+            if (!dt.isValid()) continue;
+            const qint64 diffSec = nowUtc.secsTo(dt);
+            if (diffSec < minSec || diffSec > maxSec) continue;
+            const qint64 dist = std::llabs(diffSec - targetSec);
+            if (dist < bestDist) {
+                const QString cond = item.value(QStringLiteral("condition")).toString().trimmed().toLower();
+                if (cond.isEmpty()) continue;
+                bestDist = dist;
+                outCond = cond;
+                outHas = true;
+                bool ok = false;
+                double t = item.value(QStringLiteral("temperature")).toDouble(&ok);
+                if (ok && std::isfinite(t)) {
+                    outTemp = t;
+                    outHasTemp = true;
+                } else {
+                    outHasTemp = false;
+                }
+            }
+        }
+    };
+
+    QString cond3h, cond6h;
+    double temp3h = 0.0, temp6h = 0.0;
+    bool hasTemp3h = false, has3h = false;
+    bool hasTemp6h = false, has6h = false;
+
+    pickTarget(3 * 3600, 90 * 60, 270 * 60, cond3h, temp3h, hasTemp3h, has3h);
+    pickTarget(6 * 3600, 270 * 60, 450 * 60, cond6h, temp6h, hasTemp6h, has6h);
+
+    if (has3h || has6h) {
+        qInfo(homeassistant).noquote()
+            << "Hourly forecast (" << m_forecast_entity << "):"
+            << "+3h=" << cond3h << (hasTemp3h ? QString::number(temp3h, 'f', 0) + "°" : "")
+            << "+6h=" << cond6h << (hasTemp6h ? QString::number(temp6h, 'f', 0) + "°" : "");
+        Q_EMIT weatherForecastReceived(cond3h, temp3h, hasTemp3h, has3h,
+                                       cond6h, temp6h, hasTemp6h, has6h);
+    }
 }
 
 void HomeAssistant::handleNewStateData(QString entity_id, QVariantMap state, bool deferEntityEmit) {
@@ -316,6 +428,10 @@ void HomeAssistant::handleNewStateData(QString entity_id, QVariantMap state, boo
         }
     } else if (entity_id.startsWith(QStringLiteral("weather."))) {
         sensorValue.sensor_type = SensorTypes::SensorType::Weather;
+        const int supportedFeatures = attributes.value("supported_features").toInt();
+        if ((supportedFeatures & 2) != 0) {
+            m_hourlyWeatherEntities.insert(entity_id);
+        }
         QString cond = formatWeatherCondition(stateStr);
         if (!cond.isEmpty()) {
             sensorValue.weather_condition = cond;
@@ -762,12 +878,15 @@ void HomeAssistant::onWSTextMessageReceived(QString message) {
                             qInfo(homeassistant) << "Loaded" << m_entities.size() << "Home Assistant entities";
                             Q_EMIT entitiesChanged(m_entities);
                         }
+                        requestWeatherForecast();
                         break;
                     }
                     default: {
-                        // these are going to be websocket command responses,
-                        // which don't need to be logged or processed further
-                        // at the moment
+                        if (id == m_forecast_request_id && m_forecast_request_id >= 0) {
+                            if (m.value("success").toBool()) {
+                                handleWeatherForecastResponse(m.value("result").toMap());
+                            }
+                        }
                         break;
                     }
                 }

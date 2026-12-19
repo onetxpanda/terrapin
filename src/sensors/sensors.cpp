@@ -75,6 +75,7 @@ void Sensors::run() {
     m_home_assistant->moveToThread(&m_home_assistant_thread);
     QObject::connect(m_home_assistant, &HomeAssistant::entitiesChanged, this, &Sensors::entitiesChanged);
     QObject::connect(m_home_assistant, &HomeAssistant::sensorDataReceived, this, &Sensors::process);
+    QObject::connect(m_home_assistant, &HomeAssistant::weatherForecastReceived, this, &Sensors::onWeatherForecastReceived);
     QObject::connect(m_home_assistant, &HomeAssistant::cameraSelectRequested, this, &Sensors::cameraSelectRequested);
     QObject::connect(&m_home_assistant_thread, &QThread::started, m_home_assistant, &HomeAssistant::setup);
 
@@ -768,6 +769,19 @@ void Sensors::process(SensorValue sensorValue) {
             break;
         }
     }
+}
+
+void Sensors::onWeatherForecastReceived(QString cond3h, double temp3h, bool hasTemp3h, bool has3h,
+                                        QString cond6h, double temp6h, bool hasTemp6h, bool has6h) {
+    m_forecast_3h_cond = cond3h;
+    m_forecast_3h_temp = temp3h;
+    m_has_forecast_3h_temp = hasTemp3h;
+    m_has_forecast_3h = has3h;
+    m_forecast_6h_cond = cond6h;
+    m_forecast_6h_temp = temp6h;
+    m_has_forecast_6h_temp = hasTemp6h;
+    m_has_forecast_6h = has6h;
+    Q_EMIT hudTelemetryChanged();
 }
 
 void Sensors::watchdog() {

@@ -52,10 +52,13 @@ public Q_SLOTS:
 
 private Q_SLOTS:
     void handleNewStateData(QString entity_id, QVariantMap state, bool deferEntityEmit = false);
+    void requestWeatherForecast();
     void watchdog();
 
 Q_SIGNALS:
     void sensorDataReceived(SensorValue sensorValue);
+    void weatherForecastReceived(QString cond3h, double temp3h, bool hasTemp3h, bool has3h,
+                                 QString cond6h, double temp6h, bool hasTemp6h, bool has6h);
     void entitiesChanged(QStringList entities);
     void cameraSelectRequested(QString cameraTitle);
 
@@ -68,6 +71,7 @@ private:
     Q_DISABLE_COPY(HomeAssistant)
 
     QTimer* m_watchdog = nullptr;
+    QTimer* m_forecast_timer = nullptr;
 
     QUrl getUrl();
     QString getToken();
@@ -76,6 +80,7 @@ private:
     bool mdnsEnabled();
     bool usingSupervisor() const;
     void syncCameraOptionsLocked();
+    void handleWeatherForecastResponse(const QVariantMap &resultObj);
     
     void reconnect();
 
@@ -86,6 +91,9 @@ private:
     //QThread m_websocket_thread;
 
     long long m_last_ha_request = 0;
+    long long m_forecast_request_id = -1;
+    QString m_forecast_entity;
+    QSet<QString> m_hourlyWeatherEntities;
 
     HAConnectionState m_ha_connection_state = HAConnectionState::Disconnected;
 

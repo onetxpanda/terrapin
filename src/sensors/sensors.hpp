@@ -124,6 +124,14 @@ public:
     Q_PROPERTY(bool uvOn MEMBER m_uv_on NOTIFY hudTelemetryChanged)
     Q_PROPERTY(bool fanOn MEMBER m_fan_on NOTIFY hudTelemetryChanged)
     Q_PROPERTY(QString weatherCondition MEMBER m_weather_condition NOTIFY hudTelemetryChanged)
+    Q_PROPERTY(QString forecast3hCondition MEMBER m_forecast_3h_cond NOTIFY hudTelemetryChanged)
+    Q_PROPERTY(double forecast3hTemp MEMBER m_forecast_3h_temp NOTIFY hudTelemetryChanged)
+    Q_PROPERTY(bool hasForecast3hTemp MEMBER m_has_forecast_3h_temp NOTIFY hudTelemetryChanged)
+    Q_PROPERTY(bool hasForecast3h MEMBER m_has_forecast_3h NOTIFY hudTelemetryChanged)
+    Q_PROPERTY(QString forecast6hCondition MEMBER m_forecast_6h_cond NOTIFY hudTelemetryChanged)
+    Q_PROPERTY(double forecast6hTemp MEMBER m_forecast_6h_temp NOTIFY hudTelemetryChanged)
+    Q_PROPERTY(bool hasForecast6hTemp MEMBER m_has_forecast_6h_temp NOTIFY hudTelemetryChanged)
+    Q_PROPERTY(bool hasForecast6h MEMBER m_has_forecast_6h NOTIFY hudTelemetryChanged)
     Q_PROPERTY(bool tortoiseInHouse MEMBER m_tortoise_in_house NOTIFY hudTelemetryChanged)
     Q_PROPERTY(bool tortoiseInYard MEMBER m_tortoise_in_yard NOTIFY hudTelemetryChanged)
     Q_PROPERTY(QVariantList activityLog READ activityLog NOTIFY activityLogChanged)
@@ -134,6 +142,8 @@ public:
 
 private Q_SLOTS:
     void process(SensorValue sensorValue);
+    void onWeatherForecastReceived(QString cond3h, double temp3h, bool hasTemp3h, bool has3h,
+                                   QString cond6h, double temp6h, bool hasTemp6h, bool has6h);
 
     void bleAddressDiscovered(QString address);
 
@@ -317,6 +327,14 @@ private:
     bool m_fan_on = false;
     bool m_fan_explicit = false;
     QString m_weather_condition;
+    QString m_forecast_3h_cond;
+    double m_forecast_3h_temp = 0.0;
+    bool m_has_forecast_3h_temp = false;
+    bool m_has_forecast_3h = false;
+    QString m_forecast_6h_cond;
+    double m_forecast_6h_temp = 0.0;
+    bool m_has_forecast_6h_temp = false;
+    bool m_has_forecast_6h = false;
     bool m_tortoise_in_house = false;
     bool m_tortoise_in_yard = false;
     QVariantList m_activity_log;
