@@ -2057,6 +2057,19 @@ input[type="password"] { font-family: monospace; }
 .act-ev-row.is-aged {
   opacity: 0.76;
 }
+.act-ev-icon {
+  width: 17px;
+  height: 17px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.act-ev-icon svg {
+  width: 17px;
+  height: 17px;
+  display: block;
+}
 .act-ev-dot {
   width: 8px;
   height: 8px;

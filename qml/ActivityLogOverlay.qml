@@ -37,23 +37,43 @@ Item {
         return list.slice(list.length - cap)
     }
 
-    function dotColor(kind) {
-        if (kind === "house") return "#34D399"
+    FontLoader {
+        id: phosphorFont
+        source: "qrc:/fonts/Phosphor.ttf"
+    }
+
+    function kindColor(kind) {
+        if (kind === "day") return "#FBBF24"
         if (kind === "yard") return "#A3E635"
+        if (kind === "patrol") return "#4ADE80"
+        if (kind === "pool") return "#38BDF8"
+        if (kind === "house") return "#34D399"
         if (kind === "uv") return "#FBBF24"
-        if (kind === "nap") return "#C084FC"
+        if (kind === "nap") return "#94A3B8"
         if (kind === "night") return "#818CF8"
-        if (kind === "day") return "#38BDF8"
         return "#94A3B8"
     }
 
-    function statusDotColor(st) {
+    function kindGlyph(kind) {
+        if (kind === "day") return "\uE5B6"     // sun-horizon
+        if (kind === "yard") return "\uEBAE"    // plant
+        if (kind === "patrol") return "\uEA88"  // footprints
+        if (kind === "pool") return "\uE6DE"    // waves
+        if (kind === "house") return "\uE2C2"   // house
+        if (kind === "nap") return "\uE53E"     // cloud-moon
+        if (kind === "night") return "\uE58E"   // moon-stars
+        return ""
+    }
+
+    function statusKind(st) {
         var s = String(st || "").toLowerCase()
-        if (s.indexOf("nap") >= 0) return "#C084FC"
-        if (s.indexOf("sleep") >= 0 || s.indexOf("bed") >= 0) return "#818CF8"
-        if (s.indexOf("yard") >= 0 || s.indexOf("out") >= 0) return "#A3E635"
-        if (s.indexOf("inside") >= 0 || s.indexOf("house") >= 0) return "#34D399"
-        return "#94A3B8"
+        if (s.indexOf("nap") >= 0) return "nap"
+        if (s.indexOf("sleep") >= 0 || s.indexOf("bed") >= 0) return "night"
+        if (s.indexOf("swim") >= 0 || s.indexOf("pool") >= 0) return "pool"
+        if (s.indexOf("patrol") >= 0) return "patrol"
+        if (s.indexOf("yard") >= 0 || s.indexOf("out") >= 0) return "yard"
+        if (s.indexOf("inside") >= 0 || s.indexOf("house") >= 0) return "house"
+        return "info"
     }
 
     readonly property int edgeMargin: 32
@@ -137,12 +157,30 @@ Item {
                 Layout.fillWidth: true
                 spacing: 12
 
-                Rectangle {
-                    width: 12
-                    height: 12
-                    radius: 6
-                    color: actRoot.statusDotColor(actRoot.statusText)
+                Item {
+                    Layout.preferredWidth: 32
+                    Layout.preferredHeight: 32
                     Layout.alignment: Qt.AlignVCenter
+                    readonly property string stKind: actRoot.statusKind(actRoot.statusText)
+                    readonly property string stGlyph: actRoot.kindGlyph(stKind)
+
+                    Text {
+                        anchors.centerIn: parent
+                        visible: parent.stGlyph.length > 0
+                        text: parent.stGlyph
+                        font.family: phosphorFont.name
+                        font.pixelSize: 28
+                        color: actRoot.kindColor(parent.stKind)
+                    }
+
+                    Rectangle {
+                        anchors.centerIn: parent
+                        visible: parent.stGlyph.length === 0
+                        width: 10
+                        height: 10
+                        radius: 5
+                        color: actRoot.kindColor(parent.stKind)
+                    }
                 }
 
                 Text {
@@ -164,12 +202,30 @@ Item {
                     Layout.fillWidth: true
                     spacing: 12
 
-                    Rectangle {
-                        width: 12
-                        height: 12
-                        radius: 6
-                        color: actRoot.dotColor(modelData.kind || "info")
+                    Item {
+                        Layout.preferredWidth: 32
+                        Layout.preferredHeight: 32
                         Layout.alignment: Qt.AlignVCenter
+                        readonly property string evKind: String(modelData.kind || "info")
+                        readonly property string evGlyph: actRoot.kindGlyph(evKind)
+
+                        Text {
+                            anchors.centerIn: parent
+                            visible: parent.evGlyph.length > 0
+                            text: parent.evGlyph
+                            font.family: phosphorFont.name
+                            font.pixelSize: 28
+                            color: actRoot.kindColor(parent.evKind)
+                        }
+
+                        Rectangle {
+                            anchors.centerIn: parent
+                            visible: parent.evGlyph.length === 0
+                            width: 10
+                            height: 10
+                            radius: 5
+                            color: actRoot.kindColor(parent.evKind)
+                        }
                     }
 
                     Text {
