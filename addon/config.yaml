@@ -1,6 +1,6 @@
 name: "Terrapin Live Compositor"
 description: "GPU-composited camera switcher with overlays, privacy masks, YouTube Live management, and RTMP streaming."
-version: "1.5.0"
+version: "1.5.1"
 slug: "terrapin"
 init: false
 arch:

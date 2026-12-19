@@ -39,18 +39,25 @@ Item {
 
     readonly property bool shouldShow: active && validSlides.length > 0 && (cadenceMinutes <= 0 || cycleShowing)
 
+    function resetCycleProgress() {
+        if (typeof progressBarBehavior !== "undefined" && progressBarBehavior) {
+            progressBarBehavior.enabled = false
+        }
+        cycleProgress = 0.0
+    }
+
     onActiveChanged: {
         if (active) {
             slideIndex = 0
             cycleShowing = true
             tickElapsedSec = 0
-            cycleProgress = 0.0
+            resetCycleProgress()
         }
     }
     onCadenceMinutesChanged: {
         cycleShowing = true
         tickElapsedSec = 0
-        cycleProgress = 0.0
+        resetCycleProgress()
     }
 
     Timer {
@@ -62,27 +69,30 @@ Item {
             bioRoot.tickElapsedSec += 1
             if (bioRoot.cadenceMinutes <= 0) {
                 bioRoot.cycleShowing = true
-                bioRoot.cycleProgress = Math.min(1.0, bioRoot.tickElapsedSec / showDur)
                 if (bioRoot.tickElapsedSec >= showDur) {
                     bioRoot.tickElapsedSec = 0
-                    bioRoot.cycleProgress = 0.0
+                    bioRoot.resetCycleProgress()
                     if (bioRoot.validSlides.length > 1) {
                         bioRoot.slideIndex = (bioRoot.slideIndex + 1) % bioRoot.validSlides.length
                     }
+                } else {
+                    progressBarBehavior.enabled = true
+                    bioRoot.cycleProgress = Math.min(1.0, bioRoot.tickElapsedSec / showDur)
                 }
             } else {
                 var periodSec = Math.max(showDur + 5, bioRoot.cadenceMinutes * 60)
                 if (bioRoot.cycleShowing) {
-                    bioRoot.cycleProgress = Math.min(1.0, bioRoot.tickElapsedSec / showDur)
                     if (bioRoot.tickElapsedSec >= showDur) {
                         bioRoot.cycleShowing = false
-                        bioRoot.cycleProgress = 0.0
+                    } else {
+                        progressBarBehavior.enabled = true
+                        bioRoot.cycleProgress = Math.min(1.0, bioRoot.tickElapsedSec / showDur)
                     }
                 }
                 if (bioRoot.tickElapsedSec >= periodSec) {
                     bioRoot.tickElapsedSec = 0
+                    bioRoot.resetCycleProgress()
                     bioRoot.cycleShowing = true
-                    bioRoot.cycleProgress = 0.0
                     if (bioRoot.validSlides.length > 1) {
                         bioRoot.slideIndex = (bioRoot.slideIndex + 1) % bioRoot.validSlides.length
                     }
@@ -240,7 +250,10 @@ Item {
                 width: Math.round(parent.width * bioRoot.cycleProgress)
                 radius: 2
                 color: bioRoot.currentSlide.live ? "#B838BDF8" : "#B834D399"
-                Behavior on width { NumberAnimation { duration: 950; easing.type: Easing.Linear } }
+                Behavior on width {
+                    id: progressBarBehavior
+                    NumberAnimation { duration: 950; easing.type: Easing.Linear }
+                }
             }
         }
     }
