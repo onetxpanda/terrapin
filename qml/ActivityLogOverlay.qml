@@ -43,15 +43,15 @@ Item {
     }
 
     function kindColor(kind) {
-        if (kind === "day") return "#FBBF24"
-        if (kind === "yard") return "#A3E635"
+        if (kind === "day") return "#FDE047"
+        if (kind === "yard") return "#BEF264"
         if (kind === "patrol") return "#4ADE80"
         if (kind === "pool") return "#38BDF8"
         if (kind === "house") return "#34D399"
-        if (kind === "uv") return "#FBBF24"
-        if (kind === "nap") return "#94A3B8"
-        if (kind === "night") return "#818CF8"
-        return "#94A3B8"
+        if (kind === "uv") return "#FDE047"
+        if (kind === "nap") return "#C4B5FD"
+        if (kind === "night") return "#A5B4FC"
+        return "#CBD5E1"
     }
 
     function kindGlyph(kind) {
@@ -158,8 +158,8 @@ Item {
                 spacing: 12
 
                 Item {
-                    Layout.preferredWidth: 32
-                    Layout.preferredHeight: 32
+                    Layout.preferredWidth: 34
+                    Layout.preferredHeight: 34
                     Layout.alignment: Qt.AlignVCenter
                     readonly property string stKind: actRoot.statusKind(actRoot.statusText)
                     readonly property string stGlyph: actRoot.kindGlyph(stKind)
@@ -169,16 +169,18 @@ Item {
                         visible: parent.stGlyph.length > 0
                         text: parent.stGlyph
                         font.family: phosphorFont.name
-                        font.pixelSize: 28
+                        font.pixelSize: 30
                         color: actRoot.kindColor(parent.stKind)
+                        style: Text.Outline
+                        styleColor: color
                     }
 
                     Rectangle {
                         anchors.centerIn: parent
                         visible: parent.stGlyph.length === 0
-                        width: 10
-                        height: 10
-                        radius: 5
+                        width: 11
+                        height: 11
+                        radius: 5.5
                         color: actRoot.kindColor(parent.stKind)
                     }
                 }
@@ -203,8 +205,8 @@ Item {
                     spacing: 12
 
                     Item {
-                        Layout.preferredWidth: 32
-                        Layout.preferredHeight: 32
+                        Layout.preferredWidth: 34
+                        Layout.preferredHeight: 34
                         Layout.alignment: Qt.AlignVCenter
                         readonly property string evKind: String(modelData.kind || "info")
                         readonly property string evGlyph: actRoot.kindGlyph(evKind)
@@ -214,16 +216,18 @@ Item {
                             visible: parent.evGlyph.length > 0
                             text: parent.evGlyph
                             font.family: phosphorFont.name
-                            font.pixelSize: 28
+                            font.pixelSize: 30
                             color: actRoot.kindColor(parent.evKind)
+                            style: Text.Outline
+                            styleColor: color
                         }
 
                         Rectangle {
                             anchors.centerIn: parent
                             visible: parent.evGlyph.length === 0
-                            width: 10
-                            height: 10
-                            radius: 5
+                            width: 11
+                            height: 11
+                            radius: 5.5
                             color: actRoot.kindColor(parent.evKind)
                         }
                     }
@@ -233,7 +237,7 @@ Item {
                         color: "#94A3B8"
                         font.pixelSize: 25
                         font.weight: Font.Medium
-                        Layout.preferredWidth: 136
+                        Layout.preferredWidth: 128
                         Layout.alignment: Qt.AlignVCenter
                     }
 

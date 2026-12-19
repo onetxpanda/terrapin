@@ -1548,32 +1548,32 @@
 
   const ACTIVITY_ICONS = {
     day: {
-      color: '#FBBF24',
-      svg: `<svg viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"><line x1="24" y1="168" x2="232" y2="168"/><line x1="64" y1="204" x2="192" y2="204"/><path d="M68,168a60,60,0,0,1,120,0"/><line x1="128" y1="44" x2="128" y2="72"/><line x1="56" y1="88" x2="76" y2="108"/><line x1="200" y1="88" x2="180" y2="108"/></svg>`,
+      color: '#FDE047',
+      svg: `<svg viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"><line x1="24" y1="168" x2="232" y2="168"/><line x1="64" y1="204" x2="192" y2="204"/><path d="M68,168a60,60,0,0,1,120,0"/><line x1="128" y1="44" x2="128" y2="72"/><line x1="56" y1="88" x2="76" y2="108"/><line x1="200" y1="88" x2="180" y2="108"/></svg>`,
     },
     yard: {
-      color: '#A3E635',
-      svg: `<svg viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"><path d="M128,216V128"/><path d="M128,128C128,72,176,40,224,48C224,96,192,136,128,128Z"/><path d="M128,152C128,104,84,76,36,84C36,128,68,160,128,152Z"/></svg>`,
+      color: '#BEF264',
+      svg: `<svg viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"><path d="M128,216V128"/><path d="M128,128C128,72,176,40,224,48C224,96,192,136,128,128Z"/><path d="M128,152C128,104,84,76,36,84C36,128,68,160,128,152Z"/></svg>`,
     },
     patrol: {
       color: '#4ADE80',
-      svg: `<svg viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="92" cy="112" rx="26" ry="38"/><circle cx="92" cy="184" r="18"/><ellipse cx="164" cy="76" rx="26" ry="38"/><circle cx="164" cy="148" r="18"/></svg>`,
+      svg: `<svg viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="92" cy="112" rx="26" ry="38"/><circle cx="92" cy="184" r="18"/><ellipse cx="164" cy="76" rx="26" ry="38"/><circle cx="164" cy="148" r="18"/></svg>`,
     },
     pool: {
       color: '#38BDF8',
-      svg: `<svg viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"><path d="M32,88c24-18,48-18,72,0s48,18,72,0,48-18,48-18"/><path d="M32,136c24-18,48-18,72,0s48,18,72,0,48-18,48-18"/><path d="M32,184c24-18,48-18,72,0s48,18,72,0,48-18,48-18"/></svg>`,
+      svg: `<svg viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"><path d="M32,88c24-18,48-18,72,0s48,18,72,0,48-18,48-18"/><path d="M32,136c24-18,48-18,72,0s48,18,72,0,48-18,48-18"/><path d="M32,184c24-18,48-18,72,0s48,18,72,0,48-18,48-18"/></svg>`,
     },
     house: {
       color: '#34D399',
-      svg: `<svg viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"><path d="M40,116L128,36l88,80"/><path d="M56,104V208a8,8,0,0,0,8,8H192a8,8,0,0,0,8-8V104"/><path d="M104,216V152h48v64"/></svg>`,
+      svg: `<svg viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"><path d="M40,116L128,36l88,80"/><path d="M56,104V208a8,8,0,0,0,8,8H192a8,8,0,0,0,8-8V104"/><path d="M104,216V152h48v64"/></svg>`,
     },
     nap: {
-      color: '#94A3B8',
-      svg: `<svg viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"><path d="M96,196H180a40,40,0,0,0,6-79.5A56,56,0,0,0,78,128a36,36,0,0,0,18,68Z"/><path d="M108,84A44,44,0,0,1,152,44a44,44,0,0,0,48,48,44,44,0,0,1-12,18"/></svg>`,
+      color: '#C4B5FD',
+      svg: `<svg viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"><path d="M96,196H180a40,40,0,0,0,6-79.5A56,56,0,0,0,78,128a36,36,0,0,0,18,68Z"/><path d="M108,84A44,44,0,0,1,152,44a44,44,0,0,0,48,48,44,44,0,0,1-12,18"/></svg>`,
     },
     night: {
-      color: '#818CF8',
-      svg: `<svg viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"><path d="M208,148A84,84,0,0,1,108,48a84,84,0,1,0,100,100Z"/><line x1="184" y1="40" x2="184" y2="72"/><line x1="168" y1="56" x2="200" y2="56"/><line x1="216" y1="84" x2="216" y2="104"/><line x1="206" y1="94" x2="226" y2="94"/></svg>`,
+      color: '#A5B4FC',
+      svg: `<svg viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"><path d="M208,148A84,84,0,0,1,108,48a84,84,0,1,0,100,100Z"/><line x1="184" y1="40" x2="184" y2="72"/><line x1="168" y1="56" x2="200" y2="56"/><line x1="216" y1="84" x2="216" y2="104"/><line x1="206" y1="94" x2="226" y2="94"/></svg>`,
     },
   };
 
