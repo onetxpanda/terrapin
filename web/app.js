@@ -121,7 +121,7 @@
     showStreamKey: false,
 
     maskModal: null,         // { cameraKey, title, enabled, inverted, zones: [], selectedIdx: -1 }
-    pipModal: null,          // { cameraKey, title, enabled, avoidTortoise, sourceStream, corner, sizePercent, label, allStreams: [] }
+    pipModal: null,          // { cameraKey, title, enabled, sourceStream, corner, sizePercent, label, allStreams: [] }
     bnPreview: false,
     bnPosDraftByCam: {},
     toast: null,
@@ -430,14 +430,6 @@
                   <button type="button" class="zone-btn zone-bar" data-bn-zone="bottom-full" title="Bottom Full-Width">Bottom Full-Width</button>
                 </div>
               </div>
-
-              <label class="toggle-row" style="margin:0;padding:8px 10px;border-radius:9px;background:var(--surface2);border:1px solid var(--border);">
-                <span>
-                  <span style="font-size:12px;font-weight:600;display:block;">Auto-move away from tortoise</span>
-                  <span style="font-size:11px;color:var(--muted);">Shifts to an empty corner if Pickle is underneath</span>
-                </span>
-                <span class="toggle"><input type="checkbox" id="chkBnAvoid"><span class="toggle-slider"></span></span>
-              </label>
             </div>
           </div>
 
@@ -623,12 +615,11 @@
     const inKicker = document.getElementById('inBnKicker');
     const inSub = document.getElementById('inBnSubline');
     const inHead = document.getElementById('inBnHeadline');
-    const chkAvoid = document.getElementById('chkBnAvoid');
 
     const style = selStyle ? selStyle.value : (state.bnStyleDraft || state.live?.breakingNews?.style || 'breaking');
     const icon = selIcon ? selIcon.value : (state.bnIconDraft || state.live?.breakingNews?.icon || 'hibiscus');
     const size = state.bnSizeDraft || state.live?.breakingNews?.size || 'normal';
-    const avoid = chkAvoid ? chkAvoid.checked : !!state.bnAvoidDraft;
+    const avoid = !!state.live?.avoidTortoiseOverlays;
     const rawKicker = (inKicker ? inKicker.value : (state.bnKickerDraft ?? '')).trim();
     const kicker = rawKicker || (style === 'occasion' ? (BN_ICON_KICKERS[icon] || 'SNACK TIME') : (BN_DEFAULT_KICKERS[style] || 'BREAKING NEWS'));
     const headline = (inHead ? inHead.value : (state.bnDraft || '')).trim() || 'Headline preview — type below…';
@@ -743,7 +734,6 @@
     const selStyle = document.getElementById('selBnStyle');
     const selIcon = document.getElementById('selBnIcon');
     const wrapIcon = document.getElementById('wrapBnIcon');
-    const chkAvoid = document.getElementById('chkBnAvoid');
     const inKicker = document.getElementById('inBnKicker');
     const inSub = document.getElementById('inBnSubline');
     const inHead = document.getElementById('inBnHeadline');
@@ -841,12 +831,6 @@
         activatePreview();
       };
     });
-    if (chkAvoid) {
-      chkAvoid.onchange = () => {
-        state.bnAvoidDraft = chkAvoid.checked;
-        activatePreview();
-      };
-    }
     if (inKicker) {
       inKicker.oninput = () => { state.bnKickerDraft = inKicker.value; activatePreview(); };
       inKicker.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); submitBreakingNews(true); } };
@@ -890,7 +874,6 @@
   async function submitBreakingNews(enable) {
     const selStyle = document.getElementById('selBnStyle');
     const selIcon = document.getElementById('selBnIcon');
-    const chkAvoid = document.getElementById('chkBnAvoid');
     const inKicker = document.getElementById('inBnKicker');
     const inSub = document.getElementById('inBnSubline');
     const inHead = document.getElementById('inBnHeadline');
@@ -899,7 +882,6 @@
     const style = selStyle ? selStyle.value : (state.bnStyleDraft || 'breaking');
     const icon = selIcon ? selIcon.value : (state.bnIconDraft || 'hibiscus');
     const size = state.bnSizeDraft || state.live?.breakingNews?.size || 'normal';
-    const avoidTortoise = chkAvoid ? chkAvoid.checked : !!state.bnAvoidDraft;
     const kicker = (inKicker ? inKicker.value : (state.bnKickerDraft ?? BN_DEFAULT_KICKERS[style])).trim();
     const headline = (inHead ? inHead.value : (state.bnDraft || '')).trim();
     const subline = (inSub ? inSub.value : (state.bnSublineDraft || '')).trim();
@@ -919,7 +901,6 @@
             style,
             icon,
             size,
-            avoidTortoise,
             kicker,
             headline,
             subline,
@@ -939,7 +920,6 @@
       state.bnStyleDraft = bn.style || 'breaking';
       state.bnIconDraft = bn.icon || 'hibiscus';
       state.bnSizeDraft = bn.size || 'normal';
-      state.bnAvoidDraft = !!bn.avoidTortoise;
       delete state.bnPosDraftByCam[cam?.name || '__default__'];
       state.bnPreview = false;
       updateBreakingNewsDom(true);
@@ -966,7 +946,6 @@
     const selStyle = document.getElementById('selBnStyle');
     const selIcon = document.getElementById('selBnIcon');
     const wrapIcon = document.getElementById('wrapBnIcon');
-    const chkAvoid = document.getElementById('chkBnAvoid');
     const lblPos = document.getElementById('lblBnPosition');
     const inKicker = document.getElementById('inBnKicker');
     const inSub = document.getElementById('inBnSubline');
@@ -1028,11 +1007,6 @@
       const sz = state.bnSizeDraft || bn.size || 'normal';
       state.bnSizeDraft = sz;
       syncBnSizeButtons(sz);
-    }
-    if (chkAvoid && shouldSync && document.activeElement !== chkAvoid) {
-      const av = (state.bnAvoidDraft !== undefined) ? !!state.bnAvoidDraft : !!bn.avoidTortoise;
-      state.bnAvoidDraft = av;
-      chkAvoid.checked = av;
     }
     if (inKicker && shouldSync && document.activeElement !== inKicker) {
       const k = (state.bnKickerDraft !== undefined) ? state.bnKickerDraft : (bn.kicker || BN_DEFAULT_KICKERS[bn.style || 'breaking'] || 'BREAKING NEWS');
@@ -1452,7 +1426,6 @@
         corner: data.corner || 'top-right',
         sizePercent: Number(data.sizePercent || 24),
         label: data.label || '',
-        avoidTortoise: !!data.avoidTortoise,
         allStreams: data.allStreams || [],
       };
       renderPipModal();
@@ -1520,16 +1493,6 @@
             </div>
 
             <div class="field field-full">
-              <label class="toggle-row" style="margin:0;">
-                <span>
-                  <span style="font-size:13px;font-weight:600;display:block;">Auto-move away from tortoise</span>
-                  <span style="font-size:11px;color:var(--muted);">Shifts PiP to a clear snap zone whenever Pickle's bounding box overlaps it (works even with the box hidden).</span>
-                </span>
-                <span class="toggle"><input type="checkbox" id="chkPipAvoid" ${p.avoidTortoise ? 'checked' : ''}><span class="toggle-slider"></span></span>
-              </label>
-            </div>
-
-            <div class="field field-full">
               <label class="flabel" for="selPipSource">go2rtc Stream</label>
               <select id="selPipSource">
                 <option value="">— Use custom RTSP URL below —</option>
@@ -1590,7 +1553,7 @@
       if (!stageEl || !canvasEl) return;
 
       const enabled = document.getElementById('chkPipEnabled').checked;
-      const avoid = document.getElementById('chkPipAvoid').checked;
+      const avoid = !!state.live?.avoidTortoiseOverlays;
       const customUrl = document.getElementById('inPipUrl').value.trim();
       const sourceStream = customUrl || document.getElementById('selPipSource').value;
       const sizePercent = Math.max(12, Math.min(60, parseInt(document.getElementById('rngPipSize').value, 10) || 24));
@@ -1653,14 +1616,12 @@
 
     const applyPip = async () => {
       const enabled = document.getElementById('chkPipEnabled').checked;
-      const avoidTortoise = document.getElementById('chkPipAvoid').checked;
       const customUrl = document.getElementById('inPipUrl').value.trim();
       const sourceStream = customUrl || document.getElementById('selPipSource').value;
       const corner = p.corner || 'top-right';
       const sizePercent = parseInt(document.getElementById('rngPipSize').value, 10) || 24;
       const label = document.getElementById('inPipLabel').value.trim();
       p.enabled = enabled;
-      p.avoidTortoise = avoidTortoise;
       p.sourceStream = sourceStream;
       p.corner = corner;
       p.sizePercent = sizePercent;
@@ -1672,7 +1633,6 @@
           body: JSON.stringify({
             cameraKey: p.cameraKey,
             enabled,
-            avoidTortoise,
             sourceStream,
             corner,
             sizePercent,
@@ -1694,7 +1654,6 @@
     document.getElementById('btnPipSave').onclick = applyPip;
 
     document.getElementById('chkPipEnabled').onchange = updatePipPreview;
-    document.getElementById('chkPipAvoid').onchange = updatePipPreview;
     document.getElementById('selPipSource').onchange = () => {
       if (document.getElementById('selPipSource').value) {
         document.getElementById('inPipUrl').value = '';
@@ -2364,6 +2323,15 @@
             <div class="tile-sub">Corner brackets around house bbox</div>
           </div>
           <span class="pill-badge${ov.showTortoiseBox ? ' on' : ''}">${ov.showTortoiseBox ? 'ON' : 'OFF'}</span>
+        </button>
+
+        <button type="button" class="toggle-tile${ov.avoidTortoiseOverlays ? ' on' : ''}" data-ov="avoidTortoiseOverlays">
+          <div class="tile-icon">${ICONS.pip}</div>
+          <div class="tile-body">
+            <div class="tile-title">Auto-Move Overlays</div>
+            <div class="tile-sub">Move PiP &amp; banners to an empty corner away from Pickle</div>
+          </div>
+          <span class="pill-badge${ov.avoidTortoiseOverlays ? ' on' : ''}">${ov.avoidTortoiseOverlays ? 'ON' : 'OFF'}</span>
         </button>
 
         <button type="button" class="toggle-tile${ov.showStatsOverlay ? ' on' : ''}" data-ov="showStatsOverlay">

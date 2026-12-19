@@ -177,7 +177,10 @@ void Web::loadBreakingNews() {
     m_bnStyle = sanitizeBnStyle(qs.value(QStringLiteral("breakingNews/style"), QStringLiteral("breaking")).toString());
     m_bnIcon = sanitizeBnIcon(qs.value(QStringLiteral("breakingNews/icon"), QStringLiteral("hibiscus")).toString());
     m_bnSize = sanitizeBnSize(qs.value(QStringLiteral("breakingNews/size"), QStringLiteral("normal")).toString());
-    m_bnAvoidTortoise = qs.value(QStringLiteral("breakingNews/avoidTortoise"), false).toBool();
+    if (m_appSettings && !qs.contains(QStringLiteral("avoidTortoiseOverlays")) &&
+        qs.value(QStringLiteral("breakingNews/avoidTortoise"), false).toBool()) {
+        m_appSettings->setProperty("avoidTortoiseOverlays", true);
+    }
     m_bnKicker = qs.value(QStringLiteral("breakingNews/kicker"), QStringLiteral("BREAKING NEWS")).toString().trimmed();
     m_bnHeadline = qs.value(QStringLiteral("breakingNews/headline"), QString()).toString().trimmed();
     m_bnSubline = qs.value(QStringLiteral("breakingNews/subline"), QString()).toString().trimmed();
@@ -269,7 +272,6 @@ void Web::saveBreakingNews() const {
     qs.setValue(QStringLiteral("breakingNews/style"), m_bnStyle);
     qs.setValue(QStringLiteral("breakingNews/icon"), m_bnIcon);
     qs.setValue(QStringLiteral("breakingNews/size"), m_bnSize);
-    qs.setValue(QStringLiteral("breakingNews/avoidTortoise"), m_bnAvoidTortoise);
     qs.setValue(QStringLiteral("breakingNews/kicker"), m_bnKicker);
     qs.setValue(QStringLiteral("breakingNews/headline"), m_bnHeadline);
     qs.setValue(QStringLiteral("breakingNews/subline"), m_bnSubline);
@@ -302,7 +304,6 @@ void Web::applyBreakingNewsToQml() {
     cfg.insert(QStringLiteral("style"), m_bnStyle);
     cfg.insert(QStringLiteral("icon"), m_bnIcon);
     cfg.insert(QStringLiteral("size"), m_bnSize);
-    cfg.insert(QStringLiteral("avoidTortoise"), m_bnAvoidTortoise);
     cfg.insert(QStringLiteral("kicker"), m_bnKicker);
     cfg.insert(QStringLiteral("headline"), m_bnHeadline);
     cfg.insert(QStringLiteral("subline"), m_bnSubline);
@@ -333,7 +334,6 @@ QJsonObject Web::buildBreakingNewsJson() const {
     bn.insert("style", m_bnStyle);
     bn.insert("icon", m_bnIcon);
     bn.insert("size", m_bnSize);
-    bn.insert("avoidTortoise", m_bnAvoidTortoise);
     bn.insert("kicker", m_bnKicker);
     bn.insert("headline", m_bnHeadline);
     bn.insert("subline", m_bnSubline);
@@ -391,7 +391,6 @@ void Web::refreshStateCache() {
             o.insert("pipSource", pip.value("sourceStream").toString());
             o.insert("pipCorner", pip.value("corner").toString());
             o.insert("pipSizePercent", pip.value("sizePercent").toInt());
-            o.insert("pipAvoidTortoise", pip.value("avoidTortoise").toBool());
         }
         arr.append(o);
     }
@@ -428,6 +427,7 @@ void Web::refreshStateCache() {
         QMetaObject::invokeMethod(m_window, "getActiveCameraFps", Qt::DirectConnection, Q_RETURN_ARG(QVariant, camFpsVar));
     }
     root.insert("cameraFps", camFpsVar.toDouble());
+    root.insert("avoidTortoiseOverlays", m_appSettings ? m_appSettings->property("avoidTortoiseOverlays").toBool() : false);
     root.insert("breakingNews", buildBreakingNewsJson());
 
     QByteArray json = QJsonDocument(root).toJson(QJsonDocument::Compact);
@@ -957,6 +957,7 @@ QJsonObject Web::buildSettingsJson() const {
         overlays.insert("showEnvironmentalOverlay", m_appSettings->property("showEnvironmentalOverlay").toBool());
         overlays.insert("showTortoiseTag", m_appSettings->property("showTortoiseTag").toBool());
         overlays.insert("showTortoiseBox", m_appSettings->property("showTortoiseBox").toBool());
+        overlays.insert("avoidTortoiseOverlays", m_appSettings->property("avoidTortoiseOverlays").toBool());
         overlays.insert("showStatsOverlay", m_appSettings->property("showStatsOverlay").toBool());
 
         alerts.insert("notificationsEnabled", m_appSettings->property("notificationsEnabled").toBool());
@@ -1330,6 +1331,7 @@ void Web::serve() {
                 if (ov.contains("showEnvironmentalOverlay")) m_appSettings->setProperty("showEnvironmentalOverlay", ov.value("showEnvironmentalOverlay").toBool());
                 if (ov.contains("showTortoiseTag")) m_appSettings->setProperty("showTortoiseTag", ov.value("showTortoiseTag").toBool());
                 if (ov.contains("showTortoiseBox")) m_appSettings->setProperty("showTortoiseBox", ov.value("showTortoiseBox").toBool());
+                if (ov.contains("avoidTortoiseOverlays")) m_appSettings->setProperty("avoidTortoiseOverlays", ov.value("avoidTortoiseOverlays").toBool());
                 if (ov.contains("showStatsOverlay")) m_appSettings->setProperty("showStatsOverlay", ov.value("showStatsOverlay").toBool());
             }
             if (m_appSettings && obj.contains("alerts") && obj.value("alerts").isObject()) {
@@ -1455,10 +1457,6 @@ void Web::serve() {
             }
             if (obj.contains("size")) {
                 m_bnSize = sanitizeBnSize(obj.value("size").toString());
-                dirty = true;
-            }
-            if (obj.contains("avoidTortoise")) {
-                m_bnAvoidTortoise = obj.value("avoidTortoise").toBool();
                 dirty = true;
             }
             if (obj.contains("kicker")) {

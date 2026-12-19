@@ -46,7 +46,6 @@ ApplicationWindow {
     property string breakingNewsStyle: "breaking"
     property string breakingNewsIcon: "hibiscus"
     property string breakingNewsSize: "normal"
-    property bool breakingNewsAvoidTortoise: false
     property string breakingNewsKicker: "BREAKING NEWS"
     property string breakingNewsHeadline: ""
     property string breakingNewsSubline: ""
@@ -70,7 +69,6 @@ ApplicationWindow {
         breakingNewsStyle = (cfg.style && String(cfg.style).length > 0) ? String(cfg.style) : "breaking"
         breakingNewsIcon = (cfg.icon && String(cfg.icon).length > 0) ? String(cfg.icon) : "hibiscus"
         breakingNewsSize = (cfg.size && String(cfg.size).length > 0) ? String(cfg.size) : "normal"
-        breakingNewsAvoidTortoise = !!cfg.avoidTortoise
         breakingNewsKicker = (cfg.kicker !== undefined && cfg.kicker !== null) ? String(cfg.kicker).trim() : ""
         breakingNewsHeadline = (cfg.headline || "").trim()
         breakingNewsSubline = (cfg.subline || "").trim()
@@ -94,7 +92,7 @@ ApplicationWindow {
     }
 
     readonly property string preferredPipCorner: (activePipConfig && activePipConfig.corner) ? activePipConfig.corner : "top-right"
-    readonly property bool pipAvoidTortoise: !!(activePipConfig && activePipConfig.avoidTortoise)
+    readonly property bool avoidTortoiseOverlays: settings.avoidTortoiseOverlays
 
     property string resolvedPipCorner: "top-right"
     property string resolvedNewsPlacement: "bottom-full"
@@ -179,6 +177,77 @@ ApplicationWindow {
         return { x: x1 - pad, y: y1 - pad, w: (x2 - x1) + pad * 2, h: (y2 - y1) + pad * 2 }
     }
 
+    // Unified corner-only tortoise avoidance for both PiP and Breaking News overlays.
+    function resolveCornerAvoidance(curZone, returnClearSinceMs, prefZone, isActive, rectFn, obstacles, tRect, tHyst, hasBox, immediate, now, dwellMs) {
+        if (!window.avoidTortoiseOverlays || !isActive) {
+            return { zone: prefZone, returnClearSinceMs: 0 }
+        }
+        if (!hasBox) {
+            if (immediate || curZone === prefZone) {
+                return { zone: prefZone, returnClearSinceMs: 0 }
+            }
+            if (returnClearSinceMs <= 0) {
+                return { zone: curZone, returnClearSinceMs: now }
+            }
+            if (now - returnClearSinceMs >= dwellMs) {
+                return { zone: prefZone, returnClearSinceMs: 0 }
+            }
+            return { zone: curZone, returnClearSinceMs: returnClearSinceMs }
+        }
+
+        var corners = ["bottom-right", "bottom-left", "top-right", "top-left"]
+        var prefR = rectFn(prefZone)
+        var effectiveCur = curZone || prefZone
+        var curR = rectFn(effectiveCur)
+
+        if (rectOverlapArea(prefR, tHyst) === 0) {
+            if (immediate || effectiveCur === prefZone) {
+                return { zone: prefZone, returnClearSinceMs: 0 }
+            }
+            if (returnClearSinceMs <= 0) {
+                return { zone: effectiveCur, returnClearSinceMs: now }
+            }
+            if (now - returnClearSinceMs >= dwellMs) {
+                return { zone: prefZone, returnClearSinceMs: 0 }
+            }
+            return { zone: effectiveCur, returnClearSinceMs: returnClearSinceMs }
+        }
+
+        var obstacleOverlap = function(r) {
+            var sum = 0
+            for (var k = 0; k < obstacles.length; k++) {
+                if (obstacles[k]) sum += rectOverlapArea(r, obstacles[k])
+            }
+            return sum
+        }
+
+        var curIsCorner = corners.indexOf(effectiveCur) >= 0
+        var curBlocked = !curIsCorner
+            || rectOverlapArea(curR, tRect) > 0
+            || (effectiveCur === prefZone && rectOverlapArea(prefR, tRect) > 0)
+            || (effectiveCur !== prefZone && obstacleOverlap(curR) > 0)
+
+        if (!curBlocked && !immediate) {
+            return { zone: effectiveCur, returnClearSinceMs: 0 }
+        }
+
+        var bestZ = corners[0]
+        var bestScore = 1e18
+        for (var i = 0; i < corners.length; i++) {
+            var z = corners[i]
+            var r = rectFn(z)
+            var score = rectOverlapArea(r, tRect) * 100.0
+                      + obstacleOverlap(r) * 25.0
+                      + rectCenterDist(r, prefR) * 0.05
+                      + (z === prefZone ? -15 : 0)
+            if (score < bestScore) {
+                bestScore = score
+                bestZ = z
+            }
+        }
+        return { zone: bestZ, returnClearSinceMs: 0 }
+    }
+
     function resolveAvoidanceZones(immediate) {
         var now = Date.now()
         var dwellMs = 1500
@@ -187,141 +256,42 @@ ApplicationWindow {
         var hasBox = window.activeCameraMatchesHouseBox && sensors.hasHouseBox
 
         var hudRect = (settings.showEnvironmentalOverlay && typeof plcCornerHud !== "undefined" && plcCornerHud)
-            ? { x: 16, y: 16, w: Math.max(540, plcCornerHud.width) + 32, h: Math.max(300, plcCornerHud.height) + 32 }
+            ? { x: 16, y: 16, w: Math.max(545, plcCornerHud.width) + 32, h: Math.max(300, plcCornerHud.height) + 32 }
             : null
 
         var tRect = hasBox ? tortoiseRectPadded(24) : null
         var tHyst = hasBox ? tortoiseRectPadded(64) : null
 
-        // 1. Resolve PiP zone
+        // 1. Resolve PiP corner (avoids tortoise + HUD)
         var pipActive = !!(activePipConfig && activePipConfig.enabled && activePipConfig.sourceStream)
-        if (!window.pipAvoidTortoise || !pipActive) {
-            resolvedPipCorner = prefPip
-            pipReturnClearSinceMs = 0
-        } else if (!hasBox) {
-            if (immediate || resolvedPipCorner === prefPip) {
-                resolvedPipCorner = prefPip
-                pipReturnClearSinceMs = 0
-            } else {
-                if (pipReturnClearSinceMs <= 0) pipReturnClearSinceMs = now
-                else if (now - pipReturnClearSinceMs >= dwellMs) {
-                    resolvedPipCorner = prefPip
-                    pipReturnClearSinceMs = 0
-                }
-            }
-        } else {
-            var pipZones = ["top-right", "bottom-right", "bottom-left", "bottom-center", "mid-right", "top-center", "mid-left", "top-left"]
-            var prefR = pipRectForZone(prefPip)
-            var curZone = resolvedPipCorner || prefPip
-            var curR = pipRectForZone(curZone)
+        var pipRes = resolveCornerAvoidance(
+            resolvedPipCorner, pipReturnClearSinceMs, prefPip, pipActive,
+            function(z) { return pipRectForZone(z) },
+            [hudRect], tRect, tHyst, hasBox, immediate, now, dwellMs
+        )
+        resolvedPipCorner = pipRes.zone
+        pipReturnClearSinceMs = pipRes.returnClearSinceMs
 
-            if (rectOverlapArea(prefR, tHyst) === 0) {
-                if (immediate || curZone === prefPip) {
-                    resolvedPipCorner = prefPip
-                    pipReturnClearSinceMs = 0
-                } else {
-                    if (pipReturnClearSinceMs <= 0) pipReturnClearSinceMs = now
-                    else if (now - pipReturnClearSinceMs >= dwellMs) {
-                        resolvedPipCorner = prefPip
-                        pipReturnClearSinceMs = 0
-                    }
-                }
-            } else {
-                pipReturnClearSinceMs = 0
-                var curBlocked = rectOverlapArea(curR, tRect) > 0 || (curZone === prefPip && rectOverlapArea(prefR, tRect) > 0)
-                if (curBlocked || immediate) {
-                    var bestZ = prefPip
-                    var bestScore = 1e18
-                    for (var i = 0; i < pipZones.length; i++) {
-                        var z = pipZones[i]
-                        var r = pipRectForZone(z)
-                        var score = rectOverlapArea(r, tRect) * 100.0
-                                  + rectOverlapArea(r, hudRect) * 20.0
-                                  + rectCenterDist(r, prefR) * 0.05
-                                  + (z === prefPip ? -15 : 0)
-                        if (score < bestScore) {
-                            bestScore = score
-                            bestZ = z
-                        }
-                    }
-                    resolvedPipCorner = bestZ
-                }
-            }
-        }
-
-        // 2. Resolve Newscast zone (auto-move only relocates to an empty corner, never middle spots)
+        // 2. Resolve Breaking News corner (avoids tortoise + HUD + resolved PiP)
         var newsActive = window.breakingNewsEnabled && window.breakingNewsHeadline.length > 0
         var effPipRaw = pipActive ? pipRectForZone(resolvedPipCorner) : null
         var effPipRect = effPipRaw
             ? { x: effPipRaw.x - 16, y: effPipRaw.y - 16, w: effPipRaw.w + 32, h: effPipRaw.h + 32 }
             : null
         var effTopRightPip = pipActive && resolvedPipCorner === "top-right"
-
-        if (!window.breakingNewsAvoidTortoise || !newsActive) {
-            resolvedNewsPlacement = prefNews
-            newsReturnClearSinceMs = 0
-        } else if (!hasBox) {
-            if (immediate || resolvedNewsPlacement === prefNews) {
-                resolvedNewsPlacement = prefNews
-                newsReturnClearSinceMs = 0
-            } else {
-                if (newsReturnClearSinceMs <= 0) newsReturnClearSinceMs = now
-                else if (now - newsReturnClearSinceMs >= dwellMs) {
-                    resolvedNewsPlacement = prefNews
-                    newsReturnClearSinceMs = 0
-                }
-            }
-        } else {
-            var newsZones = ["bottom-right", "bottom-left", "top-right", "top-left"]
-            var prefNR = newsRectForZone(prefNews, effTopRightPip)
-            var curNZ = resolvedNewsPlacement || prefNews
-            var curNR = newsRectForZone(curNZ, effTopRightPip)
-
-            if (rectOverlapArea(prefNR, tHyst) === 0) {
-                if (immediate || curNZ === prefNews) {
-                    resolvedNewsPlacement = prefNews
-                    newsReturnClearSinceMs = 0
-                } else {
-                    if (newsReturnClearSinceMs <= 0) newsReturnClearSinceMs = now
-                    else if (now - newsReturnClearSinceMs >= dwellMs) {
-                        resolvedNewsPlacement = prefNews
-                        newsReturnClearSinceMs = 0
-                    }
-                }
-            } else {
-                newsReturnClearSinceMs = 0
-                var curIsCorner = newsZones.indexOf(curNZ) >= 0
-                var curNBlocked = !curIsCorner
-                    || rectOverlapArea(curNR, tRect) > 0
-                    || (curNZ === prefNews && rectOverlapArea(prefNR, tRect) > 0)
-                    || (curNZ !== prefNews && (rectOverlapArea(curNR, effPipRect) > 0 || rectOverlapArea(curNR, hudRect) > 0))
-                if (curNBlocked || immediate) {
-                    var bestNZ = newsZones[0]
-                    var bestNScore = 1e18
-                    for (var j = 0; j < newsZones.length; j++) {
-                        var nz = newsZones[j]
-                        var nr = newsRectForZone(nz, effTopRightPip)
-                        var nScore = rectOverlapArea(nr, tRect) * 100.0
-                                   + rectOverlapArea(nr, hudRect) * 25.0
-                                   + rectOverlapArea(nr, effPipRect) * 25.0
-                                   + rectCenterDist(nr, prefNR) * 0.05
-                                   + (nz === prefNews ? -15 : 0)
-                        if (nScore < bestNScore) {
-                            bestNScore = nScore
-                            bestNZ = nz
-                        }
-                    }
-                    resolvedNewsPlacement = bestNZ
-                }
-            }
-        }
+        var newsRes = resolveCornerAvoidance(
+            resolvedNewsPlacement, newsReturnClearSinceMs, prefNews, newsActive,
+            function(z) { return newsRectForZone(z, effTopRightPip) },
+            [hudRect, effPipRect], tRect, tHyst, hasBox, immediate, now, dwellMs
+        )
+        resolvedNewsPlacement = newsRes.zone
+        newsReturnClearSinceMs = newsRes.returnClearSinceMs
     }
 
     onPreferredPipCornerChanged: resolveAvoidanceZones(true)
-    onPipAvoidTortoiseChanged: resolveAvoidanceZones(true)
+    onAvoidTortoiseOverlaysChanged: resolveAvoidanceZones(true)
     onActivePipConfigChanged: resolveAvoidanceZones(true)
     onActiveBreakingNewsPositionChanged: resolveAvoidanceZones(true)
-    onBreakingNewsAvoidTortoiseChanged: resolveAvoidanceZones(true)
     onBreakingNewsSizeChanged: resolveAvoidanceZones(true)
     onActiveCameraKeyChanged: resolveAvoidanceZones(true)
 
@@ -398,7 +368,7 @@ ApplicationWindow {
     property var activePipConfig: {
         var _rev = go2rtc.pipRevision
         if (!activeCameraKey || activeCameraKey.length === 0) {
-            return { enabled: false, sourceStream: "", corner: "top-right", sizePercent: 24, label: "", avoidTortoise: false }
+            return { enabled: false, sourceStream: "", corner: "top-right", sizePercent: 24, label: "" }
         }
         return go2rtc.pipConfigFor(activeCameraKey)
     }
@@ -574,6 +544,7 @@ ApplicationWindow {
         property bool showEnvironmentalOverlay: true
         property bool showTortoiseTag: true
         property bool showTortoiseBox: false
+        property bool avoidTortoiseOverlays: false
         property bool showStatsOverlay: false
         property bool localCamera0Enabled: true
         property bool localCamera1Enabled: true
@@ -1051,7 +1022,7 @@ ApplicationWindow {
                 kicker: window.breakingNewsKicker
                 headline: window.breakingNewsHeadline
                 subline: window.breakingNewsSubline
-                placement: window.breakingNewsAvoidTortoise ? window.resolvedNewsPlacement : window.activeBreakingNewsPosition
+                placement: window.avoidTortoiseOverlays ? window.resolvedNewsPlacement : window.activeBreakingNewsPosition
                 hasTopRightPip: pipOverlay.shouldShow && pipOverlay.corner === "top-right"
             }
 
@@ -1060,7 +1031,7 @@ ApplicationWindow {
                 z: 8
                 active: !!(window.activePipConfig && window.activePipConfig.enabled && window.activePipConfig.sourceStream)
                 streamName: (window.activePipConfig && window.activePipConfig.sourceStream) ? window.activePipConfig.sourceStream : ""
-                corner: window.pipAvoidTortoise ? window.resolvedPipCorner : window.preferredPipCorner
+                corner: window.avoidTortoiseOverlays ? window.resolvedPipCorner : window.preferredPipCorner
                 sizePercent: (window.activePipConfig && window.activePipConfig.sizePercent) ? window.activePipConfig.sizePercent : 24
                 label: (window.activePipConfig && window.activePipConfig.label) ? window.activePipConfig.label : ""
             }

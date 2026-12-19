@@ -690,7 +690,6 @@ QVariantMap Go2RtcClient::pipConfigFor(const QString &cameraKey) const {
     cfg.insert(QStringLiteral("corner"), QStringLiteral("top-right"));
     cfg.insert(QStringLiteral("sizePercent"), 24);
     cfg.insert(QStringLiteral("label"), QString());
-    cfg.insert(QStringLiteral("avoidTortoise"), false);
 
     auto it = m_pipConfigs.constFind(cameraKey);
     if (it != m_pipConfigs.constEnd()) {
@@ -707,7 +706,6 @@ QVariantMap Go2RtcClient::pipConfigFor(const QString &cameraKey) const {
         if (sz > 60) sz = 60;
         cfg.insert(QStringLiteral("sizePercent"), sz);
         cfg.insert(QStringLiteral("label"), saved.value(QStringLiteral("label"), QString()).toString().trimmed());
-        cfg.insert(QStringLiteral("avoidTortoise"), saved.value(QStringLiteral("avoidTortoise"), false).toBool());
     }
     cfg.insert(QStringLiteral("summary"), pipSummary(cameraKey));
     return cfg;
@@ -740,9 +738,6 @@ void Go2RtcClient::setPipConfig(const QString &cameraKey, const QVariantMap &cfg
     }
     if (cfg.contains(QStringLiteral("label"))) {
         cur.insert(QStringLiteral("label"), cfg.value(QStringLiteral("label")).toString().trimmed());
-    }
-    if (cfg.contains(QStringLiteral("avoidTortoise"))) {
-        cur.insert(QStringLiteral("avoidTortoise"), cfg.value(QStringLiteral("avoidTortoise")).toBool());
     }
 
     m_pipConfigs.insert(cameraKey, cur);
@@ -783,12 +778,7 @@ QString Go2RtcClient::pipSummary(const QString &cameraKey) const {
     else if (corner == QStringLiteral("bottom-center")) corner = QStringLiteral("Bottom-Center");
     else if (corner == QStringLiteral("bottom-right")) corner = QStringLiteral("Bottom-Right");
     const int sz = saved.value(QStringLiteral("sizePercent"), 24).toInt();
-    const bool avoid = saved.value(QStringLiteral("avoidTortoise"), false).toBool();
-    QString out = QStringLiteral("%1 \u00B7 %2 (%3%)").arg(title, corner).arg(sz);
-    if (avoid) {
-        out += QStringLiteral(" \u00B7 Auto-avoid");
-    }
-    return out;
+    return QStringLiteral("%1 \u00B7 %2 (%3%)").arg(title, corner).arg(sz);
 }
 
 QString Go2RtcClient::extractGroupKey(const QString &streamName) {

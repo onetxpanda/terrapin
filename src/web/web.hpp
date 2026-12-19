@@ -134,7 +134,6 @@ private:
     QString m_bnStyle = QStringLiteral("breaking");
     QString m_bnIcon = QStringLiteral("hibiscus");
     QString m_bnSize = QStringLiteral("normal");
-    bool m_bnAvoidTortoise = false;
     QString m_bnKicker = QStringLiteral("BREAKING NEWS");
     QString m_bnHeadline;
     QString m_bnSubline;
