@@ -167,33 +167,82 @@ void Sensors::ensureActivityLogToday() {
     }
 }
 
-void Sensors::appendActivityEvent(const QString &text, const QString &kind) {
+static QDateTime parseHaIsoTimestamp(const QString &raw) {
+    const QString s = raw.trimmed();
+    if (s.isEmpty()) return QDateTime();
+    QDateTime dt = QDateTime::fromString(s, Qt::ISODateWithMs);
+    if (!dt.isValid()) {
+        dt = QDateTime::fromString(s, Qt::ISODate);
+    }
+    if (dt.isValid()) {
+        return dt.toLocalTime();
+    }
+    return QDateTime();
+}
+
+void Sensors::appendActivityEvent(const QString &text, const QString &kind, const QDateTime &atTime) {
     const QString clean = text.trimmed();
     if (clean.isEmpty()) {
         return;
     }
     ensureActivityLogToday();
-    const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
+    const QDateTime eventDt = (atTime.isValid() && atTime.toLocalTime().date() == QDate::currentDate())
+        ? atTime.toLocalTime()
+        : QDateTime::currentDateTime();
+    const qint64 tsMs = eventDt.toMSecsSinceEpoch();
     if (!m_activity_log.isEmpty()) {
         const QVariantMap last = m_activity_log.last().toMap();
         const QString lastText = last.value(QStringLiteral("text")).toString();
         const qint64 lastTs = last.value(QStringLiteral("tsMs")).toLongLong();
         // Suppress identical back-to-back events within 5 minutes (300000 ms)
-        if (lastText == clean && (nowMs - lastTs) < 300000) {
+        if (lastText == clean && std::abs(tsMs - lastTs) < 300000) {
             return;
         }
     }
     QVariantMap item;
-    item.insert(QStringLiteral("time"), QDateTime::currentDateTime().toString(QStringLiteral("h:mm AP")));
+    item.insert(QStringLiteral("time"), eventDt.toString(QStringLiteral("h:mm AP")));
     item.insert(QStringLiteral("text"), clean);
     item.insert(QStringLiteral("kind"), kind.isEmpty() ? QStringLiteral("info") : kind);
-    item.insert(QStringLiteral("tsMs"), nowMs);
+    item.insert(QStringLiteral("tsMs"), tsMs);
     m_activity_log.append(item);
+    std::stable_sort(m_activity_log.begin(), m_activity_log.end(), [](const QVariant &a, const QVariant &b) {
+        return a.toMap().value(QStringLiteral("tsMs")).toLongLong() <
+               b.toMap().value(QStringLiteral("tsMs")).toLongLong();
+    });
     while (m_activity_log.size() > 24) {
         m_activity_log.removeFirst();
     }
     saveActivityLog();
     Q_EMIT activityLogChanged();
+}
+
+void Sensors::upsertActivityEvent(const QString &text, const QString &kind, const QDateTime &atTime) {
+    const QString clean = text.trimmed();
+    if (clean.isEmpty()) return;
+    ensureActivityLogToday();
+    for (int i = m_activity_log.size() - 1; i >= 0; --i) {
+        if (m_activity_log[i].toMap().value(QStringLiteral("text")).toString() == clean) {
+            m_activity_log.removeAt(i);
+        }
+    }
+    appendActivityEvent(clean, kind, atTime);
+}
+
+void Sensors::removeActivityEventByText(const QString &text) {
+    const QString clean = text.trimmed();
+    if (clean.isEmpty()) return;
+    ensureActivityLogToday();
+    bool removed = false;
+    for (int i = m_activity_log.size() - 1; i >= 0; --i) {
+        if (m_activity_log[i].toMap().value(QStringLiteral("text")).toString() == clean) {
+            m_activity_log.removeAt(i);
+            removed = true;
+        }
+    }
+    if (removed) {
+        saveActivityLog();
+        Q_EMIT activityLogChanged();
+    }
 }
 
 void Sensors::stateCheck() {
@@ -454,15 +503,28 @@ void Sensors::process(SensorValue sensorValue) {
             }
             if (idLower == QStringLiteral("binary_sensor.tortoise_awake")) {
                 const bool nextAwake = sensorValue.state.value();
-                if (m_has_awake_state && nextAwake && !m_tortoise_awake) {
+                const QDateTime wokeDt = parseHaIsoTimestamp(sensorValue.text_value.value_or(QString()));
+                if (nextAwake && (!m_has_awake_state ? wokeDt.isValid() : !m_tortoise_awake)) {
                     ensureActivityLogToday();
                     if (m_awake_logged_date != m_activity_date) {
                         m_awake_logged_date = m_activity_date;
-                        appendActivityEvent(QStringLiteral("Woke up"), QStringLiteral("day"));
+                        appendActivityEvent(QStringLiteral("Woke up"), QStringLiteral("day"), wokeDt);
                     }
                 }
                 m_has_awake_state = true;
                 m_tortoise_awake = nextAwake;
+            }
+            if (idLower == QStringLiteral("binary_sensor.tortoise_asleep")) {
+                const bool nextAsleep = sensorValue.state.value();
+                const QDateTime asleepDt = parseHaIsoTimestamp(sensorValue.text_value.value_or(QString()));
+                if (nextAsleep && (!m_has_asleep_state ? asleepDt.isValid() : !m_tortoise_asleep)) {
+                    upsertActivityEvent(QStringLiteral("Went to bed"), QStringLiteral("night"), asleepDt);
+                } else if (m_has_asleep_state && !nextAsleep && m_tortoise_asleep) {
+                    // False-alarm nap: he got back up, so remove the tentative bedtime entry
+                    removeActivityEventByText(QStringLiteral("Went to bed"));
+                }
+                m_has_asleep_state = true;
+                m_tortoise_asleep = nextAsleep;
             }
             if (idLower == shellValidEnt) {
                 m_shell_valid = sensorValue.state.value();

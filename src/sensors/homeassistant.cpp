@@ -344,8 +344,19 @@ void HomeAssistant::handleNewStateData(QString entity_id, QVariantMap state, boo
                                          "binary_sensor.tortoise_shell_valid"),
                                      Qt::CaseInsensitive) == 0) {
             // Fail-safe for thermal shell validity only: hide shell temp if sensor goes unavailable.
-            // Other binary_sensors (in_house, in_yard, awake) ignore unavailable/unknown blips.
+            // Other binary_sensors (in_house, in_yard, awake, asleep) ignore unavailable/unknown blips.
             sensorValue.state = false;
+        }
+        if (entity_id.compare(QStringLiteral("binary_sensor.tortoise_awake"), Qt::CaseInsensitive) == 0) {
+            const QString wokeAt = attributes.value(QStringLiteral("woke_at")).toString().trimmed();
+            if (!wokeAt.isEmpty()) {
+                sensorValue.text_value = wokeAt;
+            }
+        } else if (entity_id.compare(QStringLiteral("binary_sensor.tortoise_asleep"), Qt::CaseInsensitive) == 0) {
+            const QString asleepAt = attributes.value(QStringLiteral("asleep_at")).toString().trimmed();
+            if (!asleepAt.isEmpty()) {
+                sensorValue.text_value = asleepAt;
+            }
         }
     } else if (entity_id.compare(haEntityOrDefault(m_settings, HAHouseBoxEntityKey,
                                      "sensor.tortoise_house_box"),

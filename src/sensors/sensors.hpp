@@ -200,7 +200,9 @@ private:
     void loadActivityLog();
     void saveActivityLog();
     void ensureActivityLogToday();
-    void appendActivityEvent(const QString &text, const QString &kind);
+    void appendActivityEvent(const QString &text, const QString &kind, const QDateTime &atTime = QDateTime());
+    void upsertActivityEvent(const QString &text, const QString &kind, const QDateTime &atTime = QDateTime());
+    void removeActivityEventByText(const QString &text);
 
     QElapsedTimer m_elapsedTimer;
 
@@ -325,6 +327,8 @@ private:
     bool m_tortoise_awake = false;
     bool m_has_awake_state = false;
     QString m_awake_logged_date;
+    bool m_tortoise_asleep = false;
+    bool m_has_asleep_state = false;
     QString m_activity_date;
     QVariantList m_activity_log;
 };
