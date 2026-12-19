@@ -715,6 +715,7 @@ ApplicationWindow {
         var list = window.activeCameras
         if (idx >= 0 && idx < list.length) {
             settings.activeCameraKey = list[idx].name
+            settings.sync()
             sensors.notifyCameraSelected(list[idx].title)
         }
     }
@@ -737,9 +738,13 @@ ApplicationWindow {
         if (targetIdx < 0) {
             targetIdx = (cameraSwitcher.currentIndex >= 0 && cameraSwitcher.currentIndex < list.length)
                 ? cameraSwitcher.currentIndex : 0
-            settings.activeCameraKey = list[targetIdx].name
+            // Never overwrite a saved camera key before go2rtc finishes populating all streams
+            if (saved.length === 0) {
+                settings.activeCameraKey = list[targetIdx].name
+                settings.sync()
+            }
         }
-        if (cameraSwitcher.currentIndex !== targetIdx) {
+        if (targetIdx < cameraSwitcher.count && cameraSwitcher.currentIndex !== targetIdx) {
             cameraSwitcher.currentIndex = targetIdx
         }
     }
@@ -981,7 +986,8 @@ ApplicationWindow {
                     (list[i].name || "").toLowerCase() === target ||
                     (list[i].streamName || "").toLowerCase() === target) {
                     settings.activeCameraKey = list[i].name
-                    if (cameraSwitcher.currentIndex !== i) {
+                    settings.sync()
+                    if (i < cameraSwitcher.count && cameraSwitcher.currentIndex !== i) {
                         cameraSwitcher.currentIndex = i
                     }
                     break
@@ -1247,6 +1253,9 @@ ApplicationWindow {
                 onCountChanged: {
                     if (count > 0 && currentIndex >= count) {
                         currentIndex = count - 1
+                    }
+                    if (count > 0 && count >= window.activeCameras.length) {
+                        window.restoreSavedCamera()
                     }
                 }
 
