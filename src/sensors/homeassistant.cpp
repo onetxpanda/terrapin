@@ -371,31 +371,21 @@ void HomeAssistant::reapplyCachedStates() {
 }
 
 bool HomeAssistant::isNightAt(const QDateTime &dtUtc) const {
-    if (!m_has_location || !dtUtc.isValid()) {
+    if (!m_has_sun || !dtUtc.isValid()) {
         return false;
     }
-    // NOAA / Meeus low-precision solar elevation (accurate to ~0.03 deg)
-    constexpr double kDegToRad = 3.14159265358979323846 / 180.0;
-    constexpr double kRadToDeg = 180.0 / 3.14159265358979323846;
-    const double jd = static_cast<double>(dtUtc.toMSecsSinceEpoch()) / 86400000.0 + 2440587.5;
-    const double n = jd - 2451545.0;
-    const double L = std::fmod(std::fmod(280.460 + 0.9856474 * n, 360.0) + 360.0, 360.0);
-    const double g = std::fmod(std::fmod(357.528 + 0.9856003 * n, 360.0) + 360.0, 360.0) * kDegToRad;
-    const double lam = (L + 1.915 * std::sin(g) + 0.020 * std::sin(2.0 * g)) * kDegToRad;
-    const double eps = (23.439 - 0.0000004 * n) * kDegToRad;
-    const double dec = std::asin(std::sin(eps) * std::sin(lam));
-    const double ra = std::atan2(std::cos(eps) * std::sin(lam), std::cos(lam));
-    const double gmst = std::fmod(std::fmod(280.46061837 + 360.98564736629 * n, 360.0) + 360.0, 360.0);
-    const double ha = std::fmod(std::fmod(gmst + m_longitude, 360.0) + 360.0, 360.0) * kDegToRad - ra;
-    const double lat = m_latitude * kDegToRad;
-    const double sinAlt = std::clamp(std::sin(lat) * std::sin(dec) + std::cos(lat) * std::cos(dec) * std::cos(ha), -1.0, 1.0);
-    const double elevDeg = std::asin(sinAlt) * kRadToDeg;
-    return elevDeg < -0.833;
+    // Uses HA sun.sun's own next_setting / next_rising directly:
+    // Daytime: next_setting < next_rising -> night is [next_setting, next_rising)
+    // Nighttime: next_rising < next_setting -> night is < next_rising or >= next_setting
+    if (m_sun_next_setting < m_sun_next_rising) {
+        return dtUtc >= m_sun_next_setting && dtUtc < m_sun_next_rising;
+    }
+    return dtUtc < m_sun_next_rising || dtUtc >= m_sun_next_setting;
 }
 
 QString HomeAssistant::adjustWeatherConditionForSun(const QString &cond, const QDateTime &dtUtc) const {
     const QString c = cond.trimmed().toLower();
-    if (!m_has_location || !dtUtc.isValid() || c.isEmpty()) {
+    if (!m_has_sun || !dtUtc.isValid() || c.isEmpty()) {
         return c;
     }
     if (isNightAt(dtUtc)) {
@@ -413,9 +403,8 @@ void HomeAssistant::requestWeatherForecast() {
         return;
     }
 
-    // Re-evaluate NOW weather icon day/night phase on each 15-min tick so sunset/sunrise transitions cleanly
     const QString configuredWeather = haEntityOrDefault(m_settings, HAWeatherEntityKey, "weather.home");
-    if (m_has_location && m_stateCache.contains(configuredWeather)) {
+    if (m_has_sun && m_stateCache.contains(configuredWeather)) {
         handleNewStateData(configuredWeather, m_stateCache.value(configuredWeather), true);
     }
 
@@ -598,15 +587,24 @@ void HomeAssistant::handleNewStateData(QString entity_id, QVariantMap state, boo
     }
 
     const QVariantMap attributes = state.value("attributes").toMap();
-    if (entity_id == QStringLiteral("zone.home")) {
-        bool okLat = false, okLon = false;
-        const double lat = attributes.value(QStringLiteral("latitude")).toDouble(&okLat);
-        const double lon = attributes.value(QStringLiteral("longitude")).toDouble(&okLon);
-        if (okLat && okLon && std::isfinite(lat) && std::isfinite(lon)) {
-            m_latitude = lat;
-            m_longitude = lon;
-            m_has_location = true;
+    if (entity_id == QStringLiteral("sun.sun")) {
+        const QDateTime rise = QDateTime::fromString(attributes.value(QStringLiteral("next_rising")).toString(), Qt::ISODate).toUTC();
+        const QDateTime set = QDateTime::fromString(attributes.value(QStringLiteral("next_setting")).toString(), Qt::ISODate).toUTC();
+        if (rise.isValid() && set.isValid()) {
+            const bool below = (state.value(QStringLiteral("state")).toString() == QStringLiteral("below_horizon"));
+            const bool horizonChanged = m_has_sun && (below != m_sun_below_horizon);
+            m_sun_below_horizon = below;
+            m_sun_next_rising = rise;
+            m_sun_next_setting = set;
+            m_has_sun = true;
+            if (horizonChanged && !deferEntityEmit) {
+                const QString configuredWeather = haEntityOrDefault(m_settings, HAWeatherEntityKey, "weather.home");
+                if (m_stateCache.contains(configuredWeather)) {
+                    handleNewStateData(configuredWeather, m_stateCache.value(configuredWeather), true);
+                }
+            }
         }
+        return;
     }
     if (entity_id.startsWith(QStringLiteral("weather."))) {
         const int supportedFeatures = attributes.value("supported_features").toInt();

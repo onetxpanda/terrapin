@@ -99,9 +99,10 @@ private:
 
     long long m_last_ha_request = 0;
     bool m_initial_states_loaded = false;
-    bool m_has_location = false;
-    double m_latitude = 0.0;
-    double m_longitude = 0.0;
+    bool m_has_sun = false;
+    bool m_sun_below_horizon = false;
+    QDateTime m_sun_next_rising;
+    QDateTime m_sun_next_setting;
     QString m_forecast_entity;
     QSet<QString> m_hourlyWeatherEntities;
     QSet<QString> m_watchedEntities;
