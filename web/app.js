@@ -1507,7 +1507,7 @@
       { key: 'showTimeOverlay', title: 'Clock', sub: 'Current time inside the HUD' },
       { key: 'showTortoiseTag', title: 'Tortoise Temp Tag', sub: 'Shell temperature callout on Pickle' },
       { key: 'showTortoiseBox', title: 'Tortoise Bounding Box', sub: 'Subtle corner brackets around Pickle' },
-      { key: 'avoidTortoiseOverlays', title: 'Auto-Move Overlays', sub: 'Temporarily shift PiP & Banner to an empty corner away from Pickle, then return' },
+      { key: 'avoidTortoiseOverlays', title: 'Auto-Move Overlays', sub: 'Temporarily shift PiP, banners & widgets to an empty corner away from Pickle, then return' },
     ];
     body.innerHTML = `
       <div class="insp-toggle-list">
@@ -2950,7 +2950,7 @@
           <div class="tile-icon">${ICONS.pip}</div>
           <div class="tile-body">
             <div class="tile-title">Auto-Move Overlays</div>
-            <div class="tile-sub">Move PiP &amp; banners to an empty corner away from Pickle</div>
+            <div class="tile-sub">Move PiP, banners &amp; widgets to an empty corner away from Pickle</div>
           </div>
           <span class="pill-badge${ov.avoidTortoiseOverlays ? ' on' : ''}">${ov.avoidTortoiseOverlays ? 'ON' : 'OFF'}</span>
         </button>

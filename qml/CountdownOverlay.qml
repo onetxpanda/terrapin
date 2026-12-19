@@ -14,6 +14,7 @@ Item {
     property real customMidH: -1
 
     readonly property bool isMid: position === "mid-left" || position === "mid-right"
+    readonly property real naturalWidth: pill.implicitWidth
     readonly property real naturalHeight: Math.max(60, row.implicitHeight + 20)
 
     property string countdownText: "--:--:--"
@@ -58,12 +59,12 @@ Item {
     height: (isMid && customMidH > 0) ? Math.round(customMidH) : pill.implicitHeight
 
     x: {
-        if (position === "mid-left" || position === "bottom-left") return edgeMargin
+        if (position === "top-left" || position === "mid-left" || position === "bottom-left") return edgeMargin
         if (position === "top-right" || position === "mid-right" || position === "bottom-right") return Math.round(parentW - width - edgeMargin)
         return Math.round((parentW - width) * 0.5)
     }
     y: {
-        if (position === "top-center" || position === "top-right") return edgeMargin
+        if (position === "top-left" || position === "top-center" || position === "top-right") return edgeMargin
         if (position === "mid-left" || position === "mid-right") {
             return customMidY >= 0 ? Math.round(customMidY) : Math.round((parentH - bottomOffset - height) * 0.5)
         }
