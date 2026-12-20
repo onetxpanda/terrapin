@@ -162,49 +162,63 @@ ApplicationWindow {
                 preferred: window.preferredPipCorner,
                 width: (typeof pipOverlay !== "undefined" && pipOverlay) ? pipOverlay.width : 545,
                 naturalHeight: (typeof pipOverlay !== "undefined" && pipOverlay) ? pipOverlay.naturalHeight : 320,
-                actualHeight: (typeof pipOverlay !== "undefined" && pipOverlay) ? pipOverlay.height : 320
+                actualHeight: (typeof pipOverlay !== "undefined" && pipOverlay) ? pipOverlay.naturalHeight : 320
             },
             news: {
                 active: window.breakingNewsEnabled && window.breakingNewsHeadline.length > 0,
                 preferred: window.activeBreakingNewsPosition,
                 width: (typeof newsOverlay !== "undefined" && newsOverlay) ? newsOverlay.width : 545,
                 naturalHeight: (typeof newsOverlay !== "undefined" && newsOverlay) ? newsOverlay.naturalHeight : 135,
-                actualHeight: (typeof newsOverlay !== "undefined" && newsOverlay) ? newsOverlay.height : 135
+                actualHeight: (typeof newsOverlay !== "undefined" && newsOverlay) ? newsOverlay.naturalHeight : 135
             },
             activity: {
                 active: !!(typeof activityLogOverlay !== "undefined" && activityLogOverlay && activityLogOverlay.active),
                 preferred: window.preferredActivityCorner,
                 width: (typeof activityLogOverlay !== "undefined" && activityLogOverlay) ? activityLogOverlay.width : 545,
                 naturalHeight: (typeof activityLogOverlay !== "undefined" && activityLogOverlay) ? activityLogOverlay.naturalHeight : 120,
-                actualHeight: (typeof activityLogOverlay !== "undefined" && activityLogOverlay) ? activityLogOverlay.height : 120
+                actualHeight: (typeof activityLogOverlay !== "undefined" && activityLogOverlay) ? activityLogOverlay.naturalHeight : 120
             },
             bio: {
                 active: !!(typeof bioCardOverlay !== "undefined" && bioCardOverlay && bioCardOverlay.shouldShow),
                 preferred: window.preferredBioCorner,
                 width: (typeof bioCardOverlay !== "undefined" && bioCardOverlay) ? bioCardOverlay.width : 545,
                 naturalHeight: (typeof bioCardOverlay !== "undefined" && bioCardOverlay) ? bioCardOverlay.naturalHeight : 180,
-                actualHeight: (typeof bioCardOverlay !== "undefined" && bioCardOverlay) ? bioCardOverlay.height : 180
+                actualHeight: (typeof bioCardOverlay !== "undefined" && bioCardOverlay) ? bioCardOverlay.naturalHeight : 180
             },
             countdown: {
                 active: !!(typeof countdownOverlay !== "undefined" && countdownOverlay && countdownOverlay.active),
                 preferred: window.preferredCountdownPosition,
                 width: (typeof countdownOverlay !== "undefined" && countdownOverlay) ? countdownOverlay.naturalWidth : 280,
                 naturalHeight: (typeof countdownOverlay !== "undefined" && countdownOverlay) ? countdownOverlay.naturalHeight : 64,
-                actualHeight: (typeof countdownOverlay !== "undefined" && countdownOverlay) ? countdownOverlay.height : 64
+                actualHeight: (typeof countdownOverlay !== "undefined" && countdownOverlay) ? countdownOverlay.naturalHeight : 64
             },
             watermark: {
                 active: !!(typeof watermarkOverlay !== "undefined" && watermarkOverlay && watermarkOverlay.active),
                 preferred: window.preferredWatermarkCorner,
                 width: (typeof watermarkOverlay !== "undefined" && watermarkOverlay) ? watermarkOverlay.width : 220,
                 naturalHeight: (typeof watermarkOverlay !== "undefined" && watermarkOverlay) ? watermarkOverlay.naturalHeight : 64,
-                actualHeight: (typeof watermarkOverlay !== "undefined" && watermarkOverlay) ? watermarkOverlay.height : 64
+                actualHeight: (typeof watermarkOverlay !== "undefined" && watermarkOverlay) ? watermarkOverlay.naturalHeight : 64
             }
         }
     })
 
+    property bool pendingLayoutImmediate: false
+
     function syncOverlayLayout(immediate) {
-        if (typeof overlayLayout !== "undefined" && overlayLayout) {
-            overlayLayout.updateFromQml(window.layoutInputSnapshot, !!immediate)
+        if (immediate) pendingLayoutImmediate = true
+        if (!layoutSyncTimer.running) layoutSyncTimer.start()
+    }
+
+    Timer {
+        id: layoutSyncTimer
+        interval: 0
+        repeat: false
+        onTriggered: {
+            var imm = window.pendingLayoutImmediate
+            window.pendingLayoutImmediate = false
+            if (typeof overlayLayout !== "undefined" && overlayLayout) {
+                overlayLayout.updateFromQml(window.layoutInputSnapshot, imm)
+            }
         }
     }
 

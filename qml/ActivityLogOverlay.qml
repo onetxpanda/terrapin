@@ -15,7 +15,21 @@ Item {
     property real customMidH: -1
 
     readonly property bool isMid: corner === "mid-left" || corner === "mid-right"
-    readonly property real naturalHeight: Math.max(showHeader ? 120 : 72, col.implicitHeight + 36)
+    readonly property int eligibleCount: {
+        var raw = items || []
+        var c = 0
+        for (var i = 0; i < raw.length; ++i) {
+            if (raw[i] && raw[i].display !== false) ++c
+        }
+        return c
+    }
+    // Intrinsic height independent of customMidH so OverlayLayout mid-slot sizing
+    // can never feed back into naturalHeight and cause a QML binding loop.
+    readonly property real naturalHeight: {
+        var rows = Math.max(1, Math.min(Math.max(1, Math.min(6, maxItems)), eligibleCount))
+        var chromeH = showHeader ? 96 : 36
+        return Math.max(showHeader ? 120 : 72, chromeH + rows * 44)
+    }
 
     readonly property var displayItems: {
         var raw = items || []

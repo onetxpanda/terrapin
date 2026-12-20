@@ -83,14 +83,46 @@ for el in vah264enc vah264lpenc vah264dec vah265dec vapostproc; do
     fi
 done
 
-weston --backend=headless --use-gl --shell=kiosk-shell.so --no-config \
-       --width=1280 --height=720 --socket="$WAYLAND_DISPLAY" --idle-time=0 &
-WESTON_PID=$!
-trap 'kill $WESTON_PID 2>/dev/null || true' EXIT
+STOPPING=0
+APP_PID=""
+cleanup() {
+    STOPPING=1
+    if [[ -n "$APP_PID" ]]; then
+        kill -TERM "$APP_PID" 2>/dev/null || true
+    fi
+    if [[ -n "${WESTON_PID:-}" ]]; then
+        kill "$WESTON_PID" 2>/dev/null || true
+    fi
+}
+trap cleanup TERM INT EXIT
 
-for _ in $(seq 1 50); do
-    [[ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]] && break
-    sleep 0.1
+start_weston() {
+    weston --backend=headless --use-gl --shell=kiosk-shell.so --no-config \
+           --width=1280 --height=720 --socket="$WAYLAND_DISPLAY" --idle-time=0 &
+    WESTON_PID=$!
+    for _ in $(seq 1 50); do
+        [[ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]] && break
+        sleep 0.1
+    done
+}
+
+start_weston
+
+while [[ "$STOPPING" -eq 0 ]]; do
+    if ! kill -0 "$WESTON_PID" 2>/dev/null || [[ ! -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]]; then
+        rm -f "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
+        start_weston
+    fi
+    set +e
+    /usr/local/bin/terrapin --headless &
+    APP_PID=$!
+    wait "$APP_PID"
+    RC=$?
+    APP_PID=""
+    set -e
+    if [[ "$STOPPING" -ne 0 || "$RC" -eq 0 ]]; then
+        exit "$RC"
+    fi
+    echo "Terrapin exited with code $RC; restarting in 2s..." >&2
+    sleep 2
 done
-
-exec /usr/local/bin/terrapin --headless

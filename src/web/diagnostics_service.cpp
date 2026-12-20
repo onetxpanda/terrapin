@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdlib>
 
+#include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLoggingCategory>
@@ -14,6 +15,7 @@
 #include <QVariantMap>
 
 #include "../httplib.h"
+#include "../uiwatchdog.h"
 #include "../util.hpp"
 #include "../sensors/sensors.hpp"
 #include "../sensors/sensortypes.hpp"
@@ -234,10 +236,43 @@ void DiagnosticsService::startHttpServer(int port, UiThreadRunner runOnUiThread,
         res.set_header("Cache-Control", "no-store");
         res.set_content(QJsonDocument(obj).toJson(QJsonDocument::Compact).toStdString(), "application/json");
     };
+    auto readLastHangLog = []() -> QString {
+        QFile f(UiWatchdogState::hangLogPath());
+        if (!f.exists() || !f.open(QIODevice::ReadOnly)) {
+            return QString();
+        }
+        return QString::fromUtf8(f.read(32768));
+    };
+
     m_server->Get("/api/health", [sendDiagJson](const httplib::Request &, httplib::Response &res) {
-        sendDiagJson(res, QJsonObject{{"ok", true}});
+        const qint64 blockedMs = UiWatchdogState::currentBlockedMs();
+        const bool ok = blockedMs < 15000;
+        sendDiagJson(res, QJsonObject{{"ok", ok}, {"uiBlockedMs", blockedMs}}, ok ? 200 : 503);
     });
-    m_server->Get("/api/diagnostics", [runOnUiThread = std::move(runOnUiThread), buildDiag = std::move(buildDiag), sendDiagJson](
+
+    // Lock-free of the Qt UI thread: always works even if the UI thread is hung.
+    m_server->Get("/api/logs", [sendDiagJson, readLastHangLog](const httplib::Request &req, httplib::Response &res) {
+        int lines = 120;
+        if (req.has_param("lines")) {
+            lines = std::max(0, std::min(120, std::atoi(req.get_param_value("lines").c_str())));
+        }
+        QJsonArray logs;
+        for (const QString &l : getRecentLogLines(lines)) {
+            logs.append(l);
+        }
+        QJsonObject out{
+            {"ok", true},
+            {"uiBlockedMs", UiWatchdogState::currentBlockedMs()},
+            {"recentLogs", logs}
+        };
+        const QString hang = readLastHangLog();
+        if (!hang.isEmpty()) {
+            out.insert("lastHangLog", hang);
+        }
+        sendDiagJson(res, out);
+    });
+
+    m_server->Get("/api/diagnostics", [runOnUiThread = std::move(runOnUiThread), buildDiag = std::move(buildDiag), sendDiagJson, readLastHangLog](
                                           const httplib::Request &req, httplib::Response &res) {
         int lines = 80;
         if (req.has_param("lines")) {
@@ -245,8 +280,26 @@ void DiagnosticsService::startHttpServer(int port, UiThreadRunner runOnUiThread,
         }
         QJsonObject out;
         if (!runOnUiThread([&]() { out = buildDiag(lines); })) {
-            sendDiagJson(res, QJsonObject{{"error", "UI thread timeout"}}, 503);
+            QJsonArray logs;
+            for (const QString &l : getRecentLogLines(lines)) {
+                logs.append(l);
+            }
+            QJsonObject errObj{
+                {"error", "UI thread timeout"},
+                {"uiBlockedMs", UiWatchdogState::currentBlockedMs()},
+                {"recentLogs", logs}
+            };
+            const QString hang = readLastHangLog();
+            if (!hang.isEmpty()) {
+                errObj.insert("lastHangLog", hang);
+            }
+            sendDiagJson(res, errObj, 503);
             return;
+        }
+        out.insert("uiBlockedMs", UiWatchdogState::currentBlockedMs());
+        const QString hang = readLastHangLog();
+        if (!hang.isEmpty()) {
+            out.insert("lastHangLog", hang);
         }
         sendDiagJson(res, out);
     });

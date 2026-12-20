@@ -203,6 +203,14 @@ private:
     std::array<MidSlot, ItemCount> m_midSlots;
     bool m_needsDwellTick = false;
     int m_revision = 0;
+
+    // Re-entrancy guard: prevents QML bindings triggered by layoutChanged() from
+    // synchronously re-entering resolveInternal() in an infinite binding loop.
+    bool m_inResolve = false;
+    bool m_hasPendingSnapshot = false;
+    bool m_pendingImmediate = false;
+    bool m_flushScheduled = false;
+    LayoutSnapshot m_pendingSnapshot;
 };
 
 #endif // OVERLAY_LAYOUT_HPP

@@ -533,35 +533,25 @@ void GSTCameraItem::stopInternal() {
     m_busCtx = nullptr;
     m_capsCtx = nullptr;
 
-    if (m_decInPad) {
-        if (m_decInProbeId != 0) {
-            gst_pad_remove_probe(m_decInPad, m_decInProbeId);
-            m_decInProbeId = 0;
-        }
-        gst_object_unref(m_decInPad);
-        m_decInPad = nullptr;
-    }
-    if (m_decOutPad) {
-        if (m_decOutProbeId != 0) {
-            gst_pad_remove_probe(m_decOutPad, m_decOutProbeId);
-            m_decOutProbeId = 0;
-        }
-        gst_object_unref(m_decOutPad);
-        m_decOutPad = nullptr;
-    }
+    // Detach all pad/probe/signal handles locally without acquiring GStreamer pad
+    // stream locks on the Qt main thread (m_alive=false already disables every
+    // callback immediately). The teardown thread cleans them up after NULL.
+    GstPad *decInPad = m_decInPad;
+    gulong decInProbeId = m_decInProbeId;
+    m_decInPad = nullptr;
+    m_decInProbeId = 0;
 
-    if (m_sinkPad) {
-        if (m_bufferProbeId != 0) {
-            gst_pad_remove_probe(m_sinkPad, m_bufferProbeId);
-            m_bufferProbeId = 0;
-        }
-        if (m_capsSignalId != 0) {
-            g_signal_handler_disconnect(m_sinkPad, m_capsSignalId);
-            m_capsSignalId = 0;
-        }
-        gst_object_unref(m_sinkPad);
-        m_sinkPad = nullptr;
-    }
+    GstPad *decOutPad = m_decOutPad;
+    gulong decOutProbeId = m_decOutProbeId;
+    m_decOutPad = nullptr;
+    m_decOutProbeId = 0;
+
+    GstPad *sinkPad = m_sinkPad;
+    gulong bufferProbeId = m_bufferProbeId;
+    gulong capsSignalId = m_capsSignalId;
+    m_sinkPad = nullptr;
+    m_bufferProbeId = 0;
+    m_capsSignalId = 0;
 
     GstElement *sink = m_qmlglsink;
     m_qmlglsink = nullptr;
@@ -579,9 +569,26 @@ void GSTCameraItem::stopInternal() {
             gst_object_unref(bus);
         }
 
-        std::thread([pipeline]() {
+        std::thread([pipeline, decInPad, decInProbeId, decOutPad, decOutProbeId, sinkPad, bufferProbeId, capsSignalId]() {
             gst_element_set_state(pipeline, GST_STATE_NULL);
+            if (decInPad) {
+                if (decInProbeId != 0) gst_pad_remove_probe(decInPad, decInProbeId);
+                gst_object_unref(decInPad);
+            }
+            if (decOutPad) {
+                if (decOutProbeId != 0) gst_pad_remove_probe(decOutPad, decOutProbeId);
+                gst_object_unref(decOutPad);
+            }
+            if (sinkPad) {
+                if (bufferProbeId != 0) gst_pad_remove_probe(sinkPad, bufferProbeId);
+                if (capsSignalId != 0) g_signal_handler_disconnect(sinkPad, capsSignalId);
+                gst_object_unref(sinkPad);
+            }
             gst_object_unref(pipeline);
         }).detach();
+    } else {
+        if (decInPad) gst_object_unref(decInPad);
+        if (decOutPad) gst_object_unref(decOutPad);
+        if (sinkPad) gst_object_unref(sinkPad);
     }
 }

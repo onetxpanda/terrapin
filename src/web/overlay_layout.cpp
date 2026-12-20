@@ -5,6 +5,7 @@
 #include <vector>
 
 #include <QDateTime>
+#include <QTimer>
 
 namespace {
 
@@ -723,11 +724,35 @@ void OverlayLayout::resolveInternal(bool forceImmediate, int64_t nowMs) {
     if (m_resolvedHudCorner != oldHudCorner || m_hudMidSlot != oldHudMidSlot ||
         m_resolved != oldResolved || m_midSlots != oldMidSlots || m_needsDwellTick != oldNeedsDwell) {
         ++m_revision;
+        m_inResolve = true;
         Q_EMIT layoutChanged();
+        m_inResolve = false;
     }
 }
 
 void OverlayLayout::updateSnapshot(const LayoutSnapshot &snapshot, bool immediate, int64_t nowMs) {
+    if (m_inResolve) {
+        // Coalesce re-entrant calls triggered synchronously by QML layoutChanged() bindings
+        // onto the next event loop turn so an infinite binding loop is impossible.
+        m_pendingSnapshot = snapshot;
+        m_hasPendingSnapshot = true;
+        m_pendingImmediate = m_pendingImmediate || immediate;
+        if (!m_flushScheduled) {
+            m_flushScheduled = true;
+            QTimer::singleShot(0, this, [this]() {
+                m_flushScheduled = false;
+                if (!m_hasPendingSnapshot) {
+                    return;
+                }
+                const LayoutSnapshot next = m_pendingSnapshot;
+                const bool imm = m_pendingImmediate;
+                m_hasPendingSnapshot = false;
+                m_pendingImmediate = false;
+                updateSnapshot(next, imm, -1);
+            });
+        }
+        return;
+    }
     m_snap = snapshot;
     resolveInternal(immediate, nowMs);
 }
