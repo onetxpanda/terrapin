@@ -1,5 +1,6 @@
 #include "v4l2_m2m_h264_encoder.hpp"
 
+#include <algorithm>
 #include <system_error>
 #include <filesystem>
 
@@ -312,9 +313,10 @@ void V4l2m2mh264::init()
     init_output_buffers();
     init_capture_buffers();
 
+    const int gopFrames = std::max(1, m_framerate * 2); // 2-second GOP (YouTube Live recommended)
     set_framerate(m_framerate);
-    set_i_period(m_framerate);
-    set_gop_size(m_framerate);
+    set_i_period(gopFrames);
+    set_gop_size(gopFrames);
 
     set_bitrate(m_bitrate);
 

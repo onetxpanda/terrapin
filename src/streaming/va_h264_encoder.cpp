@@ -230,17 +230,18 @@ void VaH264Encoder::teardownPipelineLocked() {
 
 bool VaH264Encoder::buildPipelineFor(const QString &backend, InputCapsMode mode) {
     const int kbps = std::max(500, m_bitrate / 1000);
+    const int gopFrames = std::max(1, m_framerate * 2); // 2-second GOP (YouTube Live recommended)
     QString encChain;
     if (backend == QStringLiteral("vah264enc") || backend == QStringLiteral("vah264lpenc")) {
         QString postproc = hasGstElement("vapostproc") ? QStringLiteral("vapostproc name=vpost ! ") : QString();
-        encChain = QStringLiteral("%1%2 name=enc bitrate=%3 key-int-max=%4 rate-control=cbr b-frames=0 target-usage=6")
-            .arg(postproc, backend).arg(kbps).arg(m_framerate);
+        encChain = QStringLiteral("%1%2 name=enc bitrate=%3 key-int-max=%4 rate-control=cbr b-frames=0 target-usage=4")
+            .arg(postproc, backend).arg(kbps).arg(gopFrames);
     } else if (backend == QStringLiteral("nvh264enc")) {
         encChain = QStringLiteral("nvh264enc name=enc bitrate=%1 gop-size=%2 preset=p5 repeat-sequence-header=true")
-            .arg(kbps).arg(m_framerate);
+            .arg(kbps).arg(gopFrames);
     } else {
         encChain = QStringLiteral("x264enc name=enc tune=zerolatency speed-preset=veryfast bitrate=%1 key-int-max=%2 bframes=0")
-            .arg(kbps).arg(m_framerate);
+            .arg(kbps).arg(gopFrames);
     }
 
     QString inputCaps;
@@ -267,7 +268,7 @@ bool VaH264Encoder::buildPipelineFor(const QString &backend, InputCapsMode mode)
         "%1 ! "
         "%2 ! "
         "video/x-h264,profile=high ! "
-        "h264parse config-interval=1 ! "
+        "h264parse config-interval=-1 ! "
         "video/x-h264,stream-format=byte-stream,alignment=au ! "
         "appsink name=sink sync=false emit-signals=false max-buffers=4 drop=true"
     ).arg(inputCaps, encChain);
