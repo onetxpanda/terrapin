@@ -564,45 +564,43 @@ Item {
                 color: "#1AFFFFFF"
             }
 
-            // House footer: Shell (always shown when strictly valid) + Floor + Yard
-            // Wrapped in a zero-min-width Item so text width changes (e.g. Shell crossing 100°F)
-            // can never inflate cardCol's layout width or shift upper HUD rows horizontally.
+            // House footer: fixed 3-column positions (Floor left, Shell center, Yard right)
+            // so Floor and Yard never shift or resize when Shell appears/hides.
             Item {
                 visible: !hud.isYard
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
-                implicitHeight: footerRow.implicitHeight
+                implicitHeight: Math.max(floorFooterText.implicitHeight, shellFooterText.implicitHeight, yardFooterText.implicitHeight)
 
-                RowLayout {
-                    id: footerRow
+                Text {
+                    id: floorFooterText
                     anchors.left: parent.left
+                    anchors.verticalCenter: parent.verticalCenter
+                    textFormat: Text.RichText
+                    text: "Floor: <b style='color:#FFFFFF;'>" + hud.fmtTemp(hud.floorTemp, hud.hasFloorTemp, "°F") + "</b>"
+                    color: "#CBD5E1"
+                    font.pixelSize: 21
+                }
+
+                Text {
+                    id: shellFooterText
+                    visible: hud.hasShellTemp
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    anchors.verticalCenter: parent.verticalCenter
+                    textFormat: Text.RichText
+                    text: "Shell: <b style='color:#FFFFFF;'>" + hud.fmtTemp(hud.shellTemp, hud.hasShellTemp, "°F") + "</b>"
+                    color: "#CBD5E1"
+                    font.pixelSize: 21
+                }
+
+                Text {
+                    id: yardFooterText
                     anchors.right: parent.right
                     anchors.verticalCenter: parent.verticalCenter
-                    spacing: 8
-
-                    Text {
-                        visible: hud.hasShellTemp
-                        textFormat: Text.RichText
-                        text: "Shell: <b style='color:#FFFFFF;'>" + hud.fmtTemp(hud.shellTemp, hud.hasShellTemp, "°F") + "</b>"
-                        color: "#CBD5E1"
-                        font.pixelSize: 21
-                    }
-
-                    Text {
-                        Layout.fillWidth: true
-                        horizontalAlignment: hud.hasShellTemp ? Text.AlignHCenter : Text.AlignLeft
-                        textFormat: Text.RichText
-                        text: "Floor: <b style='color:#FFFFFF;'>" + hud.fmtTemp(hud.floorTemp, hud.hasFloorTemp, "°F") + "</b>"
-                        color: "#CBD5E1"
-                        font.pixelSize: hud.hasShellTemp ? 21 : 24
-                    }
-
-                    Text {
-                        textFormat: Text.RichText
-                        text: "Yard: <b style='color:#FFFFFF;'>" + hud.fmtTemp(hud.yardTemp, hud.hasYardTemp, "°F") + "</b>"
-                        color: "#CBD5E1"
-                        font.pixelSize: hud.hasShellTemp ? 21 : 24
-                    }
+                    textFormat: Text.RichText
+                    text: "Yard: <b style='color:#FFFFFF;'>" + hud.fmtTemp(hud.yardTemp, hud.hasYardTemp, "°F") + "</b>"
+                    color: "#CBD5E1"
+                    font.pixelSize: 21
                 }
             }
         }

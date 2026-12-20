@@ -37,8 +37,10 @@
 
 #define MAX_TIME_BLOCKED 500 // ms
 
-Q_DECLARE_LOGGING_CATEGORY(uidelays)
-Q_LOGGING_CATEGORY(uidelays, "uidelays")
+inline const QLoggingCategory &uidelays() {
+    static const QLoggingCategory category("uidelays");
+    return category;
+}
 
 namespace UiWatchdogState {
 inline std::atomic<qint64> g_uiBlockedMs{0};
