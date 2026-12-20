@@ -23,10 +23,10 @@ root.innerHTML = `
         <button type="button" class="tab" data-tab="settings" title="Settings">${ICONS.settings}<span>Settings</span></button>
       </div>
       ${!EMBED ? `
-        <div class="onair-control" title="Switches the live YouTube broadcast camera">
+        <div class="onair-control" title="Switches the live stream camera">
           <span class="onair-dot"></span>
-          <span class="onair-label">On Air</span>
-          <select id="liveCamSelect" class="onair-select" aria-label="On Air live camera">
+          <span class="onair-label">Live Camera</span>
+          <select id="liveCamSelect" class="onair-select" aria-label="Live stream camera">
             <option value="">Loading…</option>
           </select>
         </div>

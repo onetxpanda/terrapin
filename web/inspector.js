@@ -824,7 +824,7 @@ function renderActivityLogPanelHtml(actCfg) {
         const isShown = shownSet.has(idx);
         const cls = isShown ? 'is-shown' : (!isDispFlag ? 'is-hidden' : 'is-aged');
         const badge = isShown
-          ? `<span class="act-ev-badge ${widgetOn ? 'on-air' : 'shown'}" title="${widgetOn ? 'Currently displayed in the overlay widget' : 'Will display when Activity Log overlay is placed'}">${widgetOn ? 'On Air' : 'Display'}</span>`
+          ? `<span class="act-ev-badge ${widgetOn ? 'on-air' : 'shown'}" title="${widgetOn ? 'Currently shown in the overlay widget' : 'Will show when Activity Log overlay is placed'}">Shown</span>`
           : (!isDispFlag
               ? '<span class="act-ev-badge hidden" title="display: false — skipped by the overlay widget">Hidden</span>'
               : `<span class="act-ev-badge aged" title="Older than the ${maxItems}-row widget cap">Older</span>`);
@@ -842,7 +842,6 @@ function renderActivityLogPanelHtml(actCfg) {
     <div class="act-log-head">
       <span class="insp-label" style="margin:0;">Today's Events</span>
       <div class="act-log-meta">
-        ${status ? `<span class="act-status-pill">${esc(status)}</span>` : ''}
         <span>${shownCount} shown · ${events.length} total</span>
       </div>
     </div>
@@ -989,7 +988,7 @@ function updateOfflineBannerDom() {
   el.style.display = 'flex';
   el.innerHTML = `
     <span>Editing <strong>${esc(editName)}</strong> layout — live stream stays on <strong>${esc(liveName)}</strong></span>
-    <button type="button" class="btn btn-primary btn-small" id="btnPutOnAir">Put ${esc(editName)} On Air</button>
+    <button type="button" class="btn btn-primary btn-small" id="btnPutOnAir">Switch Live to ${esc(editName)}</button>
   `;
   const btn = document.getElementById('btnPutOnAir');
   if (btn && editCam) {
@@ -1854,7 +1853,7 @@ export function updateCameraListDom() {
       const isPending = state.pendingCamIndex !== null && state.pendingCamIndex === c.index;
       const isActive = state.pendingCamIndex === null && c.index === state.live.activeIndex;
       const cls = isActive ? ' active' : (isPending ? ' selected' : '');
-      const statusHtml = isPending ? '<span class="cam-state">Switching…</span>' : (isActive ? '<span class="live-dot">On air</span>' : '');
+      const statusHtml = isPending ? '<span class="cam-state">Switching…</span>' : (isActive ? '<span class="live-dot">Live</span>' : '');
       return `
         <div class="camera-row${cls}" data-idx="${c.index}" role="button" tabindex="0">
           <div class="cam-icon-box">${ICONS.video}</div>
@@ -1877,11 +1876,11 @@ export function updateCameraListDom() {
   if (listEl.dataset.sig === sig) return;
   listEl.dataset.sig = sig;
   listEl.innerHTML = cams.map(c => {
-    const isOnAir = c.index === activeIdx;
+    const isLiveCam = c.index === activeIdx;
     const isEditing = editCam && editCam.name === c.name;
     return `
-      <button type="button" class="edit-cam-btn${isEditing ? ' active' : ''}" data-edit-cam="${esc(c.name)}" title="${isOnAir ? 'Currently On Air · ' : ''}Click to edit this camera's layout without switching the live stream">
-        ${isOnAir ? '<span class="live-pip-dot" title="On Air"></span>' : ''}
+      <button type="button" class="edit-cam-btn${isEditing ? ' active' : ''}" data-edit-cam="${esc(c.name)}" title="${isLiveCam ? 'Live stream camera · ' : ''}Click to edit this camera's layout without switching the live stream">
+        ${isLiveCam ? '<span class="live-pip-dot" title="Live camera"></span>' : ''}
         <span>${esc(c.title || c.name)}</span>
         ${c.pipEnabled ? '<span class="cam-pill-tag">PiP</span>' : ''}
       </button>
