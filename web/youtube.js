@@ -4,6 +4,42 @@ import {
   apiJson, showToast, ytView, appActions,
 } from "./core.js";
 
+function buildBroadcastInfoHtml(yt, v, noVideo) {
+  const issuesHtml = (v.showHealth && (yt.stream_issues || []).length > 0)
+    ? `<div class="issue-list">${yt.stream_issues.map(i => `<div class="issue-row ${esc(i.severity || 'warning')}">${ICONS.warn}<span class="issue-reason">${esc(i.reason || i.type)}</span></div>`).join('')}</div>`
+    : '';
+  return `
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:5px;">
+      <span class="yt-status-badge ${v.badge.cls}">${esc(v.badge.label)}</span>
+      ${v.configured && !v.stale && yt.checked_at ? `<span style="font-size:11.5px;color:var(--muted);">Checked ${esc(fmtElapsed(yt.checked_at))} ago</span>` : ''}
+      ${v.configured && yt.quota_budget > 0 ? `<span style="font-size:11.5px;color:var(--muted);">· Quota ~${yt.quota_used} / ${yt.quota_budget}</span>` : ''}
+    </div>
+    <div class="bcast-title">${yt.title ? esc(yt.title) : (v.configured ? 'YouTube Broadcast' : 'YouTube OAuth not authorised')}</div>
+    ${yt.live && !v.stale && yt.started_at ? `<div class="bcast-meta">Started ${esc(fmtTime(yt.started_at))} · running ${esc(fmtElapsed(yt.started_at))}</div>` : ''}
+    ${!yt.live && yt.ended_at ? `<div class="bcast-meta">Ended ${esc(fmtTime(yt.ended_at))}</div>` : ''}
+    ${!v.configured ? '<div class="bcast-meta">Complete one-time OAuth setup below to enable live status &amp; auto-restart.</div>' : ''}
+    ${v.notes.filter(n => n.id !== 'started').map(n => `<div style="font-size:12px;font-weight:${n.kind === 'err' ? 600 : 400};color:${n.kind === 'err' ? 'var(--danger)' : 'var(--muted)'};margin-top:4px;">${esc(n.text)}</div>`).join('')}
+    ${v.configured && noVideo ? '<div style="font-size:12px;color:var(--muted);margin-top:4px;">Enable RTMP Streaming below before restarting the broadcast.</div>' : ''}
+    ${yt.last_error ? `<div style="font-size:12.5px;color:var(--danger);margin-top:5px;word-break:break-word;">${esc(yt.last_error)}</div>` : ''}
+    ${issuesHtml}
+  `;
+}
+
+export function updateStreamStatusDom() {
+  const infoEl = document.getElementById('streamBcastInfo');
+  if (!infoEl) return;
+  const yt = state.yt || {};
+  const v = ytView(yt);
+  const noVideo = yt.rtmp_sending === false;
+  const nextHtml = buildBroadcastInfoHtml(yt, v, noVideo);
+  if (infoEl.dataset.sig !== nextHtml) {
+    infoEl.dataset.sig = nextHtml;
+    infoEl.innerHTML = nextHtml;
+  }
+  const btnRestart = document.getElementById('btnYtRestart');
+  if (btnRestart) btnRestart.disabled = !!(state.restartingBroadcast || noVideo);
+}
+
 // ── Settings → Streaming & YouTube ────────────────────────────────────────
 export function renderSettingsStream(container) {
   if (!container) return;
@@ -19,10 +55,6 @@ export function renderSettingsStream(container) {
   const curResMatch = YT_RESOLUTIONS.find(r => r.width === curW && r.height === curH && r.fps === curFps);
   const curBr = rtmp.bitrate_kbps || 4000;
   const curBrMatch = YT_BITRATES.find(b => b.kbps === curBr);
-
-  const issuesHtml = (v.showHealth && (yt.stream_issues || []).length > 0)
-    ? `<div class="issue-list">${yt.stream_issues.map(i => `<div class="issue-row ${esc(i.severity || 'warning')}">${ICONS.warn}<span class="issue-reason">${esc(i.reason || i.type)}</span></div>`).join('')}</div>`
-    : '';
 
   const oauthOpen = state.authFlow ? true : (state.settingsOauthOpen !== null ? state.settingsOauthOpen : !v.configured);
   const rtmpStatusText = rtmp.enabled
@@ -40,20 +72,8 @@ export function renderSettingsStream(container) {
 
     <div class="card">
       <div class="bcast-head">
-        <div style="min-width:0;flex:1;">
-          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:5px;">
-            <span class="yt-status-badge ${v.badge.cls}">${esc(v.badge.label)}</span>
-            ${v.configured && !v.stale && yt.checked_at ? `<span style="font-size:11.5px;color:var(--muted);">Checked ${esc(fmtElapsed(yt.checked_at))} ago</span>` : ''}
-            ${v.configured && yt.quota_budget > 0 ? `<span style="font-size:11.5px;color:var(--muted);">· Quota ~${yt.quota_used} / ${yt.quota_budget}</span>` : ''}
-          </div>
-          <div class="bcast-title">${yt.title ? esc(yt.title) : (v.configured ? 'YouTube Broadcast' : 'YouTube OAuth not authorised')}</div>
-          ${yt.live && !v.stale && yt.started_at ? `<div class="bcast-meta">Started ${esc(fmtTime(yt.started_at))} · running ${esc(fmtElapsed(yt.started_at))}</div>` : ''}
-          ${!yt.live && yt.ended_at ? `<div class="bcast-meta">Ended ${esc(fmtTime(yt.ended_at))}</div>` : ''}
-          ${!v.configured ? '<div class="bcast-meta">Complete one-time OAuth setup below to enable live status &amp; auto-restart.</div>' : ''}
-          ${v.notes.filter(n => n.id !== 'started').map(n => `<div style="font-size:12px;font-weight:${n.kind === 'err' ? 600 : 400};color:${n.kind === 'err' ? 'var(--danger)' : 'var(--muted)'};margin-top:4px;">${esc(n.text)}</div>`).join('')}
-          ${v.configured && noVideo ? '<div style="font-size:12px;color:var(--muted);margin-top:4px;">Enable RTMP Streaming below before restarting the broadcast.</div>' : ''}
-          ${yt.last_error ? `<div style="font-size:12.5px;color:var(--danger);margin-top:5px;word-break:break-word;">${esc(yt.last_error)}</div>` : ''}
-          ${issuesHtml}
+        <div id="streamBcastInfo" style="min-width:0;flex:1;">
+          ${buildBroadcastInfoHtml(yt, v, noVideo)}
         </div>
         ${v.configured ? `
           <button type="button" class="btn btn-primary btn-small" id="btnYtRestart" ${state.restartingBroadcast || noVideo ? 'disabled' : ''}>${state.restartingBroadcast ? 'Restarting…' : 'Restart Broadcast'}</button>

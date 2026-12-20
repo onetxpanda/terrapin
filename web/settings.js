@@ -570,12 +570,11 @@ function renderSettingsHA(container) {
 }
 
 // ── 3. System & Diagnostics (Compact Pipeline Grid + Debug + Folded Importer) ──
-export function renderSettingsDiagnostics(container) {
+function buildDiagnosticsPipelineHtml() {
   const live = state.live || {};
   const rtmp = state.rtmp || {};
   const cfg = state.camsCfg || {};
   const s = state.settings || {};
-  const ov = s.overlays || {};
   const disp = s.display || {};
   const ha = s.homeassistant || {};
   const cams = live.cameras || [];
@@ -590,6 +589,63 @@ export function renderSettingsDiagnostics(container) {
   const fpsOk = Number(live.encodeFps || 0) >= Math.max(15, (outFps || 30) * 0.75);
   const frameAge = state.lastScreenAt ? `${fmtDuration((Date.now() - state.lastScreenAt) / 1000)} ago` : 'On demand';
 
+  return `
+    <div class="kv-box">
+      <span class="kv-k">Encoder Backend</span>
+      <span class="kv-v ${isHwEnc ? 'ok' : 'warn'}">${esc(enc)}</span>
+    </div>
+    <div class="kv-box">
+      <span class="kv-k">Compositor Output</span>
+      <span class="kv-v">${esc(outFmt)}</span>
+    </div>
+    <div class="kv-box">
+      <span class="kv-k">Live FPS (Cam / Render / Encode)</span>
+      <span class="kv-v ${fpsOk ? 'ok' : 'warn'}">${Number(live.cameraFps || 0).toFixed(1)} / ${Number(live.renderFps || 0).toFixed(1)} / ${Number(live.encodeFps || 0).toFixed(1)} fps</span>
+    </div>
+    <div class="kv-box">
+      <span class="kv-k">Frame Timing &amp; Sync</span>
+      <span class="kv-v">Max gap ${Number(live.maxFrameGapMs || 0)} ms · ${Number(live.droppedBusyFrames || 0)} dropped · ${live.nativeFenceActive === false ? 'glFinish' : 'Native fence'}</span>
+    </div>
+    <div class="kv-box">
+      <span class="kv-k">RTMP Output</span>
+      <span class="kv-v ${rtmp.status === 'Live' ? 'ok' : (rtmp.enabled ? 'warn' : '')}">${esc(rtmp.status || (live.rtmpStatus || 'Off'))}${(rtmp.audio_mode ?? 0) === 0 ? ' · Silent AAC' : ' · Video only'}</span>
+    </div>
+    <div class="kv-box">
+      <span class="kv-k">Hardware Decoders</span>
+      <span class="kv-v">${esc(cfg.hwDecodeSummary || 'Detecting…')}</span>
+    </div>
+    <div class="kv-box">
+      <span class="kv-k">Active Camera</span>
+      <span class="kv-v">${activeCam ? esc(`${activeCam.title || activeCam.name}${activeCam.detail ? ' (' + activeCam.detail + ')' : ''}`) : 'None'}</span>
+    </div>
+    <div class="kv-box">
+      <span class="kv-k">Display Mode</span>
+      <span class="kv-v">${disp.headless ? 'Headless (Wayland / Weston)' : 'Local Display (reTerminal)'}</span>
+    </div>
+    <div class="kv-box">
+      <span class="kv-k">go2rtc Server</span>
+      <span class="kv-v ${cfg.online ? 'ok' : 'err'}">${cfg.host ? esc(`${cfg.host}:${cfg.apiPort} (RTSP :${cfg.rtspPort}) · ${cfg.online ? 'Online' : 'Offline'}`) : 'Loading…'}</span>
+    </div>
+    <div class="kv-box">
+      <span class="kv-k">Home Assistant · Preview</span>
+      <span class="kv-v ${ha.viaSupervisor || ha.enabled ? 'ok' : ''}">${ha.viaSupervisor ? `Supervisor (${(ha.entities || []).length})` : (ha.enabled ? `WS (${(ha.entities || []).length})` : 'Disabled')} · ${esc(frameAge)}</span>
+    </div>
+  `;
+}
+
+export function updateDiagnosticsLiveDom() {
+  const grid = document.getElementById('diagPipelineGrid');
+  if (!grid) return;
+  const nextHtml = buildDiagnosticsPipelineHtml();
+  if (grid.dataset.sig === nextHtml) return;
+  grid.dataset.sig = nextHtml;
+  grid.innerHTML = nextHtml;
+}
+
+export function renderSettingsDiagnostics(container) {
+  const s = state.settings || {};
+  const ov = s.overlays || {};
+
   container.innerHTML = `
     <div class="pane-head">
       <div>
@@ -601,47 +657,8 @@ export function renderSettingsDiagnostics(container) {
 
     <div class="card">
       <h2>Video Pipeline</h2>
-      <div class="kv-grid">
-        <div class="kv-box">
-          <span class="kv-k">Encoder Backend</span>
-          <span class="kv-v ${isHwEnc ? 'ok' : 'warn'}">${esc(enc)}</span>
-        </div>
-        <div class="kv-box">
-          <span class="kv-k">Compositor Output</span>
-          <span class="kv-v">${esc(outFmt)}</span>
-        </div>
-        <div class="kv-box">
-          <span class="kv-k">Live FPS (Cam / Render / Encode)</span>
-          <span class="kv-v ${fpsOk ? 'ok' : 'warn'}">${Number(live.cameraFps || 0).toFixed(1)} / ${Number(live.renderFps || 0).toFixed(1)} / ${Number(live.encodeFps || 0).toFixed(1)} fps</span>
-        </div>
-        <div class="kv-box">
-          <span class="kv-k">Frame Timing &amp; Sync</span>
-          <span class="kv-v">Max gap ${Number(live.maxFrameGapMs || 0)} ms · ${Number(live.droppedBusyFrames || 0)} dropped · ${live.nativeFenceActive === false ? 'glFinish' : 'Native fence'}</span>
-        </div>
-        <div class="kv-box">
-          <span class="kv-k">RTMP Output</span>
-          <span class="kv-v ${rtmp.status === 'Live' ? 'ok' : (rtmp.enabled ? 'warn' : '')}">${esc(rtmp.status || (live.rtmpStatus || 'Off'))}${(rtmp.audio_mode ?? 0) === 0 ? ' · Silent AAC' : ' · Video only'}</span>
-        </div>
-        <div class="kv-box">
-          <span class="kv-k">Hardware Decoders</span>
-          <span class="kv-v">${esc(cfg.hwDecodeSummary || 'Detecting…')}</span>
-        </div>
-        <div class="kv-box">
-          <span class="kv-k">Active Camera</span>
-          <span class="kv-v">${activeCam ? esc(`${activeCam.title || activeCam.name}${activeCam.detail ? ' (' + activeCam.detail + ')' : ''}`) : 'None'}</span>
-        </div>
-        <div class="kv-box">
-          <span class="kv-k">Display Mode</span>
-          <span class="kv-v">${disp.headless ? 'Headless (Wayland / Weston)' : 'Local Display (reTerminal)'}</span>
-        </div>
-        <div class="kv-box">
-          <span class="kv-k">go2rtc Server</span>
-          <span class="kv-v ${cfg.online ? 'ok' : 'err'}">${cfg.host ? esc(`${cfg.host}:${cfg.apiPort} (RTSP :${cfg.rtspPort}) · ${cfg.online ? 'Online' : 'Offline'}`) : 'Loading…'}</span>
-        </div>
-        <div class="kv-box">
-          <span class="kv-k">Home Assistant · Preview</span>
-          <span class="kv-v ${ha.viaSupervisor || ha.enabled ? 'ok' : ''}">${ha.viaSupervisor ? `Supervisor (${(ha.entities || []).length})` : (ha.enabled ? `WS (${(ha.entities || []).length})` : 'Disabled')} · ${esc(frameAge)}</span>
-        </div>
+      <div class="kv-grid" id="diagPipelineGrid">
+        ${buildDiagnosticsPipelineHtml()}
       </div>
     </div>
 

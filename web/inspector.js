@@ -518,13 +518,17 @@ function updateLiveStatusBar(overrideMsg) {
   if (!statusEl) return;
   const cam = editCameraInfo();
   const camLabel = cam ? (cam.title || cam.name) : 'Camera';
+  let nextHtml;
   if (overrideMsg) {
-    statusEl.innerHTML = `<span class="apply-dot edit"></span><span>${esc(overrideMsg)}</span>`;
+    nextHtml = `<span class="apply-dot edit"></span><span>${esc(overrideMsg)}</span>`;
   } else if (state.liveSaving > 0) {
-    statusEl.innerHTML = `<span class="apply-dot dirty"></span><span>Saving layout for <strong>${esc(camLabel)}</strong>…</span>`;
+    nextHtml = `<span class="apply-dot dirty"></span><span>Saving layout for <strong>${esc(camLabel)}</strong>…</span>`;
   } else {
-    statusEl.innerHTML = `<span class="apply-dot live"></span><span>Changes apply immediately · <strong>${esc(camLabel)}</strong></span>`;
+    nextHtml = `<span class="apply-dot live"></span><span>Changes apply immediately · <strong>${esc(camLabel)}</strong></span>`;
   }
+  if (statusEl.dataset.sig === nextHtml) return;
+  statusEl.dataset.sig = nextHtml;
+  statusEl.innerHTML = nextHtml;
 }
 
 function scheduleDebouncedSave(key, fn, delayMs = 450) {
@@ -850,7 +854,14 @@ export function updateActivityLogPanelDom() {
   const panel = document.getElementById('actLogPanel');
   if (!panel) return;
   const w = state.sceneDraft?.widgets || {};
-  panel.innerHTML = renderActivityLogPanelHtml(w.activity || {});
+  const nextHtml = renderActivityLogPanelHtml(w.activity || {});
+  if (panel.dataset.sig === nextHtml) return;
+  const prevList = panel.querySelector('.act-log-list');
+  const prevScroll = prevList ? prevList.scrollTop : 0;
+  panel.dataset.sig = nextHtml;
+  panel.innerHTML = nextHtml;
+  const nextList = panel.querySelector('.act-log-list');
+  if (nextList && prevScroll > 0) nextList.scrollTop = prevScroll;
 }
 
 // ── Main Layout Tab (or Compact /embed View) ──────────────────────────────
@@ -962,13 +973,19 @@ function updateOfflineBannerDom() {
   const el = document.getElementById('offlineBanner');
   if (!el) return;
   if (!isEditingOffline()) {
-    el.style.display = 'none';
+    if (el.style.display !== 'none') {
+      el.style.display = 'none';
+      el.dataset.sig = '';
+    }
     return;
   }
   const editCam = editCameraInfo();
   const liveCam = liveCameraInfo();
   const editName = editCam?.title || editCam?.name || 'Camera';
   const liveName = liveCam?.title || liveCam?.name || 'Live Camera';
+  const sig = `${editCam?.index}|${editName}|${liveName}`;
+  if (el.style.display === 'flex' && el.dataset.sig === sig) return;
+  el.dataset.sig = sig;
   el.style.display = 'flex';
   el.innerHTML = `
     <span>Editing <strong>${esc(editName)}</strong> layout — live stream stays on <strong>${esc(liveName)}</strong></span>
@@ -1830,6 +1847,9 @@ export function updateCameraListDom() {
   }
 
   if (EMBED) {
+    const sig = `embed|${activeIdx}|${state.pendingCamIndex}|` + cams.map(c => `${c.index}:${c.title || c.name}:${c.detail || ''}`).join(',');
+    if (listEl.dataset.sig === sig) return;
+    listEl.dataset.sig = sig;
     listEl.innerHTML = cams.map(c => {
       const isPending = state.pendingCamIndex !== null && state.pendingCamIndex === c.index;
       const isActive = state.pendingCamIndex === null && c.index === state.live.activeIndex;
@@ -1853,6 +1873,9 @@ export function updateCameraListDom() {
   }
 
   const editCam = editCameraInfo();
+  const sig = `edit|${activeIdx}|${editCam?.name || ''}|` + cams.map(c => `${c.index}:${c.name}:${c.title || ''}:${c.pipEnabled ? 1 : 0}`).join(',');
+  if (listEl.dataset.sig === sig) return;
+  listEl.dataset.sig = sig;
   listEl.innerHTML = cams.map(c => {
     const isOnAir = c.index === activeIdx;
     const isEditing = editCam && editCam.name === c.name;

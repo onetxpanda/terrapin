@@ -7,9 +7,9 @@ import {
   syncSceneFromLive, updateCameraListDom, updatePreviewOverlayDom,
   updateActivityLogPanelDom, refreshEditRefFrame, isEditingOffline, selectCamera,
 } from "./inspector.js";
-import { renderSettingsStream } from "./youtube.js";
+import { renderSettingsStream, updateStreamStatusDom } from "./youtube.js";
 import {
-  renderSettingsTab, renderSettingsCameras, renderSettingsDiagnostics,
+  renderSettingsTab, renderSettingsCameras, updateDiagnosticsLiveDom,
 } from "./settings.js";
 
 // ── Persistent Shell ───────────────────────────────────────────────────────
@@ -155,10 +155,7 @@ async function loadState() {
       updatePreviewOverlayDom();
       updateActivityLogPanelDom();
     } else if (state.tab === 'settings' && state.settingsSub === 'diagnostics') {
-      const ta = document.getElementById('inImportJson');
-      const editingImport = state.settingsImportOpen || (ta && (document.activeElement === ta || ta.value.trim().length > 0));
-      const b = document.getElementById('settingsBody');
-      if (b && !editingImport) renderSettingsDiagnostics(b);
+      updateDiagnosticsLiveDom();
     }
   } catch (_) {}
 }
@@ -172,22 +169,29 @@ function isEditingSettingsField() {
 async function loadYouTubeStatus() {
   try {
     const prev = state.yt;
+    const prevCfg = !!prev?.configured;
     state.yt = await apiJson('/api/youtube/status');
     renderYtStrip();
     if (prev?.starting && !state.yt.starting) {
       if (state.yt.live) showToast('YouTube is live!', true);
       else if (state.yt.last_error) showToast(state.yt.last_error, false);
     }
-    if (state.tab === 'settings' && state.settingsSub === 'stream' && !isEditingSettingsField()) {
-      const b = document.getElementById('settingsBody');
-      if (b) renderSettingsStream(b);
+    if (state.tab === 'settings' && state.settingsSub === 'stream') {
+      if (prev && prevCfg !== !!state.yt.configured && !isEditingSettingsField()) {
+        const b = document.getElementById('settingsBody');
+        if (b) renderSettingsStream(b);
+      } else {
+        updateStreamStatusDom();
+      }
     }
   } catch (_) {}
 }
 
 async function loadYouTubeConfig() {
   try {
+    const prevSig = JSON.stringify(state.ytCfg || null);
     state.ytCfg = await apiJson('/api/youtube/config');
+    if (JSON.stringify(state.ytCfg) === prevSig) return;
     if (state.tab === 'settings' && state.settingsSub === 'stream' && !isEditingSettingsField()) {
       const b = document.getElementById('settingsBody');
       if (b) renderSettingsStream(b);
@@ -197,20 +201,23 @@ async function loadYouTubeConfig() {
 
 async function loadRtmpConfig() {
   try {
+    const prevSig = JSON.stringify(state.rtmp || null);
     state.rtmp = await apiJson('/api/rtmp/config');
+    if (JSON.stringify(state.rtmp) === prevSig) return;
     if (state.tab === 'settings' && state.settingsSub === 'stream' && !isEditingSettingsField()) {
       const b = document.getElementById('settingsBody');
       if (b) renderSettingsStream(b);
     } else if (state.tab === 'settings' && state.settingsSub === 'diagnostics') {
-      const b = document.getElementById('settingsBody');
-      if (b && !state.settingsImportOpen) renderSettingsDiagnostics(b);
+      updateDiagnosticsLiveDom();
     }
   } catch (_) {}
 }
 
 async function loadCamerasConfig() {
   try {
+    const prevSig = JSON.stringify(state.camsCfg || null);
     state.camsCfg = await apiJson('/api/cameras/config');
+    if (JSON.stringify(state.camsCfg) === prevSig) return;
     if (state.tab === 'settings' && state.settingsSub === 'cameras') {
       const ae = document.activeElement;
       const editingServer = state.settingsGo2rtcOpen && ae && ae.closest && ae.closest('.conn-bar-body');
@@ -222,7 +229,9 @@ async function loadCamerasConfig() {
 
 async function loadSettings() {
   try {
+    const prevSig = JSON.stringify(state.settings || null);
     state.settings = await apiJson('/api/settings');
+    if (JSON.stringify(state.settings) === prevSig) return;
     if (state.tab === 'settings' && state.settingsSub !== 'cameras' && state.settingsSub !== 'stream') {
       if (!isEditingSettingsField()) renderSettingsTab();
     }

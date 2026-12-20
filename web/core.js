@@ -279,38 +279,50 @@ export function renderToast() {
 export function renderYtStrip() {
   const yt = state.yt;
   if (!yt) {
-    dom.ytStrip.className = 'yt-strip s-idle';
-    dom.ytStrip.innerHTML = '';
+    if (dom.ytStrip.dataset.sig !== 'empty') {
+      dom.ytStrip.dataset.sig = 'empty';
+      dom.ytStrip.className = 'yt-strip s-idle';
+      dom.ytStrip.innerHTML = '';
+    }
     return;
   }
   const v = ytView(yt);
   dom.ytStrip.className = `yt-strip ${v.stripCls}`;
   const onStreamSettings = state.tab === 'settings' && state.settingsSub === 'stream';
+  let leftHtml;
+  let btnId = '';
+  let btnText = '';
   if (!v.configured) {
     const rtmpBadge = state.live?.rtmpEnabled
       ? `<span class="yt-status-badge ${state.live.rtmpStatus === 'Live' ? 'live' : 'idle'}">RTMP: ${esc(state.live.rtmpStatus)}</span>`
       : '';
-    dom.ytStrip.innerHTML = `
-      <div class="yt-strip-left">
-        ${rtmpBadge}
-        <span class="yt-strip-note">YouTube not set up</span>
-      </div>
-      ${!EMBED && !onStreamSettings ? '<button type="button" class="btn btn-link btn-small" id="btnStripSetup">Set up →</button>' : ''}
-    `;
-    const btn = document.getElementById('btnStripSetup');
-    if (btn) btn.onclick = () => appActions.switchTab('settings', 'stream');
-    return;
-  }
-  dom.ytStrip.innerHTML = `
-    <div class="yt-strip-left">
+    leftHtml = `${rtmpBadge}<span class="yt-strip-note">YouTube not set up</span>`;
+    if (!EMBED && !onStreamSettings) { btnId = 'btnStripSetup'; btnText = 'Set up →'; }
+  } else {
+    leftHtml = `
       <span class="yt-status-badge ${v.badge.cls}">${esc(v.badge.label)}</span>
       ${v.notes.map(n => `<span class="${n.kind === 'err' ? 'yt-health-err' : 'yt-strip-time'}">${esc(n.text)}</span>`).join('')}
       ${v.showHealth ? renderHealthWarn(yt) : ''}
-    </div>
-    ${!EMBED && !onStreamSettings ? '<button type="button" class="btn btn-link btn-small" id="btnStripStream">Stream Settings →</button>' : ''}
-  `;
-  const btnSt = document.getElementById('btnStripStream');
-  if (btnSt) btnSt.onclick = () => appActions.switchTab('settings', 'stream');
+    `;
+    if (!EMBED && !onStreamSettings) { btnId = 'btnStripStream'; btnText = 'Stream Settings →'; }
+  }
+  const btnSig = `${btnId}:${btnText}`;
+  if (dom.ytStrip.dataset.btnSig !== btnSig) {
+    dom.ytStrip.dataset.btnSig = btnSig;
+    dom.ytStrip.innerHTML = `
+      <div class="yt-strip-left" id="ytStripLeft"></div>
+      ${btnId ? `<button type="button" class="btn btn-link btn-small" id="${btnId}">${btnText}</button>` : ''}
+    `;
+    if (btnId) {
+      const btn = document.getElementById(btnId);
+      if (btn) btn.onclick = () => appActions.switchTab('settings', 'stream');
+    }
+  }
+  const leftEl = document.getElementById('ytStripLeft');
+  if (leftEl && leftEl.dataset.sig !== leftHtml) {
+    leftEl.dataset.sig = leftHtml;
+    leftEl.innerHTML = leftHtml;
+  }
 }
 
 
