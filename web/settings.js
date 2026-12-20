@@ -1,8 +1,9 @@
 import {
   SECRET_PLACEHOLDER, ICONS, state, dom, esc, fmtDuration,
-  wifiBars, wifiLabel, luxLabel, apiJson, showToast, appActions,
+  wifiBars, wifiLabel, luxLabel, apiJson, showToast, renderYtStrip, appActions,
 } from "./core.js";
 import { editCameraLayout } from "./inspector.js";
+import { renderSettingsStream } from "./youtube.js";
 
 function isHeadlessMode() {
   if (state.settings?.display?.headless !== undefined) return !!state.settings.display.headless;
@@ -19,12 +20,24 @@ function getSettingsSections() {
   const enc = live.encoderBackend || state.rtmp?.encoder_backend || 'Encoder';
   const encFps = Number(live.encodeFps || 0);
 
+  const yt = state.yt || {};
+  const rtmp = state.rtmp || {};
+  const streamSub = yt.live
+    ? `Live${rtmp.output_height ? ` · ${rtmp.output_height}p${rtmp.output_framerate || 30}` : ''}`
+    : (yt.configured ? (rtmp.enabled ? `RTMP ${rtmp.status || 'On'}` : 'Idle') : 'Not authorised');
+
   const subs = [
     {
       id: 'cameras',
       label: 'Cameras',
       sub: cfg ? `${enabledCams} enabled · ${cfg.online ? 'go2rtc online' : 'go2rtc offline'}` : 'Streams & go2rtc',
       ok: cfg ? !!cfg.online : true,
+    },
+    {
+      id: 'stream',
+      label: 'Streaming & YouTube',
+      sub: streamSub,
+      ok: !!(yt.live || (yt.configured && rtmp.enabled)),
     },
     {
       id: 'homeassistant',
@@ -78,12 +91,14 @@ export function renderSettingsTab() {
   dom.content.querySelectorAll('[data-sub]').forEach(btn => {
     btn.onclick = () => {
       state.settingsSub = btn.dataset.sub;
+      renderYtStrip();
       renderSettingsTab();
     };
   });
 
   const body = document.getElementById('settingsBody');
   if (state.settingsSub === 'cameras') renderSettingsCameras(body);
+  else if (state.settingsSub === 'stream') renderSettingsStream(body);
   else if (state.settingsSub === 'homeassistant') renderSettingsHA(body);
   else if (state.settingsSub === 'hardware') renderSettingsHardware(body);
   else renderSettingsDiagnostics(body);

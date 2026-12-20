@@ -120,10 +120,11 @@ export function splitRtmp(url) {
 
 // ── App State ──────────────────────────────────────────────────────────────
 export const state = {
-  tab: 'cameras',          // 'cameras' | 'youtube' | 'settings'
-  settingsSub: 'cameras',  // 'cameras' | 'homeassistant' | 'diagnostics' | 'hardware'
+  tab: 'cameras',          // 'cameras' | 'settings'
+  settingsSub: 'cameras',  // 'cameras' | 'stream' | 'homeassistant' | 'diagnostics' | 'hardware'
   settingsGo2rtcOpen: false,
   settingsImportOpen: false,
+  settingsOauthOpen: null, // null = auto (open if unconfigured, closed if authorised)
   hidden: false,
   connFailures: 0,
   lastOkAt: Date.now(),
@@ -284,24 +285,32 @@ export function renderYtStrip() {
   }
   const v = ytView(yt);
   dom.ytStrip.className = `yt-strip ${v.stripCls}`;
+  const onStreamSettings = state.tab === 'settings' && state.settingsSub === 'stream';
   if (!v.configured) {
     const rtmpBadge = state.live?.rtmpEnabled
       ? `<span class="yt-status-badge ${state.live.rtmpStatus === 'Live' ? 'live' : 'idle'}">RTMP: ${esc(state.live.rtmpStatus)}</span>`
       : '';
     dom.ytStrip.innerHTML = `
-      ${rtmpBadge}
-      <span class="yt-strip-note">YouTube not set up</span>
-      ${!EMBED && state.tab !== 'youtube' ? '<button type="button" class="btn btn-ghost btn-small" id="btnStripSetup">Set up</button>' : ''}
+      <div class="yt-strip-left">
+        ${rtmpBadge}
+        <span class="yt-strip-note">YouTube not set up</span>
+      </div>
+      ${!EMBED && !onStreamSettings ? '<button type="button" class="btn btn-link btn-small" id="btnStripSetup">Set up →</button>' : ''}
     `;
     const btn = document.getElementById('btnStripSetup');
-    if (btn) btn.onclick = () => appActions.switchTab('youtube');
+    if (btn) btn.onclick = () => appActions.switchTab('settings', 'stream');
     return;
   }
   dom.ytStrip.innerHTML = `
-    <span class="yt-status-badge ${v.badge.cls}">${esc(v.badge.label)}</span>
-    ${v.notes.map(n => `<span class="${n.kind === 'err' ? 'yt-health-err' : 'yt-strip-time'}">${esc(n.text)}</span>`).join('')}
-    ${v.showHealth ? renderHealthWarn(yt) : ''}
+    <div class="yt-strip-left">
+      <span class="yt-status-badge ${v.badge.cls}">${esc(v.badge.label)}</span>
+      ${v.notes.map(n => `<span class="${n.kind === 'err' ? 'yt-health-err' : 'yt-strip-time'}">${esc(n.text)}</span>`).join('')}
+      ${v.showHealth ? renderHealthWarn(yt) : ''}
+    </div>
+    ${!EMBED && !onStreamSettings ? '<button type="button" class="btn btn-link btn-small" id="btnStripStream">Stream Settings →</button>' : ''}
   `;
+  const btnSt = document.getElementById('btnStripStream');
+  if (btnSt) btnSt.onclick = () => appActions.switchTab('settings', 'stream');
 }
 
 

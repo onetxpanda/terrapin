@@ -7,7 +7,7 @@ import {
   syncSceneFromLive, updateCameraListDom, updatePreviewOverlayDom,
   updateActivityLogPanelDom, refreshEditRefFrame, isEditingOffline, selectCamera,
 } from "./inspector.js";
-import { renderYouTubeTab } from "./youtube.js";
+import { renderSettingsStream } from "./youtube.js";
 import {
   renderSettingsTab, renderSettingsCameras, renderSettingsDiagnostics,
 } from "./settings.js";
@@ -20,7 +20,6 @@ root.innerHTML = `
     <div class="tabbar" role="tablist">
       <div class="tabbar-nav">
         <button type="button" class="tab active" data-tab="cameras" title="Layout">${ICONS.layout}<span>Layout</span></button>
-        <button type="button" class="tab" data-tab="youtube" title="Stream">${ICONS.youtube}<span>Stream</span></button>
         <button type="button" class="tab" data-tab="settings" title="Settings">${ICONS.settings}<span>Settings</span></button>
       </div>
       ${!EMBED ? `
@@ -81,17 +80,19 @@ document.querySelectorAll('.tabbar .tab').forEach(btn => {
 });
 
 function switchTab(tab, sub) {
+  if (tab === 'youtube') {
+    tab = 'settings';
+    sub = 'stream';
+  }
   state.tab = tab;
   if (sub) state.settingsSub = sub;
   document.querySelectorAll('.tabbar .tab').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
   renderYtStrip();
   renderMain();
-  if (tab === 'youtube') {
-    loadYouTubeConfig();
-    loadRtmpConfig();
-  } else if (tab === 'settings') {
+  if (tab === 'settings') {
     loadCamerasConfig();
     loadSettings();
+    loadYouTubeConfig();
     loadRtmpConfig();
   } else {
     loadState();
@@ -101,7 +102,6 @@ function switchTab(tab, sub) {
 // ── Main Content Router ────────────────────────────────────────────────────
 function renderMain() {
   if (state.tab === 'cameras') renderCamerasTab();
-  else if (state.tab === 'youtube') renderYouTubeTab();
   else renderSettingsTab();
 }
 
@@ -163,6 +163,12 @@ async function loadState() {
   } catch (_) {}
 }
 
+function isEditingSettingsField() {
+  const ae = document.activeElement;
+  return !!(ae && ae.closest && ae.closest('#settingsBody') &&
+    (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT'));
+}
+
 async function loadYouTubeStatus() {
   try {
     const prev = state.yt;
@@ -172,23 +178,32 @@ async function loadYouTubeStatus() {
       if (state.yt.live) showToast('YouTube is live!', true);
       else if (state.yt.last_error) showToast(state.yt.last_error, false);
     }
+    if (state.tab === 'settings' && state.settingsSub === 'stream' && !isEditingSettingsField()) {
+      const b = document.getElementById('settingsBody');
+      if (b) renderSettingsStream(b);
+    }
   } catch (_) {}
 }
 
 async function loadYouTubeConfig() {
   try {
     state.ytCfg = await apiJson('/api/youtube/config');
-    if (state.tab === 'youtube') renderYouTubeTab();
+    if (state.tab === 'settings' && state.settingsSub === 'stream' && !isEditingSettingsField()) {
+      const b = document.getElementById('settingsBody');
+      if (b) renderSettingsStream(b);
+    }
   } catch (_) {}
 }
 
 async function loadRtmpConfig() {
   try {
     state.rtmp = await apiJson('/api/rtmp/config');
-    if (state.tab === 'youtube') renderYouTubeTab();
-    else if (state.tab === 'settings' && state.settingsSub === 'diagnostics') {
+    if (state.tab === 'settings' && state.settingsSub === 'stream' && !isEditingSettingsField()) {
       const b = document.getElementById('settingsBody');
-      if (b) renderSettingsDiagnostics(b);
+      if (b) renderSettingsStream(b);
+    } else if (state.tab === 'settings' && state.settingsSub === 'diagnostics') {
+      const b = document.getElementById('settingsBody');
+      if (b && !state.settingsImportOpen) renderSettingsDiagnostics(b);
     }
   } catch (_) {}
 }
@@ -208,11 +223,8 @@ async function loadCamerasConfig() {
 async function loadSettings() {
   try {
     state.settings = await apiJson('/api/settings');
-    if (state.tab === 'settings' && state.settingsSub !== 'cameras') {
-      const ae = document.activeElement;
-      const editingField = ae && ae.closest && ae.closest('#settingsBody') &&
-        (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT');
-      if (!editingField) renderSettingsTab();
+    if (state.tab === 'settings' && state.settingsSub !== 'cameras' && state.settingsSub !== 'stream') {
+      if (!isEditingSettingsField()) renderSettingsTab();
     }
   } catch (_) {}
 }
@@ -220,8 +232,12 @@ async function loadSettings() {
 function refreshAll() {
   loadState();
   loadYouTubeStatus();
-  if (state.tab === 'youtube') { loadYouTubeConfig(); loadRtmpConfig(); }
-  if (state.tab === 'settings') { loadCamerasConfig(); loadSettings(); loadRtmpConfig(); }
+  if (state.tab === 'settings') {
+    loadCamerasConfig();
+    loadSettings();
+    loadYouTubeConfig();
+    loadRtmpConfig();
+  }
   if (EMBED || !isEditingOffline()) fetchScreenFrame();
   else refreshEditRefFrame(true);
 }
