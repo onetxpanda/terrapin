@@ -804,30 +804,19 @@ function activityIconHtml(kind) {
   return `<span class="act-ev-dot" style="background:#94A3B8;"></span>`;
 }
 
-function renderActivityLogPanelHtml(actCfg) {
+function renderActivityLogPanelHtml() {
   const events = state.live?.activityLog || [];
   const status = String(state.live?.activityStatus || '').trim();
-  const maxItems = Math.max(1, Math.min(6, Number(actCfg?.maxItems || 4)));
-  const widgetOn = !!actCfg?.enabled;
-
-  const eligibleIdx = [];
-  for (let i = 0; i < events.length; i++) {
-    if (events[i] && events[i].display !== false) eligibleIdx.push(i);
-  }
-  const shownSet = new Set(eligibleIdx.slice(-maxItems));
-  const shownCount = shownSet.size;
+  const displayCount = events.filter(ev => ev && ev.display !== false).length;
 
   const rowsHtml = events.length === 0
     ? `<div class="act-log-empty">${esc(status || "No activity events logged yet today")}</div>`
-    : events.map((ev, idx) => {
-        const isDispFlag = ev.display !== false;
-        const isShown = shownSet.has(idx);
-        const cls = isShown ? 'is-shown' : (!isDispFlag ? 'is-hidden' : 'is-aged');
-        const badge = isShown
-          ? `<span class="act-ev-badge ${widgetOn ? 'on-air' : 'shown'}" title="${widgetOn ? 'Currently shown in the overlay widget' : 'Will show when Activity Log overlay is placed'}">Shown</span>`
-          : (!isDispFlag
-              ? '<span class="act-ev-badge hidden" title="display: false — skipped by the overlay widget">Hidden</span>'
-              : `<span class="act-ev-badge aged" title="Older than the ${maxItems}-row widget cap">Older</span>`);
+    : events.map((ev) => {
+        const isDisplay = ev && ev.display !== false;
+        const cls = isDisplay ? 'is-shown' : 'is-hidden';
+        const badge = isDisplay
+          ? '<span class="act-ev-badge on-air" title="display: true">Display</span>'
+          : '<span class="act-ev-badge hidden" title="display: false — skipped by the overlay widget">Hidden</span>';
         return `
           <div class="act-ev-row ${cls}">
             ${activityIconHtml(ev.kind || 'info')}
@@ -842,7 +831,7 @@ function renderActivityLogPanelHtml(actCfg) {
     <div class="act-log-head">
       <span class="insp-label" style="margin:0;">Today's Events</span>
       <div class="act-log-meta">
-        <span>${shownCount} shown · ${events.length} total</span>
+        <span>${displayCount} display · ${events.length} total</span>
       </div>
     </div>
     <div class="act-log-list">${rowsHtml}</div>
@@ -852,8 +841,7 @@ function renderActivityLogPanelHtml(actCfg) {
 export function updateActivityLogPanelDom() {
   const panel = document.getElementById('actLogPanel');
   if (!panel) return;
-  const w = state.sceneDraft?.widgets || {};
-  const nextHtml = renderActivityLogPanelHtml(w.activity || {});
+  const nextHtml = renderActivityLogPanelHtml();
   if (panel.dataset.sig === nextHtml) return;
   const prevList = panel.querySelector('.act-log-list');
   const prevScroll = prevList ? prevList.scrollTop : 0;
