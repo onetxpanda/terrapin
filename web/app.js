@@ -156,7 +156,7 @@ async function loadState() {
       updateActivityLogPanelDom();
     } else if (state.tab === 'settings' && state.settingsSub === 'diagnostics') {
       const ta = document.getElementById('inImportJson');
-      const editingImport = ta && (document.activeElement === ta || ta.value.trim().length > 0);
+      const editingImport = state.settingsImportOpen || (ta && (document.activeElement === ta || ta.value.trim().length > 0));
       const b = document.getElementById('settingsBody');
       if (b && !editingImport) renderSettingsDiagnostics(b);
     }
@@ -197,8 +197,10 @@ async function loadCamerasConfig() {
   try {
     state.camsCfg = await apiJson('/api/cameras/config');
     if (state.tab === 'settings' && state.settingsSub === 'cameras') {
+      const ae = document.activeElement;
+      const editingServer = state.settingsGo2rtcOpen && ae && ae.closest && ae.closest('.conn-bar-body');
       const b = document.getElementById('settingsBody');
-      if (b) renderSettingsCameras(b);
+      if (b && !editingServer) renderSettingsCameras(b);
     }
   } catch (_) {}
 }
@@ -207,7 +209,10 @@ async function loadSettings() {
   try {
     state.settings = await apiJson('/api/settings');
     if (state.tab === 'settings' && state.settingsSub !== 'cameras') {
-      renderSettingsTab();
+      const ae = document.activeElement;
+      const editingField = ae && ae.closest && ae.closest('#settingsBody') &&
+        (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT');
+      if (!editingField) renderSettingsTab();
     }
   } catch (_) {}
 }

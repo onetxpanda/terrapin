@@ -1938,7 +1938,19 @@ export async function selectCamera(index) {
   }
 }
 
-// ── Jump from Settings → Cameras "Configure PiP" directly to that camera's Layout (NO live switch!) ──
+// ── Jump from Settings → Cameras directly to that camera's Layout (NO live switch!) ──
+export function editCameraLayout(cameraKey) {
+  if (cameraKey) state.editCamKey = cameraKey;
+  state.sceneDraft = null;
+  ensureSceneDraft(true);
+  if (state.tab !== 'cameras') {
+    appActions.switchTab('cameras');
+  } else {
+    renderLayoutBody();
+    refreshEditRefFrame(true);
+  }
+}
+
 export async function openPipModal(cameraKey) {
   if (cameraKey) state.editCamKey = cameraKey;
   state.sceneDraft = null;
@@ -1946,7 +1958,6 @@ export async function openPipModal(cameraKey) {
   if (d.pip.enabled && d.pip.corner) {
     state.selectedSlot = d.pip.corner;
   } else {
-    // Pick first open corner for easy PiP placement
     const free = ['top-right', 'bottom-left', 'bottom-right', 'top-left', 'mid-right', 'mid-left']
       .find(z => !occupantOfSlot(d, z));
     state.selectedSlot = free || 'top-right';

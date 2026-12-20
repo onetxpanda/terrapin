@@ -121,7 +121,9 @@ export function splitRtmp(url) {
 // ── App State ──────────────────────────────────────────────────────────────
 export const state = {
   tab: 'cameras',          // 'cameras' | 'youtube' | 'settings'
-  settingsSub: 'cameras',  // 'cameras' | 'overlays' | 'alerts' | 'homeassistant' | 'diagnostics'
+  settingsSub: 'cameras',  // 'cameras' | 'homeassistant' | 'diagnostics' | 'hardware'
+  settingsGo2rtcOpen: false,
+  settingsImportOpen: false,
   hidden: false,
   connFailures: 0,
   lastOkAt: Date.now(),
