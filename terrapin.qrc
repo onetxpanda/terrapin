@@ -12,7 +12,6 @@
         <file>qml/CountdownOverlay.qml</file>
         <file>qml/WatermarkOverlay.qml</file>
         <file>qml/StatsOverlay.qml</file>
-        <file>qml/WarningOverlay.qml</file>
         <file>qml/AlertSettings.qml</file>
         <file>qml/BLESettings.qml</file>
         <file>qml/CameraSettings.qml</file>

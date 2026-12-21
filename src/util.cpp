@@ -1,8 +1,11 @@
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <deque>
+#include <fstream>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <mutex>
 #include <string>
@@ -315,4 +318,38 @@ QStringList getRecentLogLines(int maxLines) {
         out.append(g_logRing[i]);
     }
     return out;
+}
+
+namespace {
+std::atomic<int> g_headlessMode{-1};
+} // namespace
+
+void setHeadlessMode(bool headless) {
+    g_headlessMode.store(headless ? 1 : 0, std::memory_order_relaxed);
+}
+
+bool isHeadlessMode() {
+    int v = g_headlessMode.load(std::memory_order_relaxed);
+    if (v >= 0) {
+        return v != 0;
+    }
+    return qEnvironmentVariableIntValue("TERRAPIN_HEADLESS") != 0 ||
+           !qEnvironmentVariable("SUPERVISOR_TOKEN").trimmed().isEmpty();
+}
+
+bool isRaspberryPi() {
+#if defined(__arm__) || defined(__aarch64__)
+    static const bool detected = []() {
+        std::ifstream f("/proc/device-tree/compatible", std::ios::binary);
+        if (!f.is_open()) {
+            return false;
+        }
+        std::string content((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        return content.find("raspberrypi") != std::string::npos ||
+               content.find("brcm,") != std::string::npos;
+    }();
+    return detected;
+#else
+    return false;
+#endif
 }

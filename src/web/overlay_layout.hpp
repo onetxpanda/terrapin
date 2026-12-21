@@ -89,8 +89,6 @@ public:
         QString hudCorner = QStringLiteral("top-left");
         double hudWidth = 545.0;
         double hudHeight = 240.0;
-        bool warningVisible = false;
-        double warningHeight = 0.0;
         QString newsSize = QStringLiteral("normal");
         TortoiseBox tortoiseBox;
         std::array<ItemInput, ItemCount> items;

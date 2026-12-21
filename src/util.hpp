@@ -13,6 +13,10 @@ void print_v4l2_capabilities(struct v4l2_capability cap);
 
 QDir getRuntimeDir();
 
+void setHeadlessMode(bool headless);
+bool isHeadlessMode();
+bool isRaspberryPi();
+
 void installDiagnosticLogHandler();
 QStringList getRecentLogLines(int maxLines = 80);
 

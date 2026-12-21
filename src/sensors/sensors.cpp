@@ -23,6 +23,7 @@
 #include <QString>
 
 #include "sensors.hpp"
+#include "util.hpp"
 
 Q_DECLARE_LOGGING_CATEGORY(sensors)
 Q_LOGGING_CATEGORY(sensors, "sensors")
@@ -79,18 +80,22 @@ void Sensors::run() {
     QObject::connect(m_home_assistant, &HomeAssistant::cameraSelectRequested, this, &Sensors::cameraSelectRequested);
     QObject::connect(&m_home_assistant_thread, &QThread::started, m_home_assistant, &HomeAssistant::setup);
 
-    m_avahi = new Avahi(HAMDNSService);
-    m_avahi_thread.setObjectName(m_avahi->metaObject()->className());
-    m_avahi->moveToThread(&m_avahi_thread);
-    QObject::connect(&m_avahi_thread, &QThread::started, m_avahi, &Avahi::event_loop);
-    QObject::connect(m_avahi, &Avahi::discoveredService, m_home_assistant, &HomeAssistant::discoveredService);
+    if (!isHeadlessMode() && qEnvironmentVariable("SUPERVISOR_TOKEN").trimmed().isEmpty()) {
+        m_avahi = new Avahi(HAMDNSService);
+        m_avahi_thread.setObjectName(m_avahi->metaObject()->className());
+        m_avahi->moveToThread(&m_avahi_thread);
+        QObject::connect(&m_avahi_thread, &QThread::started, m_avahi, &Avahi::event_loop);
+        QObject::connect(m_avahi, &Avahi::discoveredService, m_home_assistant, &HomeAssistant::discoveredService);
+    }
 
 #if defined(USE_BLE_BRIDGE)
     m_ble_bridge_thread.start();
 #endif
 
     m_home_assistant_thread.start();
-    m_avahi_thread.start();
+    if (m_avahi) {
+        m_avahi_thread.start();
+    }
 
     m_state_check_timer.setSingleShot(false);
     m_state_check_timer.start(1000);
@@ -138,38 +143,45 @@ void Sensors::stateCheck() {
         Q_EMIT hudTelemetryChanged();
     }
 
-    if (m_boot_time.isValid() && m_boot_time.msecsTo(_date) >= oneMinute) {        
-        if (!m_lastLightPowerUpdate.isValid() || m_lastLightPowerUpdate.msecsTo(_date) >= twentySeconds) {
+    if (!isHeadlessMode() && m_boot_time.isValid() && m_boot_time.msecsTo(_date) >= oneMinute) {
+        if ((!m_lastLightPowerUpdate.isValid() || m_lastLightPowerUpdate.msecsTo(_date) >= twentySeconds) &&
+            m_lightPowerState != SensorTypes::State::Missing) {
             m_lightPowerState = SensorTypes::State::Missing;
             Q_EMIT lightPowerStateChanged();
         }
         
-        if (!m_lastHeaterPowerUpdate.isValid() || m_lastHeaterPowerUpdate.msecsTo(_date) >= twentySeconds) {
+        if ((!m_lastHeaterPowerUpdate.isValid() || m_lastHeaterPowerUpdate.msecsTo(_date) >= twentySeconds) &&
+            m_heaterPowerState != SensorTypes::State::Missing) {
             m_heaterPowerState = SensorTypes::State::Missing;
             Q_EMIT heaterPowerStateChanged();
         }
 
-        if (!m_lastTemperatureUpdate.isValid() || m_lastTemperatureUpdate.msecsTo(_date) >= oneMinute) {
+        if ((!m_lastTemperatureUpdate.isValid() || m_lastTemperatureUpdate.msecsTo(_date) >= oneMinute) &&
+            m_temperatureState != SensorTypes::State::Missing) {
             m_temperatureState = SensorTypes::State::Missing;
             Q_EMIT temperatureStateChanged();
         }
 
-        if (!m_lastHumidityUpdate.isValid() || m_lastHumidityUpdate.msecsTo(_date) >= oneMinute) {
+        if ((!m_lastHumidityUpdate.isValid() || m_lastHumidityUpdate.msecsTo(_date) >= oneMinute) &&
+            m_humidityState != SensorTypes::State::Missing) {
             m_humidityState = SensorTypes::State::Missing;
             Q_EMIT humidityStateChanged();
         }
 
-        if (!m_lastIndoorTemperatureUpdate.isValid() || m_lastIndoorTemperatureUpdate.msecsTo(_date) >= oneMinute) {
+        if ((!m_lastIndoorTemperatureUpdate.isValid() || m_lastIndoorTemperatureUpdate.msecsTo(_date) >= oneMinute) &&
+            m_indoorTemperatureState != SensorTypes::State::Missing) {
             m_indoorTemperatureState = SensorTypes::State::Missing;
             Q_EMIT indoorTemperatureStateChanged();
         }
 
-        if (!m_lastIndoorHumidityUpdate.isValid() || m_lastIndoorHumidityUpdate.msecsTo(_date) >= oneMinute) {
+        if ((!m_lastIndoorHumidityUpdate.isValid() || m_lastIndoorHumidityUpdate.msecsTo(_date) >= oneMinute) &&
+            m_indoorHumidityState != SensorTypes::State::Missing) {
             m_indoorHumidityState = SensorTypes::State::Missing;
             Q_EMIT indoorHumidityStateChanged();
         }
 
-        if (!m_lastHumidifierUpdate.isValid() || m_lastHumidifierUpdate.msecsTo(_date) >= oneMinute) {
+        if ((!m_lastHumidifierUpdate.isValid() || m_lastHumidifierUpdate.msecsTo(_date) >= oneMinute) &&
+            m_humidifierState != SensorTypes::State::Missing) {
             m_humidifierState = SensorTypes::State::Missing;
             Q_EMIT humidifierStateChanged();
         }

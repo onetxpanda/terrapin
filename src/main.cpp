@@ -38,6 +38,7 @@ int main(int argc, char *argv[]) {
             headless = true;
         }
     }
+    setHeadlessMode(headless);
 
     if (headless) {
         if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) {
@@ -63,13 +64,15 @@ int main(int argc, char *argv[]) {
         qputenv("XDG_RUNTIME_DIR", getRuntimeDir().absolutePath().toUtf8());
     }
 
-    /* 
+    /*
      * Workaround for an apparent OpenGL driver bug on the VC4/V3D used in
      * Raspberry Pi. Without this it is apparently impossible for Qt to read
      * font glyphs back from an OpenGL FBO. Main symptom is text disappearing
-     * from the screen
+     * from the screen. Only set on Raspberry Pi.
      */
-    qputenv("QML_USE_GLYPHCACHE_WORKAROUND", "1");
+    if (isRaspberryPi()) {
+        qputenv("QML_USE_GLYPHCACHE_WORKAROUND", "1");
+    }
 
     /* 
      * Use eglfs config file if one is found, otherwise ignore to

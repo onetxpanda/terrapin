@@ -9,6 +9,7 @@
 #include <string>
 
 #include "reterminal.hpp"
+#include "util.hpp"
 
 Q_DECLARE_LOGGING_CATEGORY(reterminal)
 Q_LOGGING_CATEGORY(reterminal, "reterminal")
@@ -31,6 +32,10 @@ static const auto buzzerPath = QStringLiteral("/sys/class/leds/usr_buzzer/bright
 static const auto luxTimerInterval = 2000;
 
 ReTerminal::ReTerminal(QQuickItem *parent): Platform{parent} {
+    if (isHeadlessMode()) {
+        return;
+    }
+
     // restore the saved value and configure the backlight 
     int _backlightEnabled = getBacklightEnabled();
     setBacklightEnabled(_backlightEnabled);
@@ -47,6 +52,9 @@ ReTerminal::ReTerminal(QQuickItem *parent): Platform{parent} {
 }
 
 void ReTerminal::setLed(ReTerminal::Led led, bool state) {
+    if (isHeadlessMode()) {
+        return;
+    }
     QString filePath;
     switch (led) {
     case ReTerminal::Led::StaGreen:
@@ -80,6 +88,9 @@ void ReTerminal::updateLightSensor() {
 }
 
 int ReTerminal::getLux() {
+    if (isHeadlessMode()) {
+        return 0;
+    }
     QFile file(luxSensorKey);
     if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
         return 0;
@@ -97,6 +108,9 @@ int ReTerminal::getBacklightLevel() {
 }
 
 void ReTerminal::setBacklightLevel(int backlightLevel) {
+    if (isHeadlessMode()) {
+        return;
+    }
     if (backlightLevel > 0) {
         m_settings.setValue(backlightLevelKey, backlightLevel);
         m_settings.setValue(backlightEnabledKey, true);
@@ -120,6 +134,9 @@ bool ReTerminal::getBacklightEnabled() {
 }
 
 void ReTerminal::setBacklightEnabled(bool backlightEnabled) {
+    if (isHeadlessMode()) {
+        return;
+    }
     m_settings.setValue(backlightEnabledKey, backlightEnabled);
 
     QFile file(backlightDeviceKey);

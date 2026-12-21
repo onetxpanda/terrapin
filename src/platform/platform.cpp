@@ -9,6 +9,7 @@
 #include <string>
 
 #include "platform.hpp"
+#include "util.hpp"
 
 Q_DECLARE_LOGGING_CATEGORY(platform)
 Q_LOGGING_CATEGORY(platform, "platform")
@@ -17,12 +18,18 @@ Q_LOGGING_CATEGORY(platform, "platform")
 static const auto wifiRssiTimerInterval = 10000;
 
 Platform::Platform(QQuickItem *parent): QQuickItem{parent} {
+    if (isHeadlessMode()) {
+        return;
+    }
     m_wifiStatusTimer.setSingleShot(false);
     m_wifiStatusTimer.start(wifiRssiTimerInterval);
     QObject::connect(&m_wifiStatusTimer, &QTimer::timeout, this, &Platform::wifiStatus);
 }
 
 void Platform::wifiStatus() {
+    if (isHeadlessMode()) {
+        return;
+    }
     QFile file("/proc/net/wireless");
     if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
         return;

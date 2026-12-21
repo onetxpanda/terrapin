@@ -144,8 +144,6 @@ ApplicationWindow {
         hudCorner: settings.hudCorner || "top-left",
         hudWidth: (typeof plcCornerHud !== "undefined" && plcCornerHud) ? plcCornerHud.width : 545,
         hudHeight: (typeof plcCornerHud !== "undefined" && plcCornerHud) ? plcCornerHud.naturalHeight : 240,
-        warningVisible: !!(typeof warningPill !== "undefined" && warningPill && warningPill.visible),
-        warningHeight: (typeof warningPill !== "undefined" && warningPill) ? warningPill.height : 0,
         newsSize: window.breakingNewsSize || "normal",
         tortoiseBox: {
             valid: window.hasActiveTortoiseBox,
@@ -535,27 +533,18 @@ ApplicationWindow {
     }
 
     Timer {
-        interval: 100; 
-        running: true; 
+        interval: 100
+        running: !headlessMode
         repeat: true
         property bool cleared: false
         onTriggered: {
-             var now = (new Date).getTime();
-             //if (settings.breakingNewsBeginTime - now >= 3600 * 1000) {
-                // turn breaking news back off so it doesn't stick forever
-                //settings.breakingNewsState = 0
-                //renderStream.state = window.breaking_news_states[settings.breakingNewsState];
-             //}
-
              if (
                  sensors.connectionState == SensorTypes.Connection.Connected
                  && sensors.heaterPowerState == SensorTypes.State.Normal
-                 //&& sensors.humidifierState == SensorTypes.State.Normal
              ) {
                     if (!cleared) {
                         reTerminal.setLed(ReTerminal.Led.StaRed, false);
                         reTerminal.setLed(ReTerminal.Led.Buzzer, false);
-                        warningOverlay.text = ""
                         cleared = true
                     }
             } else {
@@ -595,12 +584,11 @@ ApplicationWindow {
             switch (sensors.connectionState) {
                 case SensorTypes.Connection.Connected:
                 {
+                    reTerminal.setLed(ReTerminal.Led.StaRed, false);
                     break;
                 }
                 case SensorTypes.Connection.Disconnected:
                 {
-                    var warningText = "Disconnected";
-                    warningOverlay.text = warningText;
                     reTerminal.setLed(ReTerminal.Led.StaRed, true);
                     break;
                 }
@@ -623,42 +611,6 @@ ApplicationWindow {
                         cameraSwitcher.currentIndex = i
                     }
                     break
-                }
-            }
-        }
-
-        onHumidifierStateChanged: function(state) {
-            switch (sensors.humidifierState) {
-                case SensorTypes.State.Low: {
-                    //var warningText = "Humidifier water low";
-                    //warningOverlay.text = warningText;
-                    //reTerminal.setLed(ReTerminal.Led.StaRed, true);
-                    break;
-                }
-                default: {
-                    break;
-                }
-            }
-        }
-
-        onHeaterPowerStateChanged: function(state) {
-            switch (sensors.heaterPowerState) {
-                case SensorTypes.State.Low:
-                {
-                    //var warningText = "Heater power low";
-                    //warningOverlay.text = warningText;
-                    //reTerminal.setLed(ReTerminal.Led.StaRed, true);
-                    break;
-                }
-                case SensorTypes.State.High:
-                {
-                    //var warningText = "Heater power high";
-                    //warningOverlay.text = warningText;
-                    //reTerminal.setLed(ReTerminal.Led.StaRed, true);
-                    break;
-                }
-                default: {
-                    break;
                 }
             }
         }
@@ -1123,28 +1075,6 @@ ApplicationWindow {
                 forecast6hTemp: sensors.forecast6hTemp
                 hasForecast6hTemp: sensors.hasForecast6hTemp
                 hasForecast6h: sensors.hasForecast6h
-            }
-
-            Rectangle {
-                id: warningPill
-                visible: warningOverlay.text.length > 0
-                anchors.top: parent.top
-                anchors.right: parent.right
-                anchors.margins: 32
-                radius: 16
-                color: "#CC0B0F17"
-                border.color: "#88E76F6F"
-                border.width: 2
-                implicitWidth: warningOverlay.implicitWidth + 32
-                implicitHeight: warningOverlay.implicitHeight + 16
-                z: 20
-
-                WarningOverlay {
-                    id: warningOverlay
-                    anchors.centerIn: parent
-                    warningFontSize: 28
-                    text: ""
-                }
             }
         }
     }

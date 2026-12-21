@@ -211,9 +211,6 @@ OverlayLayout::MidSlot OverlayLayout::computeMidSideSlotInternal(
             midList.push_back(MidEntry{-2, hudEffH});
         }
     }
-    if (!isLeft && m_snap.warningVisible && m_snap.warningHeight > 0.0) {
-        considerTop(m_snap.warningHeight);
-    }
 
     // Consistent vertical rail order: pip, news, bio, activity, countdown, watermark
     static constexpr std::array<ItemId, ItemCount> kRailOrder = {
@@ -767,8 +764,6 @@ void OverlayLayout::updateFromQml(const QVariantMap &m, bool immediate) {
     snap.hudCorner = hc.isEmpty() ? QStringLiteral("top-left") : hc;
     snap.hudWidth = m.value(QStringLiteral("hudWidth"), kStdSideW).toDouble();
     snap.hudHeight = m.value(QStringLiteral("hudHeight"), 240.0).toDouble();
-    snap.warningVisible = m.value(QStringLiteral("warningVisible"), false).toBool();
-    snap.warningHeight = m.value(QStringLiteral("warningHeight"), 0.0).toDouble();
     snap.newsSize = m.value(QStringLiteral("newsSize"), QStringLiteral("normal")).toString();
 
     const QVariantMap tb = m.value(QStringLiteral("tortoiseBox")).toMap();
